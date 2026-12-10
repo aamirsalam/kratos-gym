@@ -1,0 +1,63 @@
+// Rolling membership billing. Pure functions, no DOM, so Node tests can import them.
+// Dates are 'YYYY-MM-DD' strings for the gym's local calendar day. No timezone maths: we only ever
+// build local Date objects from y/m/d parts and read them back the same way.
+
+export const SEED_PLANS = [
+  { id: 'monthly', name: 'Monthly', price: 1000, days: 30, joinFee: 1000 },
+  { id: 'quarterly', name: 'Quarterly', price: 3000, days: 90, joinFee: 0 },
+];
+
+const pad = n => String(n).padStart(2, '0');
+const toDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const fromDate = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+
+export const addDays = (s, n) => { const d = toDate(s); d.setDate(d.getDate() + n); return fromDate(d); };
+// whole days from a to b (b later = positive); Math.round absorbs a DST hour
+export const daysBetween = (a, b) => Math.round((toDate(b) - toDate(a)) / 864e5);
+export const isRealDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && fromDate(toDate(s)) === s;
+
+// Early renewals continue from the day after paidUntil; late ones restart on the payment date.
+export function coverFor(paidUntil, payDate, days) {
+  const next = paidUntil ? addDays(paidUntil, 1) : payDate;
+  const coverStart = next > payDate ? next : payDate;
+  return { coverStart, coverEnd: addDays(coverStart, days - 1) };
+}
+
+// Records for one payment. A joining fee is charged only on the member's first plan payment, and only
+// if the amount (prefilled from the plan, editable in the dialog) is above 0.
+export function paymentRecords({ member, plan, payments, date, amount, joinFee, mode, newId }) {
+  const first = !payments.some(p => p.memberId === member.id && p.kind === 'plan');
+  const out = [];
+  if (first && Number(joinFee) > 0) out.push({ id: newId(), memberId: member.id, kind: 'join', planId: plan.id, amount: Number(joinFee), date, mode });
+  const prevPaidUntil = member.paidUntil || null;
+  out.push({ id: newId(), memberId: member.id, kind: 'plan', planId: plan.id, amount: Number(amount), date, mode, ...coverFor(prevPaidUntil, date, plan.days), prevPaidUntil });
+  return out;
+}
+
+// new: never paid. today: last covered day is today. soon: 1-3 days left. expired: before today.
+export function statusOf(paidUntil, today) {
+  if (!paidUntil) return 'new';
+  const left = daysBetween(today, paidUntil);
+  return left < 0 ? 'expired' : left === 0 ? 'today' : left <= 3 ? 'soon' : 'active';
+}
+
+const latestPlan = (payments, memberId) => payments.filter(p => p.memberId === memberId && p.kind === 'plan')
+  .reduce((a, p) => !a || p.coverEnd > a.coverEnd ? p : a, null);
+
+// Only the latest plan payment (or any joining fee) can be undone, so paidUntil can be restored exactly.
+export function canUndo(payments, id) {
+  const p = payments.find(x => x.id === id);
+  return !!p && (p.kind === 'join' || latestPlan(payments, p.memberId) === p);
+}
+
+// Returns the remaining payments and, for a plan payment, the paidUntil to put back on the member
+// (undefined = leave paidUntil alone). Undoing a plan payment also drops a same-day joining fee.
+export function undoPayment(payments, id) {
+  if (!canUndo(payments, id)) throw new Error('Only the latest payment can be undone');
+  const p = payments.find(x => x.id === id);
+  if (p.kind === 'join') return { payments: payments.filter(x => x !== p), paidUntil: undefined };
+  return {
+    payments: payments.filter(x => x !== p && !(x.kind === 'join' && x.memberId === p.memberId && x.date === p.date)),
+    paidUntil: p.prevPaidUntil ?? null,
+  };
+}
