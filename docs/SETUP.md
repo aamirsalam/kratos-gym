@@ -19,3 +19,8 @@ Do this once per environment. Use a **new** Firebase project for each environmen
    Authentication → Settings → Authorized domains if sign-in is refused.
 9. Sign in, open Settings → Plans, and check the plan prices before adding members. For members who
    paid before the app, type their "Already paid until" date when adding them.
+10. Join QR code: the deploy also publishes `firestore.rules`, which allow the public join page to
+    create join requests. Before printing the code, test it on TEST: open Settings → Join QR code,
+    scan it with a phone that is not signed in, send a request, and check it appears in To collect.
+    Then try the link with one character of the `k=` value changed: it must say the code is out of
+    date. These rules have not been tested against the Firestore emulator.

@@ -25,11 +25,36 @@ Billing is rolling, not by calendar month. Each member has a `paidUntil` date (t
   Quarterly (₹3,000, 90 days, no joining fee).
 - The To collect screen lists members expiring in 3 days, expiring today, and expired (with days
   overdue). "Send reminders" opens one WhatsApp chat at a time with the message filled in.
+- The Members screen has status chips: All, Expired, Expires today, Expiring soon, Active and Not paid
+  yet, each with a count. Expired lists the most recently expired first; the others list whoever runs
+  out soonest first.
+
+## Join QR code (new members add themselves)
+
+Settings → Join QR code shows a QR code, its link (Copy) and a Print button. A new member scans it at
+the desk and opens `join.html?k=<joinKey>`, a public page with no sign-in, where they send their name,
+mobile number and WhatsApp consent. The request appears at the top of To collect (with a nav badge).
+**Approve** adds them as a member with no payment yet and opens Take payment; **Delete** removes the
+request. A request whose phone matches a current member shows "Same phone as …".
+
+- `joinKey` is 24 random characters in the settings document, made the first time the QR card is
+  opened. **Make a new code** replaces it, and old printed codes stop working.
+- `joinKey` is never written to a backup file; restoring a backup or erasing all data keeps the
+  current key.
+- `firestore.rules` lets anyone create a join request only with exactly the five fields, the current
+  `joinKey`, `consent == true` and a server timestamp. Only allowlisted accounts can read or delete
+  requests; nobody can change one. The page also has a hidden honeypot field for bots.
+- The join page needs the app deployed (it has no URL before that), and the service worker never
+  caches it.
+- **Not verified:** the rules have not been run against the Firestore emulator. The e2e tests use a
+  fake SDK that copies the key check. Test the rules in TEST before using the QR code for real.
 
 ## Data model (Firestore)
 
 ```
-studios/kratos                 { plans:[{id,name,price,days,joinFee}], waTemplate, receiptTemplate, lastBackup }
+studios/kratos                 { plans:[{id,name,price,days,joinFee}], waTemplate, receiptTemplate, lastBackup,
+                                 joinKey|null }
+studios/kratos/joinRequests/{id} { name, phone, consent:true, key, createdAt }   (from join.html)
 studios/kratos/members/{id}    { name, phone, joined, planId, paidUntil|null, active, notes, left? }
 studios/kratos/payments/{id}   { memberId, kind:'join'|'plan', planId, amount, date, mode,
                                  coverStart?, coverEnd?, prevPaidUntil? }   (cover fields on plan payments)
@@ -46,9 +71,16 @@ applied at startup as CSS custom properties, the browser theme colour and the pa
 change the accent, also change `theme_color` in `public/manifest.json` (a test checks they match) and
 keep the contrast tests in `tests/branding.test.mjs` passing.
 
+The logo is `public/logo.svg` (a K whose leg ends in a weight plate, red on near-black). After changing
+it, run `python tools/render-icons.py` to remake `icon-192.png`, `icon-512.png` and
+`icon-maskable-512.png`.
+
 ## Tests
 
 ```
 node --test tests/*.test.mjs
 pip install playwright && python -m playwright install chromium && python tests/e2e.py
 ```
+
+`tests/qr.test.mjs` checks `public/qr.js` against reference QR codes in `tests/fixtures/qr.json`, made by
+`python tools/make-qr-fixtures.py` (needs `pip install segno`; only to remake the fixtures).
