@@ -86,3 +86,19 @@ export function chainCover(payments, memberId) {
   }
   return { changed, paidUntil: end };
 }
+
+// Members tab filter chips. 'all' and 'new' sort by name; expired shows the most recently expired first;
+// the rest show whoever runs out soonest first.
+export const STATUS_FILTERS = ['all', 'expired', 'today', 'soon', 'active', 'new'];
+const byName = (a, b) => a.name.localeCompare(b.name);
+export function filterByStatus(members, key, today) {
+  const list = key === 'all' ? [...members] : members.filter(m => statusOf(m.paidUntil, today) === key);
+  if (key === 'expired') return list.sort((a, b) => b.paidUntil.localeCompare(a.paidUntil) || byName(a, b));
+  if (key === 'today' || key === 'soon' || key === 'active') return list.sort((a, b) => a.paidUntil.localeCompare(b.paidUntil) || byName(a, b));
+  return list.sort(byName);
+}
+export function statusCounts(members, today) {
+  const c = { all: members.length, expired: 0, today: 0, soon: 0, active: 0, new: 0 };
+  members.forEach(m => { c[statusOf(m.paidUntil, today)]++; });
+  return c;
+}

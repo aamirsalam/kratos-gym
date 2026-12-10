@@ -1,7 +1,7 @@
 // Run: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover } from '../public/billing.js';
+import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover, STATUS_FILTERS, filterByStatus, statusCounts } from '../public/billing.js';
 
 const MONTHLY = SEED_PLANS.find(p => p.id === 'monthly');
 const QUARTERLY = SEED_PLANS.find(p => p.id === 'quarterly');
@@ -146,4 +146,26 @@ test('chainCover leaves normal early and late renewals alone', () => {
   assert.deepEqual(r.changed, []);
   assert.equal(r.paidUntil, b[0].coverEnd);
   assert.equal(chainCover([], 'm11').paidUntil, undefined);
+});
+
+test('filters and sorts by status', () => {
+  const T = '2026-06-10';
+  const ms = [
+    { id: 'e1', name: 'Zed', paidUntil: '2026-06-01' },      // expired 9 days ago
+    { id: 'e2', name: 'Amy', paidUntil: '2026-06-08' },      // expired 2 days ago: newest first
+    { id: 't', name: 'Tom', paidUntil: '2026-06-10' },
+    { id: 's2', name: 'Sam', paidUntil: '2026-06-13' },
+    { id: 's1', name: 'Ola', paidUntil: '2026-06-11' },
+    { id: 'a', name: 'Ann', paidUntil: '2026-07-30' },
+    { id: 'n', name: 'Ned', paidUntil: null },
+  ];
+  const ids = k => filterByStatus(ms, k, T).map(m => m.id);
+  assert.deepEqual(STATUS_FILTERS, ['all', 'expired', 'today', 'soon', 'active', 'new']);
+  assert.deepEqual(ids('expired'), ['e2', 'e1']);
+  assert.deepEqual(ids('today'), ['t']);
+  assert.deepEqual(ids('soon'), ['s1', 's2']);
+  assert.deepEqual(ids('active'), ['a']);
+  assert.deepEqual(ids('new'), ['n']);
+  assert.deepEqual(ids('all'), ['e2', 'a', 'n', 's1', 's2', 't', 'e1']);   // by name
+  assert.deepEqual(statusCounts(ms, T), { all: 7, expired: 2, today: 1, soon: 2, active: 1, new: 1 });
 });
