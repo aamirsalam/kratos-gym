@@ -64,3 +64,13 @@ test('theme colours meet WCAG AA (4.5:1) where they carry text', () => {
   assert.ok(contrast(t.accentText, CARD) >= 4.5, 'accent text on cards');
   assert.ok(contrast(t.accent, BG) < 4.5, 'sanity: raw accent is not used as small text on dark');
 });
+
+test('manifest icons exist, include a maskable 512, and the app uses the logo', () => {
+  const m = JSON.parse(read('public/manifest.json'));
+  for (const i of m.icons) assert.ok(readFileSync('public/' + i.src).length > 500, i.src);
+  assert.ok(m.icons.some(i => i.purpose === 'maskable' && i.sizes === '512x512'), 'maskable 512');
+  assert.ok(m.icons.every(i => i.purpose !== 'any maskable'), 'any and maskable are separate files');
+  const svg = read('public/logo.svg');
+  assert.match(svg, /#D7263D/i);
+  assert.match(read('public/index.html'), /rel="icon" href="logo\.svg"/);
+});
