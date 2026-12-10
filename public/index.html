@@ -158,6 +158,14 @@ details.adv summary::-webkit-details-marker{display:none}
 .qr{background:#fff;border-radius:14px;padding:6px;width:min(240px,100%);margin:6px auto 14px}
 .qr svg{display:block;width:100%;height:auto}
 #qr-link{font-size:14px}
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -2px 12px;padding:2px}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid var(--line);background:var(--card);color:var(--muted);font:600 14px/1 var(--font-body);min-height:40px;padding:0 14px;border-radius:20px;cursor:pointer;transition:transform .16s var(--ease-out),background-color .16s,color .16s}
+.chip .n{color:var(--muted);font-variant-numeric:tabular-nums;margin-left:2px}
+.chip[aria-pressed=true]{background:var(--accent-dark);border-color:var(--accent-dark);color:#fff}
+.chip[aria-pressed=true] .n{color:#fff}
+.chip:active{transform:scale(.97)}
+@media (prefers-reduced-motion:reduce){.chip{transition:none}.chip:active{transform:none}}
 #print-qr{display:none}
 @media print{
   body>*{display:none!important}

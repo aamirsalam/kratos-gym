@@ -1,6 +1,6 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
-import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover} from './billing.js';
+import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
@@ -31,7 +31,7 @@ const fresh=()=>({version:4,members:[],payments:[],plans:SEED_PLANS.map(p=>({...
 
 let state=fresh(), tab='collect';
 let today=ymd(new Date()), thisMonth=today.slice(0,7);
-const ui={month:thisMonth,search:'',showArchived:false,lastMode:'UPI',member:null};
+const ui={month:thisMonth,search:'',status:'all',showArchived:false,lastMode:'UPI',member:null};
 
 /* ---------- cloud data layer (Firebase Auth + Firestore) ----------
    Data lives in Firestore under studios/kratos:
@@ -271,14 +271,19 @@ function viewMembers(){
   if(cur.length){
     const per=state.plans.map(p=>[p.name,cur.filter(m=>planOf(m).id===p.id).length]).filter(x=>x[1]);
     h+=`<p class="sub" style="margin:2px 2px 10px"><b style="color:var(--ink)">${plural(cur.length,'member')}</b>${per.length>1?', '+per.map(([n,c])=>`${esc(n)} ${c}`).join(', '):''}</p>`;
+    const c=statusCounts(cur,today);
+    h+=`<div class="chips" role="group" aria-label="Show members by status">${STATUS_FILTERS.map(k=>`<button type="button" class="chip" data-act="status" data-id="${k}" aria-pressed="${ui.status===k}">${CHIP_LABEL[k]} <span class="n">${c[k]}</span></button>`).join('')}</div>`;
   }
   return h+`<div id="s-list">${memberListHtml()}</div>`;
 }
 function memberListHtml(){
   const q=ui.search.toLowerCase().trim(), arch=state.members.filter(m=>!m.active).length;
-  const list=state.members.filter(m=>(ui.showArchived||m.active)&&(!q||m.name.toLowerCase().includes(q)||(m.phone||'').includes(q))).sort(byName);
+  const found=state.members.filter(m=>(ui.showArchived||m.active)&&(!q||m.name.toLowerCase().includes(q)||(m.phone||'').includes(q)));
+  // a status chip shows current members only, in the order that chip needs (see filterByStatus)
+  const list=ui.status==='all'?found.sort(byName):filterByStatus(found.filter(m=>m.active),ui.status,today);
   let h='';
-  if(!list.length)h+=empty(q?'No matches':'No members yet',q?`No member name or phone contains “${esc(q)}”.`:'Add your members and choose their plan.',q?'<button class="btn" data-act="search-clear">Clear search</button>':demoLink());
+  if(!list.length&&ui.status!=='all'&&!q)h+=empty('No one here',`No current member is in “${CHIP_LABEL[ui.status]}”.`,'<button class="btn" data-act="status" data-id="all">Show all members</button>');
+  else if(!list.length)h+=empty(q?'No matches':'No members yet',q?`No member name or phone contains “${esc(q)}”.`:'Add your members and choose their plan.',q?'<button class="btn" data-act="search-clear">Clear search</button>':demoLink());
   else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${esc(planOf(m).name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}</span>${m.active?statusChip(m):''}<span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
   if(arch)h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past members (${arch})</button></p>`;
   return h;
@@ -524,6 +529,7 @@ function showQueue(){
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
 const csv=rows=>'﻿'+rows.map(r=>r.map(v=>{v=String(v??'');if(/^[=+\-@\t\r]/.test(v))v="'"+v;// stop Excel running a cell as a formula
     return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
+const CHIP_LABEL={all:'All',expired:'Expired',today:'Expires today',soon:'Expiring soon',active:'Active',new:'Not paid yet'};
 const STATUS_LABEL={new:'New',active:'Active',soon:'Expires soon',today:'Expires soon',expired:'Expired'};
 
 /* ---------- sample data (test environment only) ---------- */
@@ -597,6 +603,7 @@ const ACT={
     const b=writeBatch(db);b.delete(doc(db,...BASE,'joinRequests',id));b.commit().catch(e=>console.error(e));
     render();toast('Request deleted');
   },
+  status:k=>{if(!STATUS_FILTERS.includes(k))return;ui.status=k;render();document.querySelector(`[data-act=status][data-id=${k}]`)?.focus()},
   'search-clear':()=>{ui.search='';render();document.getElementById('s-search')?.focus()},
   'remind-all':()=>{const L=collectLists();queue={ids:[...L.today,...L.soon,...L.expired].filter(m=>waNumber(m.phone)).map(m=>m.id),i:0,opened:0,skipped:0,sent:false};if(queue.ids.length)showQueue()},
   'q-open':()=>{if(!queue)return;const m=memberById(queue.ids[queue.i]);window.open(waLink(m,fillMsg(m)),'_blank');queue.opened++;queue.sent=true;showQueue()},

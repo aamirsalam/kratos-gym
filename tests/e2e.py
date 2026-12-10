@@ -447,10 +447,33 @@ async def joinapp(b):
     check('no JS errors (join requests)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
+async def statuschips(b):
+    ctx, pg = await new_page(b, mobile=True)
+    await signed_in_with_sample(pg)
+    await pg.click('nav >> text=Members'); await pg.wait_for_timeout(100)
+    first = lambda: pg.eval_on_selector_all('#s-list .item b', 'e=>e.map(x=>x.textContent.split(" ")[0])')
+    await pg.click('[data-act=status][data-id=expired]'); exp = await first()
+    pressed = await pg.get_attribute('[data-act=status][data-id=expired]', 'aria-pressed')
+    focused = await pg.evaluate("document.activeElement.dataset.id")
+    await pg.click('[data-act=status][data-id=soon]'); soon = await first()
+    label = await pg.inner_text('[data-act=status][data-id=soon]')
+    check('status chips filter and order members', exp == ['Sana', 'Karan'] and soon == ['Divya', 'Vikram', 'Neha']
+          and pressed == 'true' and await pg.get_attribute('[data-act=status][data-id=expired]', 'aria-pressed') == 'false'
+          and '3' in label and focused == 'expired', (exp, soon, pressed, label, focused))
+    await pg.fill('#s-search', 'zzz'); await pg.dispatch_event('#s-search', 'input')
+    check('search applies inside a status chip', await pg.locator('#s-list .item').count() == 0)
+    await pg.fill('#s-search', ''); await pg.dispatch_event('#s-search', 'input')
+    await pg.click('[data-act=status][data-id=all]')
+    check('All chip shows every current member by name', len(await first()) == 9)
+    sw = await pg.evaluate('document.documentElement.scrollWidth')
+    check('chips do not widen the page at 412px', sw <= 412, sw)
+    check('no JS errors (chips)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, joinapp):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, joinapp, statuschips):
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])
         await b.close()
