@@ -3,10 +3,11 @@
 Run:  pip install playwright && python -m playwright install chromium && python tests/e2e.py
 Exits non-zero if any check fails. Used by .github/workflows/deploy.yml before every deploy.
 """
-import asyncio, functools, json, os, shutil, sys, tempfile, threading
+import asyncio, datetime as dt, functools, json, os, shutil, sys, tempfile, threading
 from urllib.parse import unquote
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from playwright.async_api import async_playwright
+sys.stdout.reconfigure(encoding='utf-8')  # names and ₹ in failure output
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SITE = tempfile.mkdtemp(prefix='kratos-site-')
@@ -155,8 +156,9 @@ async def collect(b):
     check('expiring rows show days left', await pg.locator('text=3 days left').count() == 1)
     check('sample paidUntil matches the spec maths', member_named(await fs(pg), 'Rahul Menon')[1]['paidUntil'] == '2026-01-30')
     # reminder queue: one chat at a time
+    check('reminder count leaves out members without a phone', 'Send reminders (5)' in await pg.inner_text('[data-act=remind-all]') and await pg.locator('main >> text=1 member without a phone number').count() == 1)
     await pg.click('[data-act=remind-all]'); await pg.wait_for_timeout(100)
-    check('queue: starts at 1 of 6 with the most urgent', (await pg.inner_text('#q-pos')) == '1 of 6' and (await pg.inner_text('#q-name')) == 'Rahul Menon')
+    check('queue: starts at 1 of 5 with the most urgent', (await pg.inner_text('#q-pos')) == '1 of 5' and (await pg.inner_text('#q-name')) == 'Rahul Menon')
     check('queue: nothing opened before tapping', await opened(pg) == [])
     await pg.click('[data-act=q-open]'); await pg.wait_for_timeout(100)
     o = await opened(pg); msg = unquote(o[-1]) if o else ''
@@ -167,9 +169,8 @@ async def collect(b):
     await pg.click('[data-act=q-next]')                      # Skip Divya
     for _ in range(3):                                     # Vikram, Neha, Sana
         await pg.click('[data-act=q-open]'); await pg.click('[data-act=q-next]'); await pg.wait_for_timeout(50)
-    check('queue: member without a phone is shown as skipped', await pg.locator('#q-nophone').count() == 1 and (await pg.inner_text('#q-name')) == 'Karan Gill')
-    await pg.click('[data-act=q-next]'); await pg.wait_for_timeout(100)
-    check('queue: summary at the end', await pg.locator('dialog >> text=4 chats opened, 2 skipped').count() == 1)
+    await pg.wait_for_timeout(100)
+    check('queue: summary at the end', await pg.locator('dialog >> text=4 chats opened, 1 skipped').count() == 1)
     check('queue: 4 chats opened in total', len(await opened(pg)) == 4)
     await pg.click('dialog [data-act=dlg-close]')
     # date rollover while the app stays open: Rahul moves from "today" to "expired", Divya to "today"
@@ -245,11 +246,38 @@ async def billing(b):
     await pg.click('main [data-act=pay]')
     check('missing plan falls back to the first plan', await pg.evaluate("document.getElementById('pay-plan').value") == 'monthly')
     await pg.keyboard.press('Escape')
+    # a ₹0 payment asks first (tests accept every dialog, so it still saves)
+    await pg.click('main [data-act=pay]'); await pg.fill('#pay-amount', '0'); n0 = len(pg.dialogs)
+    await pg.click('dialog >> text=Save payment'); await pg.wait_for_timeout(150)
+    check('a zero payment asks before saving', any('Save a payment of ₹0' in m for m in pg.dialogs[n0:]), pg.dialogs[n0:])
+    # two devices offline both extended from the same paidUntil: the app moves the second cover period
+    pays = [(k, v) for k, v in payments(await fs(pg)).items() if v['memberId'] == mid and v['kind'] == 'plan']
+    k, last = max(pays, key=lambda kv: kv[1]['coverEnd'])
+    dup = dict(last); await pg.evaluate(f"window.__fakeRemote('studios/kratos/payments/zzdup',{json.dumps(dup)})"); await pg.wait_for_timeout(300)
+    span = (dt.date.fromisoformat(last['coverEnd']) - dt.date.fromisoformat(last['coverStart'])).days + 1
+    want = (dt.date.fromisoformat(last['coverEnd']) + dt.timedelta(days=span)).isoformat()
+    after = members(await fs(pg))[mid]['paidUntil']
+    check('offline double payment: both months count after sync', after == want, f'{after} != {want}')
     await pg.click('nav >> text=Settings'); await pg.click('text=Reports & income')
     async with pg.expect_download() as dl: await pg.click('[data-act=csv-pay]')
     check('payments CSV downloads', (await dl.value).suggested_filename == 'kratos-payments.csv')
     async with pg.expect_download() as dl: await pg.click('[data-act=csv-members]')
     check('members CSV downloads', (await dl.value).suggested_filename == 'kratos-members.csv')
+    # names typed as formulas must not run in Excel; emoji names keep readable initials
+    for i, nm in (('evil', '=1+1'), ('emo', '🏋️ Ravi')):
+        await pg.evaluate(f"window.__fakeRemote('studios/kratos/members/{i}',{json.dumps({'name': nm, 'phone': '', 'joined': '2026-01-01', 'planId': 'monthly', 'paidUntil': None, 'notes': '', 'active': True})})")
+    await pg.wait_for_timeout(200)
+    async with pg.expect_download() as dl: await pg.click('[data-act=csv-members]')
+    text = open(await (await dl.value).path(), encoding='utf-8-sig').read()
+    check('CSV escapes a name that looks like a formula', "\n'=1+1," in text and '\n=1+1' not in text)
+    await pg.click('nav >> text=Members')
+    check('emoji name gets letter initials', 'R' == (await pg.locator('main .item', has_text='Ravi').locator('.av').inner_text()))
+    n_all = await pg.locator('main .item').count()
+    await pg.fill('#s-search', 'zzzz'); await pg.wait_for_timeout(100)
+    await pg.click('main [data-act=search-clear]'); await pg.wait_for_timeout(100)
+    sv, ni = await pg.input_value('#s-search'), await pg.locator('main .item').count()
+    check('Clear search brings the list back', sv == '' and ni == n_all > 0, (sv, ni, n_all))
+    await pg.click('nav >> text=Settings'); await pg.click('text=Reports & income')
     check('income: 12 month bars', await pg.locator('.barc').count() == 12)
     check('no JS errors (billing)', not pg.errors, pg.errors[:2])
     await ctx.close()

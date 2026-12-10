@@ -1,5 +1,5 @@
 import {sanitizeBackup} from './backup.js';
-import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment} from './billing.js';
+import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
@@ -22,7 +22,8 @@ const monthLabel=m=>parse(m+'-01').toLocaleDateString('en-IN',{month:'long',year
 const shortMonth=m=>parse(m+'-01').toLocaleDateString('en-IN',{month:'short'});
 const fmtDate=s=>s?parse(s.slice(0,10)).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}):'';
 const addMonth=(m,n)=>{const d=parse(m+'-01');d.setMonth(d.getMonth()+n);return ymd(d).slice(0,7)};
-const initials=n=>n.trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase();
+// first letter or digit of the first two words; skips emoji so they are never cut in half
+const initials=n=>n.trim().split(/\s+/).map(w=>(w.match(/[\p{L}\p{N}]/u)||[''])[0]).filter(Boolean).slice(0,2).join('').toUpperCase();
 const byName=(a,b)=>a.name.localeCompare(b.name);
 const plural=(n,w)=>n+' '+w+(n===1?'':'s');
 const fresh=()=>({version:4,members:[],payments:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT});
@@ -77,7 +78,20 @@ function onData(name,snap,sig,apply){
   if(!serverSynced&&SOURCES.every(n=>server[n])){serverSynced=true;changed=true}
   // Don't show an empty app from an empty offline cache: wait for the server unless the cache has data
   if(phase==='loading'&&SOURCES.every(n=>loaded[n])&&(serverSynced||state.members.length)){phase='ready';changed=true}
+  if(changed&&phase==='ready'&&serverSynced&&rechain())save();
   if(changed&&phase==='ready')softRender();
+}
+// Two devices that took a payment for the same member offline both extended from the same paidUntil.
+// Once the server copy is complete, move the overlapping cover periods so both payments count.
+function rechain(){
+  let any=false;const by=new Map();
+  state.payments.forEach(p=>{if(p.kind==='plan')(by.get(p.memberId)||by.set(p.memberId,[]).get(p.memberId)).push(p)});
+  state.members.forEach(m=>{
+    const mine=by.get(m.id)||[],r=chainCover(mine,m.id);
+    r.changed.forEach(f=>{Object.assign(mine.find(p=>p.id===f.id),f);any=true});
+    if(r.paidUntil&&r.paidUntil>(m.paidUntil||'')){m.paidUntil=r.paidUntil;any=true}
+  });
+  return any;
 }
 // Firestore listeners stop for good after an error; re-subscribe with backoff, keeping what's on screen
 let retryT=null, retryN=0;
@@ -197,15 +211,16 @@ const demoLink=()=>IS_PROD?'':'<p class="hint" style="margin-top:14px">Just expl
 /* ---------- To collect ---------- */
 function viewCollect(){
   if(!state.members.length)return empty('Add your first member','Add a member to start tracking renewals.',`<button class="btn primary" data-act="member-new">Add a member</button>${demoLink()}`);
-  const L=collectLists(), queue=[...L.today,...L.soon,...L.expired];
-  const due=queue.reduce((t,m)=>t+Number(planOf(m).price||0),0);
+  const L=collectLists(), dueList=[...L.today,...L.soon,...L.expired], queue=dueList.filter(m=>waNumber(m.phone)), noPhone=dueList.length-queue.length;
+  const due=dueList.reduce((t,m)=>t+Number(planOf(m).price||0),0);
   const inc=received(thisMonth).total;
   let h=backupBanner()+`<div class="stats">
       <div class="stat up"><small>Expiring in 3 days</small><b>${L.soon.length}</b></div>
       <div class="stat up"><small>Expires today</small><b>${L.today.length}</b></div>
       <div class="stat due"><small>Expired</small><b>${L.expired.length}</b></div>
       <div class="stat ok"><small>Received in ${shortMonth(thisMonth)}</small><b>${rupee(inc)}</b></div></div>`;
-  if(queue.length)h+=`<div class="rowline" style="margin:0 2px 6px"><button class="btn primary" data-act="remind-all">Send reminders (${queue.length})</button><span class="hint" style="margin:0">Renewals due: ${rupee(due)}</span></div>`;
+  if(queue.length)h+=`<div class="rowline" style="margin:0 2px 6px"><button class="btn primary" data-act="remind-all">Send reminders (${queue.length})</button><span class="hint" style="margin:0">Renewals due: ${rupee(due)}${noPhone?`. ${plural(noPhone,'member')} without a phone number`:''}</span></div>`;
+  else if(dueList.length)h+=`<p class="hint" style="margin:0 2px 6px">Renewals due: ${rupee(due)}. No one due has a phone number for reminders.</p>`;
   else h+='<p class="hint" style="text-align:center;margin:8px 0">Everyone is paid up. Nothing to collect.</p>';
   const row=m=>{const p=planOf(m),ph=waNumber(m.phone);
     return `<div class="item">${dayCounter(m)}<span class="grow"><button class="link" data-act="open-member" data-id="${esc(m.id)}">${esc(m.name)}</button><small>${esc(p.name)}, ${rupee(p.price)}</small><small>${m.paidUntil?'Paid until '+fmtDate(m.paidUntil):'No payment yet'}</small>${m.paidUntil?`<small class="sr">${statusText(m)}</small>`:''}</span>
@@ -230,7 +245,7 @@ function memberListHtml(){
   const q=ui.search.toLowerCase().trim(), arch=state.members.filter(m=>!m.active).length;
   const list=state.members.filter(m=>(ui.showArchived||m.active)&&(!q||m.name.toLowerCase().includes(q)||(m.phone||'').includes(q))).sort(byName);
   let h='';
-  if(!list.length)h+=empty(q?'No matches':'No members yet',q?'':'Add your members and choose their plan.',q?'':demoLink());
+  if(!list.length)h+=empty(q?'No matches':'No members yet',q?`No member name or phone contains “${esc(q)}”.`:'Add your members and choose their plan.',q?'<button class="btn" data-act="search-clear">Clear search</button>':demoLink());
   else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${esc(planOf(m).name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}</span>${m.active?statusChip(m):''}<span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
   if(arch)h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past members (${arch})</button></p>`;
   return h;
@@ -425,8 +440,11 @@ function payForm(mid){
     <div class="dlg-actions">${cancelBtns('Save payment')}</div>`,
   fd=>{const pl=planById(fd.get('planId'))||plan, date=fd.get('date');
     if(!isRealDate(date)){toast('Check the date');return false}
+    const amt=Math.max(0,Number(fd.get('amount'))||0);
+    // catch a typo like 10000 for 1000, or a payment saved with no amount
+    if((amt===0||amt>pl.price*5)&&!confirm(`Save a payment of ${rupee(amt)}? The ${pl.name} plan is ${rupee(pl.price)}.`))return false;
     ui.lastMode=fd.get('mode');
-    const recs=paymentRecords({member:m,plan:pl,payments:state.payments,date,amount:Math.max(0,Number(fd.get('amount'))||0),joinFee:first?Math.max(0,Number(fd.get('joinFee'))||0):0,mode:fd.get('mode'),newId:uid});
+    const recs=paymentRecords({member:m,plan:pl,payments:state.payments,date,amount:amt,joinFee:first?Math.max(0,Number(fd.get('joinFee'))||0):0,mode:fd.get('mode'),newId:uid});
     state.payments.push(...recs);
     const last=recs[recs.length-1];m.paidUntil=last.coverEnd;m.planId=pl.id;
     toast('Payment saved. Paid until '+fmtDate(last.coverEnd));
@@ -467,7 +485,8 @@ function showQueue(){
 
 /* ---------- files ---------- */
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
-const csv=rows=>'﻿'+rows.map(r=>r.map(v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
+const csv=rows=>'﻿'+rows.map(r=>r.map(v=>{v=String(v??'');if(/^[=+\-@\t\r]/.test(v))v="'"+v;// stop Excel running a cell as a formula
+    return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
 const STATUS_LABEL={new:'New',active:'Active',soon:'Expires soon',today:'Expires soon',expired:'Expired'};
 
 /* ---------- sample data (test environment only) ---------- */
@@ -520,7 +539,8 @@ const ACT={
     save();render();toast('Payment removed');
   },
   remind:id=>{const m=memberById(id);if(!waNumber(m.phone)){toast('No valid phone number for '+m.name);return}window.open(waLink(m,fillMsg(m)),'_blank')},
-  'remind-all':()=>{const L=collectLists();queue={ids:[...L.today,...L.soon,...L.expired].map(m=>m.id),i:0,opened:0,skipped:0,sent:false};if(queue.ids.length)showQueue()},
+  'search-clear':()=>{ui.search='';render();document.getElementById('s-search')?.focus()},
+  'remind-all':()=>{const L=collectLists();queue={ids:[...L.today,...L.soon,...L.expired].filter(m=>waNumber(m.phone)).map(m=>m.id),i:0,opened:0,skipped:0,sent:false};if(queue.ids.length)showQueue()},
   'q-open':()=>{if(!queue)return;const m=memberById(queue.ids[queue.i]);window.open(waLink(m,fillMsg(m)),'_blank');queue.opened++;queue.sent=true;showQueue()},
   'q-next':()=>{if(!queue)return;if(!queue.sent)queue.skipped++;queue.i++;queue.sent=false;showQueue()},
   'reset-msg':()=>{state.waTemplate=DEFAULT_MSG;save();render();toast('Message reset')},

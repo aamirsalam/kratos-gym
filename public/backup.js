@@ -1,7 +1,7 @@
 // Checks a backup file before it is restored, and keeps only the fields the app uses.
 // A backup is untrusted input: anyone can edit the JSON, and a restore writes it to the database.
 // Throws an Error with a plain message if the file is not usable.
-import { isRealDate, SEED_PLANS } from './billing.js';
+import { isRealDate, SEED_PLANS, todayStr as today } from './billing.js';
 
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const MAX = { members: 5000, payments: 200000, plans: 20 };
@@ -14,7 +14,6 @@ const id = (v, what) => ID.test(v) ? v : fail(`Invalid ${what} id`);
 const date = (v, what) => isRealDate(v) ? v : fail(`Invalid ${what} date`);
 const dateOrNull = (v, what) => v === null || v === undefined || v === '' ? null : date(v, what);
 const list = (v, max, what) => Array.isArray(v) && v.length <= max ? v : fail(`Too many or missing ${what}`);
-const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 
 export function sanitizeBackup(d, defaults) {
   if (!d || typeof d !== 'object') fail('Not a backup file');

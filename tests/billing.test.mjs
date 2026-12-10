@@ -1,7 +1,7 @@
 // Run: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS } from '../public/billing.js';
+import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover } from '../public/billing.js';
 
 const MONTHLY = SEED_PLANS.find(p => p.id === 'monthly');
 const QUARTERLY = SEED_PLANS.find(p => p.id === 'quarterly');
@@ -113,4 +113,37 @@ test('undo of a joining fee alone leaves paidUntil unchanged', () => {
   const r = undoPayment(recs, recs[0].id);
   assert.equal(r.paidUntil, undefined);
   assert.deepEqual(r.payments.map(p => p.kind), ['plan']);
+});
+
+test('undo of a second same-day payment keeps the first payment\'s joining fee', () => {
+  const m = { id: 'm9', paidUntil: null };
+  const a = pay(m, MONTHLY, [], '2026-12-01');           // join + plan
+  m.paidUntil = a[1].coverEnd;
+  const b = pay(m, MONTHLY, a, '2026-12-01');            // second month, same day, no join
+  const all = [...a, ...b];
+  const r = undoPayment(all, b[0].id);
+  assert.deepEqual(r.payments.map(p => p.kind), ['join', 'plan']);
+  assert.equal(r.paidUntil, a[1].coverEnd);
+});
+
+test('chainCover re-chains two payments that two offline devices started from the same paidUntil', () => {
+  const m = { id: 'm10', paidUntil: '2026-12-12' };
+  const a = pay(m, MONTHLY, [{ memberId: 'm10', kind: 'plan' }], '2026-12-10')[0];
+  const b = pay(m, MONTHLY, [{ memberId: 'm10', kind: 'plan' }], '2026-12-10')[0];
+  assert.equal(a.coverStart, b.coverStart);              // the conflict
+  const r = chainCover([a, b], 'm10');
+  assert.equal(r.paidUntil, '2027-02-10');               // 13 Dec + 60 days - 1
+  assert.equal(r.changed.length, 1);
+  assert.deepEqual(r.changed[0], { id: b.id, coverStart: '2027-01-12', coverEnd: '2027-02-10', prevPaidUntil: '2027-01-11' });
+});
+
+test('chainCover leaves normal early and late renewals alone', () => {
+  const m = { id: 'm11', paidUntil: null };
+  const a = pay(m, MONTHLY, [], '2026-10-01');
+  m.paidUntil = a[1].coverEnd;
+  const b = pay(m, QUARTERLY, a, '2026-12-20');          // late renewal, restarts on the payment date
+  const r = chainCover([...a, ...b], 'm11');
+  assert.deepEqual(r.changed, []);
+  assert.equal(r.paidUntil, b[0].coverEnd);
+  assert.equal(chainCover([], 'm11').paidUntil, undefined);
 });

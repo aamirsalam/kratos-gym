@@ -11,6 +11,8 @@ const pad = n => String(n).padStart(2, '0');
 const toDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const fromDate = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 
+// today's date on this device's calendar
+export const todayStr = () => fromDate(new Date());
 export const addDays = (s, n) => { const d = toDate(s); d.setDate(d.getDate() + n); return fromDate(d); };
 // whole days from a to b (b later = positive); Math.round absorbs a DST hour
 export const daysBetween = (a, b) => Math.round((toDate(b) - toDate(a)) / 864e5);
@@ -56,8 +58,31 @@ export function undoPayment(payments, id) {
   if (!canUndo(payments, id)) throw new Error('Only the latest payment can be undone');
   const p = payments.find(x => x.id === id);
   if (p.kind === 'join') return { payments: payments.filter(x => x !== p), paidUntil: undefined };
+  // the joining fee belongs to the first plan payment, so it goes only when no other plan payment is left
+  const lastPlan = !payments.some(x => x !== p && x.memberId === p.memberId && x.kind === 'plan');
   return {
-    payments: payments.filter(x => x !== p && !(x.kind === 'join' && x.memberId === p.memberId && x.date === p.date)),
+    payments: payments.filter(x => x !== p && !(lastPlan && x.kind === 'join' && x.memberId === p.memberId && x.date === p.date)),
     paidUntil: p.prevPaidUntil ?? null,
   };
+}
+
+// Two devices that take a payment offline both start from the same paidUntil, so their cover periods
+// overlap. Normal renewals never overlap (early ones start the day after, late ones on the payment date).
+// Walk the member's plan payments in order and move any overlapping one to start after the one before.
+// Returns the payments that need new dates and the paidUntil the member should have
+// (undefined when the member has no plan payments).
+export function chainCover(payments, memberId) {
+  const plans = payments.filter(p => p.memberId === memberId && p.kind === 'plan')
+    .sort((a, b) => a.coverStart.localeCompare(b.coverStart) || a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id)));
+  const changed = [];
+  let end;
+  for (const p of plans) {
+    if (end && p.coverStart <= end) {
+      const coverStart = addDays(end, 1);
+      const fix = { id: p.id, coverStart, coverEnd: addDays(coverStart, daysBetween(p.coverStart, p.coverEnd)), prevPaidUntil: end };
+      changed.push(fix);
+      end = fix.coverEnd;
+    } else if (!end || p.coverEnd > end) end = p.coverEnd;
+  }
+  return { changed, paidUntil: end };
 }
