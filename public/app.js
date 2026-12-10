@@ -1,4 +1,5 @@
 import {sanitizeBackup} from './backup.js';
+import {qrSvg} from './qr.js';
 import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
@@ -26,7 +27,7 @@ const addMonth=(m,n)=>{const d=parse(m+'-01');d.setMonth(d.getMonth()+n);return 
 const initials=n=>n.trim().split(/\s+/).map(w=>(w.match(/[\p{L}\p{N}]/u)||[''])[0]).filter(Boolean).slice(0,2).join('').toUpperCase();
 const byName=(a,b)=>a.name.localeCompare(b.name);
 const plural=(n,w)=>n+' '+w+(n===1?'':'s');
-const fresh=()=>({version:4,members:[],payments:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT});
+const fresh=()=>({version:4,members:[],payments:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,joinKey:null});
 
 let state=fresh(), tab='collect';
 let today=ymd(new Date()), thisMonth=today.slice(0,7);
@@ -34,7 +35,8 @@ const ui={month:thisMonth,search:'',showArchived:false,lastMode:'UPI',member:nul
 
 /* ---------- cloud data layer (Firebase Auth + Firestore) ----------
    Data lives in Firestore under studios/kratos:
-     studios/kratos                 -> settings (plans, waTemplate, receiptTemplate, lastBackup)
+     studios/kratos                 -> settings (plans, waTemplate, receiptTemplate, lastBackup, joinKey)
+     studios/kratos/joinRequests/{id} -> {name, phone, consent, key, createdAt}, written by the public join page
      studios/kratos/members/{id}    -> {name, phone, joined, planId, paidUntil, active, notes, left?}
      studios/kratos/payments/{id}   -> {memberId, kind:'join'|'plan', planId, amount, date, mode, coverStart?, coverEnd?, prevPaidUntil?}
    paidUntil is stored on the member so a scheduled job can query it later.
@@ -45,10 +47,12 @@ const BASE=['studios','kratos'];
 const COLS=['members','payments'];
 const SOURCES=['settings',...COLS];
 let synced={}, sigs={}, loaded={}, server={}, serverSynced=false, unsub=[], pendingRender=false;
+// Join requests from the public join page. Kept apart from `state`: never backed up, never re-saved.
+let joinReqs=[]; const handledReqs=new Set();
 const clean=o=>JSON.parse(JSON.stringify(o));
 const sortKeys=v=>Array.isArray(v)?v.map(sortKeys):(v&&typeof v==='object')?Object.keys(v).sort().reduce((o,k)=>(o[k]=sortKeys(v[k]),o),{}):v;
 const stable=o=>JSON.stringify(sortKeys(o));
-const settingsOf=()=>({plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,lastBackup:state.lastBackup});
+const settingsOf=()=>({plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,lastBackup:state.lastBackup,joinKey:state.joinKey});
 function toDocs(){
   const byId=a=>new Map(a.map(x=>{const d=clean(x);delete d.id;return [x.id,d]}));
   return {members:byId(state.members),payments:byId(state.payments)};
@@ -102,7 +106,7 @@ function scheduleResync(now){
 }
 function subscribe(keep){
   stopSync();
-  if(!keep){synced={settings:null};COLS.forEach(c=>synced[c]=new Map());sigs={};serverSynced=false;state=fresh()}
+  if(!keep){synced={settings:null};COLS.forEach(c=>synced[c]=new Map());sigs={};serverSynced=false;state=fresh();joinReqs=[]}
   loaded={};server={};
   const onErr=e=>{console.error(e);
     if(e.code==='permission-denied'){phase='denied';stopSync();render();return}
@@ -114,6 +118,7 @@ function subscribe(keep){
       const f=fresh(),x=d||{};
       state.plans=Array.isArray(x.plans)&&x.plans.length?x.plans:f.plans;
       state.waTemplate=x.waTemplate||f.waTemplate;state.receiptTemplate=x.receiptTemplate||f.receiptTemplate;state.lastBackup=x.lastBackup??null;
+      state.joinKey=typeof x.joinKey==='string'?x.joinKey:null;
       synced.settings=d?stable(d):null;
     });
   },onErr));
@@ -124,6 +129,13 @@ function subscribe(keep){
       state[c]=rows.map(([id,d])=>({id,...d}));
     });
   },onErr)));
+  // Not one of SOURCES: the app does not wait for it, and a missing rule only hides the requests.
+  unsub.push(onSnapshot(collection(db,...BASE,'joinRequests'),opts,snap=>{
+    const ms=x=>x&&typeof x.toMillis==='function'?x.toMillis():0;
+    joinReqs=snap.docs.map(x=>{const d=x.data()||{};return {id:x.id,name:String(d.name||'').slice(0,100),phone:String(d.phone||'').slice(0,20),at:ms(d.createdAt)}})
+      .filter(r=>!handledReqs.has(r.id)).sort((a,b)=>a.at-b.at);
+    if(phase==='ready')softRender();
+  },e=>{if(e.code==='permission-denied'){joinReqs=[];return}onErr(e)}));
 }
 async function signIn(){
   if(!navigator.onLine){toast('Connect to the internet to sign in');return}
@@ -209,12 +221,33 @@ const monthInput=id=>`<label class="field month"><span>Month</span><input type="
 const demoLink=()=>IS_PROD?'':'<p class="hint" style="margin-top:14px">Just exploring? <a href="#" data-act="demo">Load sample data</a></p>';
 
 /* ---------- To collect ---------- */
+function joinRequestsHtml(){
+  if(!joinReqs.length)return'';
+  const same=r=>{const n=waNumber(r.phone);return n&&state.members.find(m=>m.active&&waNumber(m.phone)===n)};
+  const when=r=>r.at?new Date(r.at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'';
+  return `<h2 class="sect" id="l-join">Join requests <span class="n">(${joinReqs.length})</span></h2><div class="list">${joinReqs.map(r=>{const m=same(r);
+    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small>${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
+      <span class="actions"><button class="btn sm ghost" data-act="jr-delete" data-id="${esc(r.id)}">Delete</button><button class="btn primary sm" data-act="jr-approve" data-id="${esc(r.id)}">Approve</button></span></div>`}).join('')}</div>`;
+}
+const joinUrl=()=>new URL('join.html?k='+encodeURIComponent(state.joinKey||''),location.href).href;
+const newJoinKey=()=>{const a='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';return [...crypto.getRandomValues(new Uint8Array(24))].map(b=>a[b%62]).join('')};
+function qrDialog(){
+  if(!state.joinKey){state.joinKey=newJoinKey();save()}
+  const url=joinUrl();
+  openDlg(`<h2>Join QR code</h2>
+    <p class="hint">New members scan this at the desk and send their name and number. Their request shows up in To collect for you to approve.</p>
+    <div class="qr">${qrSvg(url,6)}</div>
+    <label class="field"><span>Join link</span><input id="qr-link" readonly value="${esc(url)}"></label>
+    <div class="row"><button type="button" class="btn" data-act="qr-copy">Copy link</button><button type="button" class="btn" data-act="qr-print">Print</button><button type="button" class="btn ghost" data-act="qr-new">Make a new code</button></div>
+    <p class="hint" style="margin-top:10px">A new code stops old printed copies from working.</p>
+    <div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Done</button></div>`,()=>false);
+}
 function viewCollect(){
-  if(!state.members.length)return empty('Add your first member','Add a member to start tracking renewals.',`<button class="btn primary" data-act="member-new">Add a member</button>${demoLink()}`);
+  if(!state.members.length)return joinRequestsHtml()+empty('Add your first member','Add a member to start tracking renewals.',`<button class="btn primary" data-act="member-new">Add a member</button>${demoLink()}`);
   const L=collectLists(), dueList=[...L.today,...L.soon,...L.expired], queue=dueList.filter(m=>waNumber(m.phone)), noPhone=dueList.length-queue.length;
   const due=dueList.reduce((t,m)=>t+Number(planOf(m).price||0),0);
   const inc=received(thisMonth).total;
-  let h=backupBanner()+`<div class="stats">
+  let h=backupBanner()+joinRequestsHtml()+`<div class="stats">
       <div class="stat up"><small>Expiring in 3 days</small><b>${L.soon.length}</b></div>
       <div class="stat up"><small>Expires today</small><b>${L.today.length}</b></div>
       <div class="stat due"><small>Expired</small><b>${L.expired.length}</b></div>
@@ -301,6 +334,7 @@ function viewSettings(){
     <textarea id="set-receipt" rows="3">${esc(state.receiptTemplate)}</textarea>
     <div class="preview" id="receipt-preview">${esc(fillReceipt(s,{amount:planOf(s).price,date:today,mode:'UPI',coverEnd:s.paidUntil,planId:planOf(s).id}))}</div>
     <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{date}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-receipt">Reset</button></p></div>
+  <button class="item" data-act="join-qr" style="margin-bottom:12px"><span class="grow"><b>Join QR code</b><small>New members scan it to send their details</small></span><span class="chev" aria-hidden="true">›</span></button>
   <button class="item" data-act="tab" data-id="reports" style="margin-bottom:16px"><span class="grow"><b>Reports &amp; income</b><small>Money received, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
   <div class="card"><h2>Backup</h2><p class="hint">Your data is safe in your account and on all your devices. A backup file is an extra copy, so download one now and then.</p>
     <div class="rowline"><button class="btn" data-act="backup">Download backup</button><span class="hint" style="margin:0">Last: ${lb?fmtDate(lb):'never'}</span></div></div>
@@ -373,6 +407,9 @@ function render(){
   const navTab=NAV_OF[tab]||tab;
   document.querySelectorAll('nav button').forEach(b=>{const on=b.dataset.id===navTab;b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   placePill(pillTab!==null&&pillTab!==navTab);pillTab=navTab;
+  const cb=document.querySelector('nav [data-id=collect]'), n=joinReqs.length;let nb=cb.querySelector('.nbadge');
+  if(n){if(!nb){nb=document.createElement('span');nb.className='nbadge';cb.append(nb)}nb.innerHTML=`<span aria-hidden="true">${n>99?'99+':n}</span><span class="sr">, ${plural(n,'join request')}</span>`}
+  else if(nb)nb.remove();
   document.getElementById('main').innerHTML=VIEWS[tab]();
 }
 
@@ -539,6 +576,27 @@ const ACT={
     save();render();toast('Payment removed');
   },
   remind:id=>{const m=memberById(id);if(!waNumber(m.phone)){toast('No valid phone number for '+m.name);return}window.open(waLink(m,fillMsg(m)),'_blank')},
+  'join-qr':()=>qrDialog(),
+  'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state.joinKey=newJoinKey();save();qrDialog();toast('New code made')},
+  'qr-copy':()=>{const url=joinUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const i=document.getElementById('qr-link');if(i){i.focus();i.select()}toast('Copy the selected link')})},
+  'qr-print':()=>{const url=joinUrl(),pq=document.getElementById('print-qr');
+    pq.innerHTML=`<img src="logo.svg" alt="" width="96" height="96"><h1>Join Kratos Gym</h1><p>Scan with your phone camera and send your name and number.</p><div class="qr">${qrSvg(url,10)}</div><p class="url">${esc(url)}</p>`;
+    window.print()},
+  'jr-approve':id=>{
+    const r=joinReqs.find(x=>x.id===id);if(!r||handledReqs.has(id))return;
+    handledReqs.add(id);joinReqs=joinReqs.filter(x=>x.id!==id);
+    const m={id:uid(),name:r.name||'New member',phone:r.phone,joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true};
+    state.members.push(m);
+    const b=writeBatch(db);b.delete(doc(db,...BASE,'joinRequests',id));b.commit().catch(e=>console.error(e));
+    save();render();toast(m.name+' added');payForm(m.id);
+  },
+  'jr-delete':id=>{
+    const r=joinReqs.find(x=>x.id===id);if(!r)return;
+    if(!confirm(`Delete the join request from ${r.name||'this person'}?`))return;
+    handledReqs.add(id);joinReqs=joinReqs.filter(x=>x.id!==id);
+    const b=writeBatch(db);b.delete(doc(db,...BASE,'joinRequests',id));b.commit().catch(e=>console.error(e));
+    render();toast('Request deleted');
+  },
   'search-clear':()=>{ui.search='';render();document.getElementById('s-search')?.focus()},
   'remind-all':()=>{const L=collectLists();queue={ids:[...L.today,...L.soon,...L.expired].filter(m=>waNumber(m.phone)).map(m=>m.id),i:0,opened:0,skipped:0,sent:false};if(queue.ids.length)showQueue()},
   'q-open':()=>{if(!queue)return;const m=memberById(queue.ids[queue.i]);window.open(waLink(m,fillMsg(m)),'_blank');queue.opened++;queue.sent=true;showQueue()},
@@ -556,9 +614,9 @@ const ACT={
     [...state.members].sort(byName).forEach(m=>out.push([m.name,m.phone,planOf(m).name,m.joined,m.paidUntil||'',STATUS_LABEL[statusOf(m.paidUntil,today)],m.active?'Yes':'No']));
     download('kratos-members.csv',csv(out),'text/csv');
   },
-  backup:()=>{state.lastBackup=new Date().toISOString();save();download(`kratos-backup-${today}.json`,JSON.stringify(state,null,1),'application/json');render();toast('Backup downloaded. Keep it somewhere safe.')},
+  backup:()=>{state.lastBackup=new Date().toISOString();save();const {joinKey,...file}=state;download(`kratos-backup-${today}.json`,JSON.stringify(file,null,1),'application/json');render();toast('Backup downloaded. Keep it somewhere safe.')},
   demo:()=>{if(IS_PROD)return;if(state.members.length&&!confirm('Replace current data with sample data?'))return;loadDemo()},
-  wipe:()=>{if(!confirm('Erase ALL members and payments from your account (on every device)?'))return;if(prompt('Type ERASE to confirm')!=='ERASE')return;state=fresh();ui.member=null;save();render();toast('All data erased')},
+  wipe:()=>{if(!confirm('Erase ALL members and payments from your account (on every device)?'))return;if(prompt('Type ERASE to confirm')!=='ERASE')return;state={...fresh(),joinKey:state.joinKey};ui.member=null;save();render();toast('All data erased')},
 };
 
 document.addEventListener('keydown',e=>{const t=e.target;if((e.key==='Enter'||e.key===' ')&&t.matches&&t.matches('[role=button][data-act]')){e.preventDefault();t.click()}});
@@ -574,7 +632,7 @@ document.addEventListener('change',e=>{
     const r=new FileReader();
     r.onload=()=>{try{const d=sanitizeBackup(JSON.parse(r.result),fresh());
       if(!confirm(`Restore backup with ${plural(d.members.length,'member')}? This replaces ALL current data on every device.`))return;
-      state=d;ui.member=null;save();render();toast('Backup restored')}catch(_){toast('That file is not a valid backup')}};
+      d.joinKey=state.joinKey;state=d;ui.member=null;save();render();toast('Backup restored')}catch(_){toast('That file is not a valid backup')}};
     r.readAsText(t.files[0]);t.value='';
   }
 });

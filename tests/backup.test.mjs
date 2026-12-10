@@ -102,3 +102,8 @@ test('rejects files that are not Kratos backups or are far too large', () => {
   const e = good(); e.plans = Array.from({ length: 21 }, (_, i) => ({ ...good().plans[0], id: 'x' + i }));
   assert.throws(() => sanitizeBackup(e, defaults), /Too many/);
 });
+
+test('restore ignores joinKey', () => {
+  const out = sanitizeBackup({ ...good(), joinKey: 'X'.repeat(24) }, defaults);
+  assert.equal('joinKey' in out, false);
+});

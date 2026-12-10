@@ -153,6 +153,20 @@ details.adv summary::-webkit-details-marker{display:none}
 @media (hover:hover) and (pointer:fine){.btn:hover,button.item:hover{border-color:var(--muted)}.btn.primary:hover{background:var(--accent-dark);border-color:var(--accent-dark)}}
 @keyframes dlg-fade{from{opacity:0}to{opacity:1}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}dialog[open]{animation:dlg-fade .15s linear}.btn:active,nav button:active{transform:none}}
+.nbadge{position:absolute;top:6px;right:calc(50% - 30px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--accent-ink);font:700 11px/18px var(--font-body);text-align:center;pointer-events:none}
+.warnt{color:var(--up)!important;font-weight:600}
+.qr{background:#fff;border-radius:14px;padding:6px;width:min(240px,100%);margin:6px auto 14px}
+.qr svg{display:block;width:100%;height:auto}
+#qr-link{font-size:14px}
+#print-qr{display:none}
+@media print{
+  body>*{display:none!important}
+  #print-qr{display:block!important;color:#000;background:#fff;text-align:center;padding:40px 24px;font-family:var(--font-body)}
+  #print-qr h1{font:700 40px/1.1 var(--font-display);margin:16px 0 8px}
+  #print-qr p{font-size:18px;margin:0 0 18px}
+  #print-qr .qr{width:340px;padding:0}
+  #print-qr .url{font-size:12px;overflow-wrap:anywhere;color:#444}
+}
 </style>
 </head>
 <body>
@@ -166,6 +180,7 @@ details.adv summary::-webkit-details-marker{display:none}
 <main id="main" tabindex="-1"></main>
 <dialog id="dlg"></dialog>
 <div id="toast" role="status"></div>
+<div id="print-qr"></div>
 
 <script src="config.js"></script>
 <script src="boot.js"></script>

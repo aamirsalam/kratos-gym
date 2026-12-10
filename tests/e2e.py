@@ -397,10 +397,60 @@ async def join(b):
     check('no JS errors (join)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
+async def joinapp(b):
+    # owner side: QR card in Settings, join requests in To collect
+    ctx, pg = await new_page(b)
+    await signed_in_with_sample(pg)
+    settings = lambda d: d['studios/kratos']
+    await pg.click('nav >> text=Settings'); await pg.click('[data-act=join-qr]'); await pg.wait_for_timeout(200)
+    key = settings(await fs(pg)).get('joinKey') or ''
+    link = await pg.input_value('#qr-link')
+    check('QR card renders svg and link', await pg.locator('dialog .qr svg path').count() == 1 and len(key) == 24
+          and link.endswith('/join.html?k=' + key), link)
+    await pg.click('[data-act=qr-new]'); await pg.wait_for_timeout(200)
+    key2 = settings(await fs(pg)).get('joinKey') or ''
+    check('make a new code changes key', len(key2) == 24 and key2 != key and (await pg.input_value('#qr-link')).endswith(key2))
+    await pg.click('[data-act=dlg-close]')
+    await pg.locator('[data-act=plan-edit]').first.click(); await pg.fill('input[name=price]', '1100'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    d = await fs(pg)
+    check('plan edit keeps joinKey', settings(d)['plans'][0]['price'] == 1100 and settings(d).get('joinKey') == key2)
+    async with pg.expect_download() as dl: await pg.click('text=Download backup')
+    backup = json.load(open(await (await dl.value).path(), encoding='utf-8'))
+    await pg.click('text=Advanced')
+    await pg.set_input_files('#import-file', files=[{'name': 'b.json', 'mimeType': 'application/json', 'buffer': json.dumps({**backup, 'joinKey': 'Z' * 24}).encode()}])
+    await pg.wait_for_timeout(400)
+    check('restore keeps joinKey', 'joinKey' not in backup and settings(await fs(pg)).get('joinKey') == key2)
+    await pg.click('text=Advanced'); await pg.click('text=Erase all data'); await pg.wait_for_timeout(300)
+    check('erase keeps joinKey', settings(await fs(pg)).get('joinKey') == key2)
+    await pg.click('nav >> text=Settings'); await pg.click('text=Advanced')
+    await pg.set_input_files('#import-file', files=[{'name': 'b.json', 'mimeType': 'application/json', 'buffer': json.dumps(backup).encode()}])
+    await pg.wait_for_timeout(400)
+    mid, mem = next((i, v) for i, v in members(await fs(pg)).items() if v.get('phone'))
+    req = lambda rid, name, phone: pg.evaluate(f"window.__fakeRemote('studios/kratos/joinRequests/{rid}',{json.dumps({'name': name, 'phone': phone, 'consent': True, 'key': key2, 'createdAt': {}})})")
+    await req('r1', 'Meera Iyer', mem['phone']); await req('r2', '<img src=x onerror=window.__pwned=1>', '98765 44444')
+    await pg.click('nav >> text=To collect'); await pg.wait_for_timeout(200)
+    check('request shows in To collect with same-phone hint', await pg.locator('#l-join').count() == 1
+          and await pg.locator('text=Same phone as ' + mem['name']).count() == 1
+          and (await pg.inner_text('nav [data-id=collect] .nbadge')).startswith('2'))
+    check('hostile name is escaped', not await pg.evaluate('!!window.__pwned') and await pg.locator('text=<img src=x onerror=window.__pwned=1>').count() == 1)
+    n0 = len(members(await fs(pg)))
+    await pg.evaluate("const b=document.querySelector('[data-act=jr-approve][data-id=r1]');b.click();b.click()"); await pg.wait_for_timeout(300)
+    d = await fs(pg)
+    new = [v for v in members(d).values() if v['name'] == 'Meera Iyer']
+    check('approve creates member and opens Take payment', len(new) == 1 and new[0]['paidUntil'] is None and new[0]['phone'] == mem['phone']
+          and 'studios/kratos/joinRequests/r1' not in d and await pg.locator('dialog #pay-amount').count() == 1)
+    await pg.keyboard.press('Escape'); await req('r1', 'Meera Iyer', mem['phone']); await pg.wait_for_timeout(300)
+    check('second approve does nothing', len(members(await fs(pg))) == n0 + 1 and await pg.locator('[data-act=jr-approve][data-id=r1]').count() == 0)
+    await pg.click('[data-act=jr-delete][data-id=r2]'); await pg.wait_for_timeout(300)
+    check('delete removes request', 'studios/kratos/joinRequests/r2' not in await fs(pg) and await pg.locator('#l-join').count() == 0
+          and await pg.locator('nav [data-id=collect] .nbadge').count() == 0)
+    check('no JS errors (join requests)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, joinapp):
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])
         await b.close()
