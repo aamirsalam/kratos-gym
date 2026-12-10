@@ -1,4 +1,4 @@
-// Run: node --test tests/
+// Run: node --test tests/*.test.mjs
 // Brand checks: no leftover names from other projects, manifest matches the env theme, colours pass WCAG AA.
 import test from 'node:test';
 import assert from 'node:assert/strict';
