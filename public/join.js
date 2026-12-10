@@ -24,7 +24,7 @@ function start(){
   const db=initializeFirestore(initializeApp(ENV.firebase),{});
 
   const err=el('p',{className:'err',id:'j-err',role:'alert'});err.hidden=true;
-  const name=el('input',{type:'text',id:'j-name',maxLength:100,autocomplete:'name',required:true});
+  const name=el('input',{type:'text',id:'j-name',maxLength:100,autocomplete:'name',autocapitalize:'words',spellcheck:false,required:true});
   const phone=el('input',{type:'tel',id:'j-phone',maxLength:20,autocomplete:'tel',inputMode:'tel',required:true});
   const consent=el('input',{type:'checkbox',id:'j-consent'});
   const trap=el('input',{type:'text',id:'j-web',tabIndex:-1,autocomplete:'off'});
@@ -39,7 +39,9 @@ function start(){
     err,btn);
   main.append(form);
 
-  const fail=(text,focus)=>{err.textContent=text;err.hidden=false;btn.disabled=false;btn.textContent='Send request';focus?.focus()};
+  const fields=[name,phone,consent];
+  const fail=(text,bad)=>{err.textContent=text;err.hidden=false;btn.disabled=false;btn.textContent='Send request';
+    fields.forEach(f=>{if(f===bad){f.setAttribute('aria-invalid','true');f.setAttribute('aria-describedby','j-err')}else{f.removeAttribute('aria-invalid');f.removeAttribute('aria-describedby')}});bad?.focus()};
   const done=n=>{
     form.remove();
     const t=new Date().toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});

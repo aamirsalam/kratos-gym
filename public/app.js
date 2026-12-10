@@ -529,7 +529,7 @@ function showQueue(){
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
 const csv=rows=>'﻿'+rows.map(r=>r.map(v=>{v=String(v??'');if(/^[=+\-@\t\r]/.test(v))v="'"+v;// stop Excel running a cell as a formula
     return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
-const CHIP_LABEL={all:'All',expired:'Expired',today:'Expires today',soon:'Expiring soon',active:'Active',new:'Not paid yet'};
+const CHIP_LABEL={all:'All',expired:'Expired',today:'Expires today',soon:'Expires soon',active:'Active',new:'Not paid yet'};
 const STATUS_LABEL={new:'New',active:'Active',soon:'Expires soon',today:'Expires soon',expired:'Expired'};
 
 /* ---------- sample data (test environment only) ---------- */

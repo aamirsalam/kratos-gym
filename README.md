@@ -25,7 +25,7 @@ Billing is rolling, not by calendar month. Each member has a `paidUntil` date (t
   Quarterly (₹3,000, 90 days, no joining fee).
 - The To collect screen lists members expiring in 3 days, expiring today, and expired (with days
   overdue). "Send reminders" opens one WhatsApp chat at a time with the message filled in.
-- The Members screen has status chips: All, Expired, Expires today, Expiring soon, Active and Not paid
+- The Members screen has status chips: All, Expired, Expires today, Expires soon, Active and Not paid
   yet, each with a count. Expired lists the most recently expired first; the others list whoever runs
   out soonest first.
 
