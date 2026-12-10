@@ -9,8 +9,8 @@ const IS_PROD=!ENV||ENV.name==='prod';
 const THEME=(ENV&&ENV.theme)||{};
 /* ---------- constants & helpers ---------- */
 const GYM=THEME.name||'Kratos Gym';
-const DEFAULT_MSG="Hi {name}, your Kratos Gym membership is paid until {expiry}. Renewal is {amount}. See you at the gym!";
-const DEFAULT_RECEIPT="Received {amount} from {name} on {date}. Your membership is paid until {expiry}. Thank you!";
+const DEFAULT_MSG="Hi {name}, this is Kratos Gym. Your membership end date is {expiry}. Renewal fee: {amount}. Thank you.";
+const DEFAULT_RECEIPT="Received {amount} from {name} on {date} at Kratos Gym. Your membership is now paid until {expiry}. Thank you.";
 const MODES=['UPI','Cash','Bank transfer','Other'];
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
@@ -92,7 +92,7 @@ function subscribe(keep){
   loaded={};server={};
   const onErr=e=>{console.error(e);
     if(e.code==='permission-denied'){phase='denied';stopSync();render();return}
-    if(!retryT){if(!retryN)toast('Connection problem — retrying…');scheduleResync()}};
+    if(!retryT){if(!retryN)toast('Connection problem. Retrying…');scheduleResync()}};
   const opts={includeMetadataChanges:true};
   unsub.push(onSnapshot(doc(db,...BASE),opts,snap=>{
     const d=snap.exists()?snap.data():null;
@@ -155,6 +155,14 @@ function statusText(m){
   if(k==='today')return 'Ends today';
   return plural(left,'day')+' left';
 }
+// Scoreboard counter for to-collect rows: the number is days left (or days overdue), the label says which.
+function dayCounter(m){
+  const k=statusOf(m.paidUntil,today);
+  if(k==='new')return '<span class="dc none" aria-hidden="true"><b>New</b></span>';
+  const left=daysBetween(today,m.paidUntil), n=Math.abs(left);
+  const label=k==='expired'?(n===1?'day over':'days over'):k==='today'?'last day':(n===1?'day left':'days left');
+  return `<span class="dc ${k==='expired'?'due':'up'}" aria-hidden="true"><b>${k==='today'?0:n}</b><small>${label}</small></span>`;
+}
 const waNumber=p=>{let n=(p||'').replace(/\D/g,'').replace(/^0+/,'');if(n.length===10)n='91'+n;return n.length>=11?n:''};
 const fill=(tpl,vals)=>tpl.replace(/\{(\w+)\}/g,(x,k)=>vals[k]??x);
 const fillMsg=m=>fill(state.waTemplate||DEFAULT_MSG,{name:m.name,amount:rupee(planOf(m).price),expiry:fmtDate(m.paidUntil)||'—'});
@@ -188,7 +196,7 @@ const demoLink=()=>IS_PROD?'':'<p class="hint" style="margin-top:14px">Just expl
 
 /* ---------- To collect ---------- */
 function viewCollect(){
-  if(!state.members.length)return empty('Add your first member','Members, their plan and the date they are paid until.',`<button class="btn primary" data-act="member-new">Add a member</button>${demoLink()}`);
+  if(!state.members.length)return empty('Add your first member','Add a member to start tracking renewals.',`<button class="btn primary" data-act="member-new">Add a member</button>${demoLink()}`);
   const L=collectLists(), queue=[...L.today,...L.soon,...L.expired];
   const due=queue.reduce((t,m)=>t+Number(planOf(m).price||0),0);
   const inc=received(thisMonth).total;
@@ -200,21 +208,21 @@ function viewCollect(){
   if(queue.length)h+=`<div class="rowline" style="margin:0 2px 6px"><button class="btn primary" data-act="remind-all">Send reminders (${queue.length})</button><span class="hint" style="margin:0">Renewals due: ${rupee(due)}</span></div>`;
   else h+='<p class="hint" style="text-align:center;margin:8px 0">Everyone is paid up. Nothing to collect.</p>';
   const row=m=>{const p=planOf(m),ph=waNumber(m.phone);
-    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><button class="link" data-act="open-member" data-id="${esc(m.id)}">${esc(m.name)}</button><small>${esc(p.name)} · ${rupee(p.price)}${m.paidUntil?' · paid until '+fmtDate(m.paidUntil):''}</small><small class="${statusOf(m.paidUntil,today)==='expired'?'duet':''}">${statusText(m)}</small></span>
+    return `<div class="item">${dayCounter(m)}<span class="grow"><button class="link" data-act="open-member" data-id="${esc(m.id)}">${esc(m.name)}</button><small>${esc(p.name)}, ${rupee(p.price)}</small><small>${m.paidUntil?'Paid until '+fmtDate(m.paidUntil):'No payment yet'}</small>${m.paidUntil?`<small class="sr">${statusText(m)}</small>`:''}</span>
       <span class="actions">${ph?`<button class="btn sm" data-act="remind" data-id="${esc(m.id)}">Remind</button>`:'<span class="hint" style="margin:0">No phone</span>'}<button class="btn primary sm" data-act="pay" data-id="${esc(m.id)}">Take payment</button></span></div>`};
-  const sect=(id,t,a)=>a.length?`<h2 class="sect" id="${id}">${t} (${a.length})</h2><div class="list">${a.map(row).join('')}</div>`:'';
+  const sect=(id,t,a)=>a.length?`<h2 class="sect" id="${id}">${t} <span class="n">(${a.length})</span></h2><div class="list">${a.map(row).join('')}</div>`:'';
   return h+sect('l-soon','Expiring in 3 days',L.soon)+sect('l-today','Expires today',L.today)+sect('l-expired','Expired',L.expired)+sect('l-new','Not paid yet',L.fresh)
-    +`<p class="hint" style="margin:16px 2px 0"><button class="link u" data-act="tab" data-id="reports">Money received and downloads ›</button></p>`;
+    +`<p class="hint" style="margin:16px 2px 0"><button class="link u" data-act="tab" data-id="reports">Money received and downloads</button></p>`;
 }
 
 /* ---------- Members ---------- */
 function viewMembers(){
-  let h=`<div class="bar"><input class="grow" id="s-search" type="search" value="${esc(ui.search)}" placeholder="Search members" aria-label="Search members" style="flex:1 1 180px">
+  let h=`<div class="bar"><input class="grow" id="s-search" type="search" value="${esc(ui.search)}" placeholder="Search members…" aria-label="Search members" style="flex:1 1 180px">
     <button class="btn primary" data-act="member-new">+ Add member</button></div>`;
   const cur=state.members.filter(m=>m.active);
   if(cur.length){
     const per=state.plans.map(p=>[p.name,cur.filter(m=>planOf(m).id===p.id).length]).filter(x=>x[1]);
-    h+=`<p class="sub" style="margin:2px 2px 10px"><b style="color:var(--ink)">${plural(cur.length,'member')}</b>${per.length>1?' · '+per.map(([n,c])=>`${esc(n)} ${c}`).join(' · '):''}</p>`;
+    h+=`<p class="sub" style="margin:2px 2px 10px"><b style="color:var(--ink)">${plural(cur.length,'member')}</b>${per.length>1?', '+per.map(([n,c])=>`${esc(n)} ${c}`).join(', '):''}</p>`;
   }
   return h+`<div id="s-list">${memberListHtml()}</div>`;
 }
@@ -223,7 +231,7 @@ function memberListHtml(){
   const list=state.members.filter(m=>(ui.showArchived||m.active)&&(!q||m.name.toLowerCase().includes(q)||(m.phone||'').includes(q))).sort(byName);
   let h='';
   if(!list.length)h+=empty(q?'No matches':'No members yet',q?'':'Add your members and choose their plan.',q?'':demoLink());
-  else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${esc(planOf(m).name)}${m.paidUntil?' · paid until '+fmtDate(m.paidUntil):''}${m.phone?' · '+esc(m.phone):''}</small></span>${m.active?statusChip(m):''}<span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
+  else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${esc(planOf(m).name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}</span>${m.active?statusChip(m):''}<span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
   if(arch)h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past members (${arch})</button></p>`;
   return h;
 }
@@ -233,11 +241,11 @@ function viewMember(){
   const p=planOf(m), ph=waNumber(m.phone);
   const pays=paysOf(m.id).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.kind==='plan')-(a.kind==='plan'));
   const payRow=x=>{const pl=planById(x.planId);
-    return `<div class="item compact"><span class="grow"><b>${x.kind==='join'?'Joining fee':esc(pl?pl.name:'Membership')}</b><small class="okt">${rupee(x.amount)} received ${fmtDate(x.date)} · ${esc(x.mode)}</small>${x.kind==='plan'?`<small>Covers ${fmtDate(x.coverStart)} – ${fmtDate(x.coverEnd)}</small>`:''}</span>
+    return `<div class="item compact"><span class="grow"><b>${x.kind==='join'?'Joining fee':esc(pl?pl.name:'Membership')}</b><small class="okt">${rupee(x.amount)} received ${fmtDate(x.date)} by ${esc(x.mode)}</small>${x.kind==='plan'?`<small>Covers ${fmtDate(x.coverStart)} – ${fmtDate(x.coverEnd)}</small>`:''}</span>
       <span class="actions">${x.kind==='plan'&&ph?`<button class="btn sm ghost" data-act="receipt" data-id="${esc(x.id)}">Receipt</button>`:''}${canUndo(state.payments,x.id)?`<button class="btn sm ghost" data-act="pay-undo" data-id="${esc(x.id)}">Undo</button>`:''}</span></div>`};
-  return `<button class="link back" data-act="tab" data-id="members">‹ Members</button>
+  return `<button class="link back" data-act="tab" data-id="members">Back to members</button>
     <div class="card"><div class="profile"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><div class="grow"><div class="rowline"><h2 class="pname">${esc(m.name)}</h2>${m.active?statusChip(m):'<span class="pill">left</span>'}<button class="btn sm" style="margin-left:auto" data-act="member-edit" data-id="${esc(m.id)}">Edit</button></div>
-      <small>${esc(p.name)} · ${rupee(p.price)} for ${p.days} days</small><small>Joined ${fmtDate(m.joined)||'—'}${m.phone?' · '+esc(m.phone):''}</small>${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div></div>
+      <small>${esc(p.name)}, ${rupee(p.price)} for ${p.days} days</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div></div>
     <div class="stats"><div class="stat ${{expired:'due',soon:'up',today:'up',active:'ok',new:''}[statusOf(m.paidUntil,today)]}"><small>Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b><small>${statusText(m)}</small></div></div>
     <div class="row" style="margin-bottom:16px"><button class="btn primary" data-act="pay" data-id="${esc(m.id)}">Take payment</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}</div>
     <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':'<p class="hint">No payments yet.</p>'}</div>`;
@@ -251,12 +259,14 @@ function viewReports(){
   const m=ui.month, inc=received(m), fs=fyStart(m), fe=addMonth(fs,11);
   const fyTotal=state.payments.reduce((t,p)=>{const pm=(p.date||'').slice(0,7);return pm>=fs&&pm<=fe?t+(Number(p.amount)||0):t},0);
   const last12=[...Array(12)].map((_,i)=>addMonth(m,i-11)).map(x=>[x,received(x).total]), mx=Math.max(1,...last12.map(x=>x[1]));
-  return `<button class="link back" data-act="tab" data-id="settings">‹ Settings</button>
+  return `<button class="link back" data-act="tab" data-id="settings">Back to settings</button>
     <div class="bar">${monthInput('r-month')}</div>
     <div class="card"><h2>Money received</h2>
-      <div class="stats" style="margin-bottom:6px"><div class="stat ok"><small>${monthLabel(m)}</small><b>${rupee(inc.total)}</b><small>${plural(inc.n,'payment')}${inc.join?' · joining fees '+rupee(inc.join):''}${Object.keys(inc.by).length?' · '+Object.entries(inc.by).map(([k,v])=>`${esc(k)} ${rupee(v)}`).join(' · '):''}</small></div>
+      <div class="stats" style="margin-bottom:6px"><div class="stat ok"><small>${monthLabel(m)}</small><b>${rupee(inc.total)}</b><small>${plural(inc.n,'payment')}${inc.join?', joining fees '+rupee(inc.join):''}${Object.keys(inc.by).length?', '+Object.entries(inc.by).map(([k,v])=>`${esc(k)} ${rupee(v)}`).join(', '):''}</small></div>
       <div class="stat"><small>Financial year ${fs.slice(0,4)}–${String(+fs.slice(0,4)+1).slice(2)}</small><b>${rupee(fyTotal)}</b><small>Apr – Mar</small></div></div>
-      <div class="bars">${last12.map(([x,v])=>`<div class="barc${x===m?' cur':''}" title="${monthLabel(x)}: ${rupee(v)}"><span class="bv">${v?Math.round(v/1000)+'k':''}</span><div class="ibar" style="--h:${(v/mx).toFixed(3)}"></div><small>${shortMonth(x).slice(0,3)}</small></div>`).join('')}</div>
+      <h3 class="chart-t">Received per month, last 12 months</h3>
+      <div class="bars" aria-hidden="true">${last12.map(([x,v])=>`<div class="barc${x===m?' cur':''}" title="${monthLabel(x)}: ${rupee(v)}"><span class="bv">${x===m&&v?rupee(v):''}</span><div class="ibar" style="--h:${(v/mx).toFixed(3)}"></div><small>${shortMonth(x).slice(0,3)}</small></div>`).join('')}</div>
+      <table class="sr"><caption>Received per month</caption><tr><th scope="col">Month</th><th scope="col">Received</th></tr>${last12.map(([x,v])=>`<tr><td>${monthLabel(x)}</td><td>${rupee(v)}</td></tr>`).join('')}</table>
       <p class="hint" style="margin:8px 0 0">Counted by the date money was received.</p></div>
     <div class="card"><h2>Download for Excel</h2><div class="row"><button class="btn" data-act="csv-pay">All payments (CSV)</button><button class="btn ghost" data-act="csv-members">Members (CSV)</button></div></div>`;
 }
@@ -264,7 +274,7 @@ function viewReports(){
 /* ---------- Settings ---------- */
 function viewSettings(){
   const s=sampleMember(), lb=state.lastBackup;
-  return `<div class="card"><h2>Plans</h2><div class="list">${state.plans.map(p=>`<button class="item compact" data-act="plan-edit" data-id="${esc(p.id)}"><span class="grow"><b>${esc(p.name)}</b><small>${rupee(p.price)} · ${p.days} days · ${Number(p.joinFee)>0?'joining fee '+rupee(p.joinFee):'no joining fee'}</small></span><span class="chev" aria-hidden="true">›</span></button>`).join('')}</div>
+  return `<div class="card"><h2>Plans</h2><div class="list">${state.plans.map(p=>`<button class="item compact" data-act="plan-edit" data-id="${esc(p.id)}"><span class="grow"><b>${esc(p.name)}</b><small>${rupee(p.price)} for ${p.days} days</small><small>${Number(p.joinFee)>0?'Joining fee '+rupee(p.joinFee):'No joining fee'}</small></span><span class="chev" aria-hidden="true">›</span></button>`).join('')}</div>
     <p class="hint" style="margin-top:10px">The joining fee is added to a member's first payment only.</p>
     <button class="btn primary" data-act="plan-new">+ Add plan</button></div>
   <div class="card"><h2>WhatsApp messages</h2>
@@ -282,7 +292,7 @@ function viewSettings(){
   <div class="card"><h2>Account</h2><div class="rowline"><span class="grow" style="min-width:0;overflow-wrap:anywhere">${esc(user&&user.email||'')}${IS_PROD?'':` <span class="pill">${esc(ENV.name)}</span>`}</span><button class="btn sm" data-act="signout">Sign out</button></div>
     <p class="hint" style="margin:10px 0 0">${navigator.onLine?'Online. Changes sync to all your devices.':'Offline. Changes are saved and will sync when you reconnect.'}</p>
     <details class="adv"><summary>Advanced</summary>
-      <p class="hint">${plural(state.members.length,'member')} · ${plural(state.payments.length,'payment')}</p>
+      <p class="hint">${plural(state.members.length,'member')}, ${plural(state.payments.length,'payment')}</p>
       <div class="row"><label class="btn sm">Restore from backup<input type="file" id="import-file" accept=".json,application/json" hidden></label>${state.members.length||IS_PROD?'':'<button class="btn sm" data-act="demo">Load sample data</button>'}<button class="btn sm danger" data-act="wipe">Erase all data</button></div>
       <p class="hint" style="margin-top:8px">Restoring a backup replaces everything on all devices.</p></details></div>`;
 }
@@ -304,7 +314,7 @@ function placePill(animate){
       {transform:`translateX(${l+span*.06}px) scaleY(.86)`,width:span*.88+'px',offset:.42},
       {transform:`translateX(${to.x}px) scaleY(1.04)`,width:to.w+'px',offset:.78},
       {transform:`translateX(${to.x}px) scaleY(1)`,width:to.w+'px'}],
-      {duration:520,easing:'cubic-bezier(.33,1.1,.5,1)'});
+      {duration:280,easing:'cubic-bezier(.33,1.1,.5,1)'});
   }
   setPill(to.x,to.w);pillPos=to;
 }
@@ -334,7 +344,7 @@ window.addEventListener('resize',()=>placePill(false));
 const VIEWS={collect:viewCollect,members:viewMembers,member:viewMember,reports:viewReports,settings:viewSettings};
 const NAV_OF={member:'members',reports:'settings'};
 function gate(){
-  const card=(t,p,a)=>`<div class="gate"><img src="icon-192.png" alt=""><h2>${t}</h2>${p?`<p>${p}</p>`:''}${a||''}</div>`;
+  const card=(t,p,a)=>`<div class="gate"><img src="icon-192.png" alt="" width="72" height="72"><h2>${t}</h2>${p?`<p>${p}</p>`:''}${a||''}</div>`;
   if(phase==='noconfig')return card('Not configured','This copy of the app has no Firebase settings (config.js).');
   if(phase==='signedout')return card(`Welcome to ${esc(GYM)}`,'Sign in to see your members and renewals.','<button class="btn primary" data-act="signin">Sign in with Google</button>');
   if(phase==='denied')return card('No access',`<b>${esc(user&&user.email||'This account')}</b> isn't allowed to use this app. Sign in with the account that was given access.`,'<button class="btn primary" data-act="signout">Use a different account</button>');
@@ -358,7 +368,7 @@ function openDlg(html,onSubmit){dlg.innerHTML=`<form>${html}</form>`;dlgSubmit=o
 dlg.addEventListener('close',()=>{queue=null;if(pendingRender){pendingRender=false;render()}});
 dlg.addEventListener('submit',e=>{e.preventDefault();if(dlgSubmit&&dlgSubmit(new FormData(e.target))!==false){dlg.close();save();render()}});
 const cancelBtns=label=>`<button type="button" class="btn ghost" data-act="dlg-close">Cancel</button><button class="btn primary">${label}</button>`;
-const planOptions=sel=>state.plans.map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)} · ${rupee(p.price)} · ${p.days} days</option>`).join('');
+const planOptions=sel=>state.plans.map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)}, ${rupee(p.price)}, ${p.days} days</option>`).join('');
 
 function memberForm(m){
   const isNew=!m; m=m||{name:'',phone:'',joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true};
@@ -404,7 +414,7 @@ function payForm(mid){
   const m=memberById(mid);if(!m)return;
   payMember=mid;
   const plan=planOf(m), first=!hasPlanPayment(m.id);
-  openDlg(`<h2>Take payment</h2><p class="hint" style="margin:-6px 0 0">${esc(m.name)}${m.paidUntil?' · paid until '+fmtDate(m.paidUntil):' · first payment'}</p>
+  openDlg(`<h2>Take payment</h2><p class="hint" style="margin:-6px 0 0">${esc(m.name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):', first payment'}</p>
     <label class="field"><span>Plan</span><select name="planId" id="pay-plan">${planOptions(plan.id)}</select></label>
     <div class="bar" style="margin:0"><label class="field grow"><span>Membership (₹)</span><input name="amount" id="pay-amount" type="number" min="0" inputmode="numeric" required value="${plan.price}"></label>
     ${first?`<label class="field grow"><span>Joining fee (₹)</span><input name="joinFee" id="pay-join" type="number" min="0" inputmode="numeric" value="${plan.joinFee}"></label>`:''}</div>
@@ -419,7 +429,7 @@ function payForm(mid){
     const recs=paymentRecords({member:m,plan:pl,payments:state.payments,date,amount:Math.max(0,Number(fd.get('amount'))||0),joinFee:first?Math.max(0,Number(fd.get('joinFee'))||0):0,mode:fd.get('mode'),newId:uid});
     state.payments.push(...recs);
     const last=recs[recs.length-1];m.paidUntil=last.coverEnd;m.planId=pl.id;
-    toast('Payment saved · paid until '+fmtDate(last.coverEnd));
+    toast('Payment saved. Paid until '+fmtDate(last.coverEnd));
     if(fd.get('receipt'))sendReceipt(m,{...last,amount:recs.reduce((t,r)=>t+r.amount,0)})});
   paySummary(m);
 }
@@ -430,7 +440,7 @@ function paySummary(m){
   const join=jf?Math.max(0,Number(jf.value)||0):0;
   if(!isRealDate(date)){box.textContent='Pick the date the money was received.';return}
   const c=coverFor(m.paidUntil||null,date,pl.days);
-  box.innerHTML=`<span>New paid-until date</span><b id="pay-until">${fmtDate(c.coverEnd)}</b><small>Covers ${fmtDate(c.coverStart)} – ${fmtDate(c.coverEnd)} (${pl.days} days)${join?` · total ${rupee(amt+join)} incl. joining fee`:''}</small>`;
+  box.innerHTML=`<span>New paid-until date</span><b id="pay-until">${fmtDate(c.coverEnd)}</b><small>Covers ${fmtDate(c.coverStart)} – ${fmtDate(c.coverEnd)} (${pl.days} days)${join?`. Total ${rupee(amt+join)} incl. joining fee`:''}</small>`;
 }
 
 /* ---------- reminder queue: one WhatsApp chat at a time ---------- */
@@ -439,17 +449,20 @@ function showQueue(){
   const q=queue;
   if(q.i>=q.ids.length){
     openDlg(`<h2>Reminders done</h2><p>${plural(q.opened,'chat')} opened${q.skipped?`, ${q.skipped} skipped`:''}.</p><div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Close</button></div>`,()=>{});
+    dlg.querySelector('.btn.primary').focus();
     return;
   }
   const m=memberById(q.ids[q.i]), ph=waNumber(m.phone);
   openDlg(`<h2>Send reminders</h2><p class="hint" style="margin:-6px 0 0" id="q-pos">${q.i+1} of ${q.ids.length}</p>
-    <div class="rowline"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b id="q-name">${esc(m.name)}</b><small style="display:block;color:var(--muted)">${statusText(m)}${m.paidUntil?' · paid until '+fmtDate(m.paidUntil):''}</small></span></div>
+    <div class="rowline"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b id="q-name">${esc(m.name)}</b><small style="display:block;color:var(--muted)">${statusText(m)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small></span></div>
     ${ph?`<div class="preview" id="q-msg">${esc(fillMsg(m))}</div>
       <p class="hint" style="margin:0">${q.sent?'Tap send in WhatsApp, then come back here for the next one.':'Opens WhatsApp with the message filled in.'}</p>`
       :'<p class="warn" id="q-nophone">No valid phone number. This member will be skipped.</p>'}
     <div class="dlg-actions"><span class="left"><button type="button" class="btn ghost" data-act="dlg-close">Stop</button></span>
       ${ph&&!q.sent?`<button type="button" class="btn" data-act="q-next">Skip</button><button type="button" class="btn primary" data-act="q-open">Open WhatsApp</button>`
         :`<button type="button" class="btn primary" data-act="q-next">${q.i+1<q.ids.length?'Next':'Finish'}</button>`}</div>`,()=>false);
+  // the dialog content was replaced, so put keyboard focus back on the next step's main button
+  dlg.querySelector('.btn.primary').focus();
 }
 
 /* ---------- files ---------- */

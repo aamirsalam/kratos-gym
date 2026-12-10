@@ -183,7 +183,7 @@ async def billing(b):
     ctx, pg = await new_page(b)
     await pg.clock.install(time='2026-01-01T10:00:00')
     await sign_in(pg)
-    await pg.click('text=Add a member'); await pg.fill('input[name=name]', 'Test Member'); await pg.fill('input[name=phone]', '98765 11111')
+    await pg.click('main [data-act=member-new]'); await pg.fill('input[name=name]', 'Test Member'); await pg.fill('input[name=phone]', '98765 11111')
     await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
     mid, m = member_named(await fs(pg), 'Test Member')
     check('new member saved with plan and no paidUntil', m['planId'] == 'monthly' and m['paidUntil'] is None and m['joined'] == '2026-01-01')
