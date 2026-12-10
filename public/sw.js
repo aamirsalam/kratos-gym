@@ -1,6 +1,6 @@
-// ClassHQ service worker — makes the app open offline.
+// Kratos Gym service worker — makes the app open offline.
 // __BUILD__ is replaced with the commit SHA by the deploy workflow, so every deploy gets a fresh cache.
-const CACHE = 'classhq-__BUILD__';
+const CACHE = 'kratos-__BUILD__';
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
 const FILES = ['./', './index.html', './app.js', './backup.js', './boot.js', './config.js', './manifest.json', './icon-192.png', './icon-512.png'];
 const SDK_FILES = ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js'].map(f => SDK + f);

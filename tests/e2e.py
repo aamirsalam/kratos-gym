@@ -1,4 +1,4 @@
-"""End-to-end tests for ClassHQ against a fake Firebase (no network, no real project).
+"""End-to-end tests for Kratos Gym against a fake Firebase (no network, no real project).
 
 Run:  pip install playwright && python -m playwright install chromium && python tests/e2e.py
 Exits non-zero if any check fails. Used by .github/workflows/deploy.yml before every deploy.
@@ -8,10 +8,10 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from playwright.async_api import async_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SITE = tempfile.mkdtemp(prefix='classhq-site-')
+SITE = tempfile.mkdtemp(prefix='kratos-site-')
 shutil.copytree(os.path.join(ROOT, 'public'), SITE, dirs_exist_ok=True)
 with open(os.path.join(SITE, 'config.js'), 'w') as f:
-    f.write("window.CLASSHQ_ENV={name:'test',firebase:{apiKey:'fake',authDomain:'fake',projectId:'fake',appId:'fake'}};")
+    f.write("window.KRATOS_ENV={name:'test',firebase:{apiKey:'fake',authDomain:'fake',projectId:'fake',appId:'fake'}};")
 FAKE = {n: open(os.path.join(ROOT, 'tests', 'fake', n)).read() for n in os.listdir(os.path.join(ROOT, 'tests', 'fake'))}
 
 _HDR = {h['key']: h['value'] for r in json.load(open(os.path.join(ROOT, 'firebase.json')))['hosting']['headers']
@@ -70,7 +70,7 @@ async def core(b):
     check('empty account -> create batch', await pg.locator('text=Start by creating a batch').count() == 1)
     await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
     d = await fs(pg)
-    check('sample data written to cloud', sum('/students/' in k for k in d) == 9 and 'studios/classhq' in d)
+    check('sample data written to cloud', sum('/students/' in k for k in d) == 9 and 'studios/kratos' in d)
     ops0 = await pg.evaluate('window.__ops')
     await pg.locator('.tile').first.click(); await pg.wait_for_timeout(200)
     # layout guard: the filter bar must span the page (a CSS clash once squashed it)
@@ -82,7 +82,7 @@ async def core(b):
     await pg.reload(); await pg.wait_for_timeout(500); await pg.click('nav >> text=Students')
     check('data persists after reload', await pg.locator('#s-list .item').count() == 9)
     bid = next(v['batchId'] for k, v in (await fs(pg)).items() if '/students/' in k)
-    await pg.evaluate(f"window.__fakeRemote('studios/classhq/students/zzremote',{{name:'Remote Riya',phone:'',batchId:'{bid}',fee:1000,joined:'2026-01-01',notes:'',active:true}})")
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos/students/zzremote',{{name:'Remote Riya',phone:'',batchId:'{bid}',fee:1000,joined:'2026-01-01',notes:'',active:true}})")
     await pg.wait_for_timeout(200)
     check('remote change appears live', await pg.locator('text=Remote Riya').count() == 1)
     # search keeps the same input element (Android keyboards) and filters
@@ -95,7 +95,7 @@ async def core(b):
     await pg.dispatch_event('#s-search', 'input')
     # edit while a remote update arrives
     await pg.locator('#s-list .item').first.click(); await pg.click('[data-act=student-edit]'); await pg.wait_for_timeout(100)
-    await pg.evaluate(f"window.__fakeRemote('studios/classhq/students/zzremote2',{{name:'Another',phone:'',batchId:'{bid}',fee:1000,joined:'2026-01-01',notes:'',active:true}})")
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos/students/zzremote2',{{name:'Another',phone:'',batchId:'{bid}',fee:1000,joined:'2026-01-01',notes:'',active:true}})")
     await pg.fill('textarea[name=notes]', 'edited during sync'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
     check('edit during remote update saved', any(v.get('notes') == 'edited during sync' for k, v in (await fs(pg)).items() if '/students/' in k))
     # delete prompt wording
@@ -108,9 +108,9 @@ async def core(b):
     # settings
     await pg.click('nav >> text=Settings')
     await pg.fill('#set-msg', 'Hi {name} {amount}'); await pg.dispatch_event('#set-msg', 'change'); await pg.wait_for_timeout(100)
-    check('reminder template synced', (await fs(pg))['studios/classhq'].get('waTemplate') == 'Hi {name} {amount}')
+    check('reminder template synced', (await fs(pg))['studios/kratos'].get('waTemplate') == 'Hi {name} {amount}')
     await pg.fill('#set-receipt', 'Got {amount} for {month}'); await pg.dispatch_event('#set-receipt', 'change'); await pg.wait_for_timeout(100)
-    check('receipt template synced', (await fs(pg))['studios/classhq'].get('receiptTemplate') == 'Got {amount} for {month}')
+    check('receipt template synced', (await fs(pg))['studios/kratos'].get('receiptTemplate') == 'Got {amount} for {month}')
     # erase
     await pg.click('text=Advanced'); await pg.click('text=Erase all data'); await pg.wait_for_timeout(300)
     check('erase deletes cloud docs', not any('/students/' in k for k in await fs(pg)))
@@ -140,10 +140,10 @@ async def features(b):
     # --- receipt after Mark paid, phone with leading 0
     d = await fs(pg)
     sid = next(k.split('/')[-1] for k, v in d.items() if '/students/' in k and v.get('phone'))
-    await pg.evaluate(f"""(()=>{{const k='studios/classhq/students/{sid}';const v=JSON.parse(localStorage.fakefs)[k];v.phone='09876500001';window.__fakeRemote(k,v)}})()""")
+    await pg.evaluate(f"""(()=>{{const k='studios/kratos/students/{sid}';const v=JSON.parse(localStorage.fakefs)[k];v.phone='09876500001';window.__fakeRemote(k,v)}})()""")
     await pg.wait_for_timeout(200)
     await pg.click('nav >> text=Fees'); await pg.wait_for_timeout(150)
-    nm = d[f'studios/classhq/students/{sid}']['name']
+    nm = d[f'studios/kratos/students/{sid}']['name']
     row = pg.locator('.item', has=pg.locator(f'text={nm}')).first
     if await row.locator('[data-act=pay]').count() == 0:   # make sure this student owes this month
         p = next((k for k, v in d.items() if '/payments/' in k and v['studentId'] == sid and v['month'] == await pg.evaluate("document.getElementById('f-month').value")), None)
@@ -169,7 +169,7 @@ async def features(b):
     w = await pg.evaluate("document.querySelector('main .bar').getBoundingClientRect().width")
     check('layout: reports month bar not squashed', w > 300, f'width={w}')
     async with pg.expect_download() as dl: await pg.click('[data-act=csv-pay]')
-    check('payments CSV downloads', (await dl.value).suggested_filename == 'classhq-payments.csv')
+    check('payments CSV downloads', (await dl.value).suggested_filename == 'kratos-payments.csv')
     # --- batch move keeps history
     d = await fs(pg)
     batches = {k.split('/')[-1]: v['name'] for k, v in d.items() if '/batches/' in k}
@@ -181,7 +181,7 @@ async def features(b):
     new_b = next(b for b in batches if b != old_b)
     await pg.click('nav >> text=Students'); await pg.click(f"[data-act=open-student][data-id='{mover}']"); await pg.click('[data-act=student-edit]')
     await pg.select_option('select[name=batchId]', new_b); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
-    mv = (await fs(pg))[f'studios/classhq/students/{mover}']
+    mv = (await fs(pg))[f'studios/kratos/students/{mover}']
     check('batch move recorded', mv['batchId'] == new_b and mv.get('prevBatches', [{}])[0].get('batchId') == old_b)
     await pg.click('nav >> text=Today'); await pg.fill('#t-date', past_date); await pg.dispatch_event('#t-date', 'change')
     await pg.select_option('#t-batch', old_b); await pg.wait_for_timeout(150)
@@ -212,7 +212,7 @@ async def resilience(b):
     # first open offline with empty cache must not look like an empty account
     ctx, pg = await new_page(b)
     await pg.goto(URL)
-    await pg.evaluate("localStorage.setItem('fakefs',JSON.stringify({'studios/classhq/students/x':{name:'X',batchId:'b',active:true}}));localStorage.setItem('fake-user',JSON.stringify({email:'a@b.c'}));localStorage.setItem('fake-offline','1');localStorage.setItem('fake-empty-cache','1')")
+    await pg.evaluate("localStorage.setItem('fakefs',JSON.stringify({'studios/kratos/students/x':{name:'X',batchId:'b',active:true}}));localStorage.setItem('fake-user',JSON.stringify({email:'a@b.c'}));localStorage.setItem('fake-offline','1');localStorage.setItem('fake-empty-cache','1')")
     await pg.reload(); await pg.wait_for_timeout(500)
     check('offline + empty cache: no fake empty app', await pg.locator('text=Start by creating a batch').count() == 0 and await pg.locator('text=Loading your data').count() == 1)
     await ctx.set_offline(True); await pg.wait_for_timeout(200)
@@ -266,7 +266,7 @@ async def makeup(b):
     item = pg.locator('[data-act=open-class]', has=pg.locator('text=present')).first
     await item.click(); await pg.wait_for_timeout(200)
     date = await pg.input_value('#t-date'); bid = await pg.evaluate("document.getElementById('t-batch').value")
-    key = f'studios/classhq/attendance/{date}|{bid}'
+    key = f'studios/kratos/attendance/{date}|{bid}'
     # pick someone not present (or untap one), then mark as make-up
     off = pg.locator('.tile:not(.on)')
     if await off.count() == 0:
@@ -289,15 +289,15 @@ async def makeup(b):
     check('Remove class deletes the record', key not in await fs(pg))
     # unusual day: guard prompt, and untapping the only student removes the phantom class
     d = await fs(pg)
-    days = d[f'studios/classhq/batches/{bid}']['days']
+    days = d[f'studios/kratos/batches/{bid}']['days']
     import datetime as dt
     day = dt.date.fromisoformat(date)
-    while (day.isoweekday() % 7) in days or f'studios/classhq/attendance/{day}|{bid}' in d: day -= dt.timedelta(days=1)
+    while (day.isoweekday() % 7) in days or f'studios/kratos/attendance/{day}|{bid}' in d: day -= dt.timedelta(days=1)
     await pg.fill('#t-date', day.isoformat()); await pg.dispatch_event('#t-date', 'change'); await pg.select_option('#t-batch', bid); await pg.wait_for_timeout(150)
     pg.dialogs.clear(); await pg.locator('.tile').first.click(); await pg.wait_for_timeout(200)
     check('unusual day: asks before creating a class', any("doesn't usually meet" in m for m in pg.dialogs))
     await pg.locator('.tile').first.click(); await pg.wait_for_timeout(200)
-    check('unusual day: untapping last student removes the class', f'studios/classhq/attendance/{day}|{bid}' not in await fs(pg))
+    check('unusual day: untapping last student removes the class', f'studios/kratos/attendance/{day}|{bid}' not in await fs(pg))
     check('no JS errors (make-up)', not pg.errors, pg.errors[:2])
     await ctx.close()
 

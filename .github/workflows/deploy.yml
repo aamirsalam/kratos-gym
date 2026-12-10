@@ -1,7 +1,7 @@
 name: Deploy
 
-# dev  -> TEST environment (ClassHQ's own Firebase test project)
-# main -> PROD environment (ClassHQ's own Firebase project)
+# dev  -> TEST environment (Kratos Gym's own Firebase test project)
+# main -> PROD environment (Kratos Gym's own Firebase project)
 on:
   push:
     branches: [dev, main]
@@ -54,7 +54,7 @@ jobs:
         env:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
-          PROJECT=$(node -e "globalThis.window={};require('./env/'+process.env.TARGET+'.js');process.stdout.write(window.CLASSHQ_ENV.firebase.projectId)")
+          PROJECT=$(node -e "globalThis.window={};require('./env/'+process.env.TARGET+'.js');process.stdout.write(window.KRATOS_ENV.firebase.projectId)")
           if [ -z "$SA" ] || [ "$PROJECT" = "REPLACE_ME" ]; then
             echo "::warning::$TARGET is not set up yet (missing FIREBASE_SERVICE_ACCOUNT secret or env/$TARGET.js config) — skipping deploy"
             echo "ready=false" >> "$GITHUB_OUTPUT"; exit 0

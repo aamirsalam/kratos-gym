@@ -1,4 +1,4 @@
-# ClassHQ — Attendance & Fees
+# Kratos Gym — Attendance & Fees
 
 A web app (PWA on Firebase) for small class owners: batches, students, attendance, monthly fees,
 WhatsApp reminders and receipts. Product of Durlin.
@@ -18,11 +18,11 @@ Deploys are skipped until `env/*.js` has a real project id and the GitHub enviro
 ## Data model (Firestore, one academy per Firebase project)
 
 ```
-studios/classhq                             { defaultFee, dueDay, waTemplate, receiptTemplate, lastBackup }
-studios/classhq/batches/{id}                { name, days:[0-6], time }
-studios/classhq/students/{id}               { name, phone, batchId, fee, joined, notes, active, left?, prevBatches? }
-studios/classhq/payments/{id}               { studentId, month:'YYYY-MM', amount, date, mode }
-studios/classhq/attendance/{date|batchId}   { date, batchId, present:[studentId,...] } or { off:true, reason }
+studios/kratos                             { defaultFee, dueDay, waTemplate, receiptTemplate, lastBackup }
+studios/kratos/batches/{id}                { name, days:[0-6], time }
+studios/kratos/students/{id}               { name, phone, batchId, fee, joined, notes, active, left?, prevBatches? }
+studios/kratos/payments/{id}               { studentId, month:'YYYY-MM', amount, date, mode }
+studios/kratos/attendance/{date|batchId}   { date, batchId, present:[studentId,...] } or { off:true, reason }
 access/allowlist                            { emails:[...] }   (edited in the Firebase console only)
 ```
 

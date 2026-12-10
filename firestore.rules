@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Access control for ClassHQ.
+// Access control for Kratos Gym.
 // Who can use the app is NOT hard-coded here. It is the `emails` array in the document
 //   access/allowlist
 // which you edit in the Firebase console (Firestore → access → allowlist). Each environment

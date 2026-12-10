@@ -1,0 +1,66 @@
+// Run: node --test tests/
+// Brand checks: no leftover names from other projects, manifest matches the env theme, colours pass WCAG AA.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import vm from 'node:vm';
+
+const ROOT = new URL('..', import.meta.url);
+const read = p => readFileSync(new URL(p, ROOT), 'utf8');
+// Built from pieces so this file does not match itself.
+const FORBIDDEN = [['class', 'hq'], ['mu', 'dra']].map(p => p.join(''));
+
+const envOf = name => {
+  const ctx = { window: {} };
+  vm.runInNewContext(read(`env/${name}.js`), ctx);
+  return ctx.window.KRATOS_ENV;
+};
+
+const lum = hex => {
+  const c = hex.replace('#', '').match(/../g).map(x => parseInt(x, 16) / 255)
+    .map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+};
+const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+test('no forbidden names in any tracked or new file, contents or paths', () => {
+  const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8' })
+    .split('\n').filter(Boolean);
+  assert.ok(files.length > 10);
+  for (const f of files) {
+    for (const bad of FORBIDDEN) {
+      assert.ok(!f.toLowerCase().includes(bad), `file name ${f} contains a forbidden name`);
+      const text = readFileSync(new URL(f, ROOT)).toString('latin1').toLowerCase();
+      assert.ok(!text.includes(bad), `${f} contains a forbidden name`);
+    }
+  }
+});
+
+test('env files carry the Kratos theme and REPLACE_ME firebase config', () => {
+  for (const name of ['test', 'prod']) {
+    const env = envOf(name);
+    assert.equal(env.name, name);
+    assert.equal(env.firebase.projectId, 'REPLACE_ME');
+    assert.deepEqual(Object.keys(env.theme).sort(), ['accent', 'accentDark', 'accentText', 'logoText', 'name']);
+    assert.equal(env.theme.name, 'Kratos Gym');
+  }
+});
+
+test('manifest matches the theme', () => {
+  const m = JSON.parse(read('public/manifest.json'));
+  assert.equal(m.name, 'Kratos Gym');
+  assert.equal(m.short_name, 'Kratos');
+  assert.equal(m.theme_color.toLowerCase(), envOf('prod').theme.accent.toLowerCase());
+  assert.equal(m.theme_color.toLowerCase(), envOf('test').theme.accent.toLowerCase());
+});
+
+test('theme colours meet WCAG AA (4.5:1) where they carry text', () => {
+  const t = envOf('prod').theme, BG = '#121212', CARD = '#1e1e1e';
+  assert.ok(contrast('#ffffff', t.accent) >= 4.5, 'white text on accent buttons');
+  assert.ok(contrast('#ffffff', t.accentDark) >= 4.5, 'white text on hover');
+  assert.ok(contrast(t.accentDark, '#ffffff') >= 4.5, 'accent-dark text on light surfaces');
+  assert.ok(contrast(t.accentText, BG) >= 4.5, 'accent text on page background');
+  assert.ok(contrast(t.accentText, CARD) >= 4.5, 'accent text on cards');
+  assert.ok(contrast(t.accent, BG) < 4.5, 'sanity: raw accent is not used as small text on dark');
+});

@@ -3,10 +3,10 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 window.__booted=true;
-const ENV=window.CLASSHQ_ENV||null;
+const ENV=window.KRATOS_ENV||null;
 const IS_PROD=!ENV||ENV.name==='prod';
 /* ---------- constants & helpers ---------- */
-const STUDIO='ClassHQ';
+const STUDIO='Kratos Gym';
 const DEFAULT_MSG="Namaste! A gentle reminder that {name}'s fee of {amount} for {month} is due on {due}. Thank you!";
 const DEFAULT_RECEIPT="Received {amount} towards {name}'s {month} fee on {date}. Thank you! 🙏";
 const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
@@ -31,14 +31,14 @@ let today=ymd(new Date()), thisMonth=today.slice(0,7);
 const ui={date:today,batch:null,month:thisMonth,search:'',showArchived:false,lastMode:'UPI',hist:'classes',hBatch:null,hStudent:null};
 
 /* ---------- cloud data layer (Firebase Auth + Firestore) ----------
-   Data lives in Firestore under studios/classhq:
-     studios/classhq                    -> settings (defaultFee, dueDay, waTemplate, lastBackup)
-     studios/classhq/batches/{id}       studios/classhq/students/{id}
-     studios/classhq/payments/{id}      studios/classhq/attendance/{date|batchId} -> {date,batchId,present:[ids]}
+   Data lives in Firestore under studios/kratos:
+     studios/kratos                    -> settings (defaultFee, dueDay, waTemplate, lastBackup)
+     studios/kratos/batches/{id}       studios/kratos/students/{id}
+     studios/kratos/payments/{id}      studios/kratos/attendance/{date|batchId} -> {date,batchId,present:[ids]}
    The app keeps one in-memory `state` (same shape as before). save() diffs it against what was last
    synced and writes only changed docs. Firestore's persistent cache gives offline use + queued writes. */
 let auth=null, db=null, user=null, phase='boot', legacy=null;   // phase: boot|noconfig|signedout|loading|denied|ready
-const BASE=['studios','classhq'];
+const BASE=['studios','kratos'];
 const COLS=['batches','students','payments','attendance'];
 const SOURCES=['settings',...COLS];
 let synced={}, sigs={}, loaded={}, server={}, serverSynced=false, unsub=[], pendingRender=false;
@@ -154,7 +154,7 @@ function loadLegacy(){
 const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
 function migrateBanner(){
-  if(!legacy||!(legacy.students||[]).length||!serverSynced||state.students.length||state.batches.length||lsGet('classhq-migrated'))return'';
+  if(!legacy||!(legacy.students||[]).length||!serverSynced||state.students.length||state.batches.length||lsGet('kratos-migrated'))return'';
   return `<div class="banner" style="background:var(--up-bg)"><span class="grow">Found <b>${legacy.students.length} students</b> saved on this device by the earlier version of the app. Upload them to your account?</span><button class="btn sm primary" data-act="migrate">Upload</button><button class="btn sm ghost" data-act="migrate-skip">Not now</button></div>`;
 }
 
@@ -478,7 +478,7 @@ const VIEWS={today:viewToday,history:viewHistory,students:viewStudents,fees:view
 function gate(){
   const card=(t,p,a)=>`<div class="gate"><img src="icon-192.png" alt=""><h2>${t}</h2>${p?`<p>${p}</p>`:''}${a||''}</div>`;
   if(phase==='noconfig')return card('Not configured','This copy of the app has no Firebase settings (config.js).');
-  if(phase==='signedout')return card('Welcome to ClassHQ','Sign in to see your classes, students and fees.','<button class="btn primary" data-act="signin">Sign in with Google</button>');
+  if(phase==='signedout')return card('Welcome to Kratos Gym','Sign in to see your classes, students and fees.','<button class="btn primary" data-act="signin">Sign in with Google</button>');
   if(phase==='denied')return card('No access',`<b>${esc(user&&user.email||'This account')}</b> isn't allowed to use this app. Sign in with the account that was given access.`,'<button class="btn primary" data-act="signout">Use a different account</button>');
   if(phase==='loading'&&!navigator.onLine)return card("You're offline",'Connect to the internet once so your data can load on this device. After that, the app works offline too.');
   return card(phase==='loading'?'Loading your data…':'Starting…','');
@@ -579,11 +579,11 @@ function guardExtraClass(b){
 const ACT={
   tab:id=>{tab=id;render();window.scrollTo(0,0)},
   signin:()=>signIn(),
-  signout:()=>{if(phase==='ready'&&!confirm('Sign out of ClassHQ on this device?'))return;doSignOut()},
+  signout:()=>{if(phase==='ready'&&!confirm('Sign out of Kratos Gym on this device?'))return;doSignOut()},
   migrate:()=>{if(!confirm(`Upload ${legacy.students.length} students and their attendance and fees to your account?`))return;
     state=Object.assign(fresh(),clean(legacy));delete state.studio;state.version=fresh().version;ui.batch=null;ui.hStudent=null;
-    lsSet('classhq-migrated','1');save();render();toast('Data uploaded')},
-  'migrate-skip':()=>{lsSet('classhq-migrated','1');render()},
+    lsSet('kratos-migrated','1');save();render();toast('Data uploaded')},
+  'migrate-skip':()=>{lsSet('kratos-migrated','1');render()},
   'dlg-close':()=>dlg.close(),
   'go-today':()=>{ui.date=today;ui.batch=defaultBatch(today);render()},
   hist:id=>{ui.hist=id;render()},
@@ -665,7 +665,7 @@ const ACT={
   'reset-receipt':()=>{state.receiptTemplate=DEFAULT_RECEIPT;save();render();toast('Receipt reset')},
   'csv-month':()=>{
     const m=ui.month,{rows}=monthData(m);
-    download(`classhq-${m}.csv`,csv([['Student','Phone','Batch','Classes held','Attended','Attendance %','Monthly fee','Fee status','Paid amount','Paid on','Mode'],
+    download(`kratos-${m}.csv`,csv([['Student','Phone','Batch','Classes held','Attended','Attendance %','Monthly fee','Fee status','Paid amount','Paid on','Mode'],
       ...rows.map(r=>[r.s.name,r.s.phone,(batchById(r.s.batchId)||{}).name,r.h,r.att,r.pct??'',r.s.fee,statusText[r.st.k],r.st.p?r.st.p.amount:'',r.st.p?r.st.p.date:'',r.st.p?r.st.p.mode:''])]),'text/csv');
   },
   'csv-all':()=>{
@@ -673,14 +673,14 @@ const ACT={
     Object.keys(state.attendance).sort().forEach(k=>{const [d,bid]=k.split('|'),b=batchById(bid),p=new Set(state.attendance[k]);
       const roster=rosterOn(bid,d);state.attendance[k].forEach(id=>{if(!roster.some(s=>s.id===id)){const s=studentById(id);if(s)roster.push(s)}});
       roster.sort(byName).forEach(s=>{const mk=mkOf(k,s.id);out.push([d,b?b.name:'',s.name,mk?`Present (make-up, came ${mk.on}${mk.note?' — '+mk.note:''})`:p.has(s.id)?'Present':'Absent'])})});
-    download('classhq-attendance-register.csv',csv(out),'text/csv');
+    download('kratos-attendance-register.csv',csv(out),'text/csv');
   },
   'csv-pay':()=>{
     const out=[['Received on','Student','For month','Amount','Mode']];
     [...state.payments].sort((a,b)=>(a.date||'').localeCompare(b.date||'')).forEach(p=>{const s=studentById(p.studentId);out.push([p.date,s?s.name:'(deleted)',p.month,p.amount,p.mode])});
-    download('classhq-payments.csv',csv(out),'text/csv');
+    download('kratos-payments.csv',csv(out),'text/csv');
   },
-  backup:()=>{state.lastBackup=new Date().toISOString();save();download(`classhq-backup-${today}.json`,JSON.stringify(state,null,1),'application/json');render();toast('Backup downloaded — move it to OneDrive')},
+  backup:()=>{state.lastBackup=new Date().toISOString();save();download(`kratos-backup-${today}.json`,JSON.stringify(state,null,1),'application/json');render();toast('Backup downloaded — move it to OneDrive')},
   demo:()=>{if(IS_PROD)return;if(state.students.length&&!confirm('Replace current data with sample data?'))return;loadDemo()},
   wipe:()=>{if(!confirm('Erase ALL students, attendance and payments from your account (on every device)?'))return;if(prompt('Type ERASE to confirm')!=='ERASE')return;state=fresh();ui.batch=null;save();render();toast('All data erased')},
 };
@@ -730,7 +730,7 @@ setInterval(refreshDay,60000);
 window.addEventListener('online',()=>{if(retryT)scheduleResync(true);if(phase!=='ready')render();else if(tab==='settings')softRender()});
 window.addEventListener('offline',()=>{if(phase!=='ready')render();else if(tab==='settings')softRender()});
 (async()=>{
-  if(ENV&&!IS_PROD){document.getElementById('envtag').innerHTML=`<span class="envtag">${esc(ENV.name.toUpperCase())}</span>`;document.title='ClassHQ ('+ENV.name+')'}
+  if(ENV&&!IS_PROD){document.getElementById('envtag').innerHTML=`<span class="envtag">${esc(ENV.name.toUpperCase())}</span>`;document.title='Kratos Gym ('+ENV.name+')'}
   if(!ENV||!ENV.firebase||!ENV.firebase.apiKey||ENV.firebase.apiKey.startsWith('REPLACE')){phase='noconfig';render();return}
   const cfg={...ENV.firebase};
   // Sign in through this site's own /__/auth handler (Firebase Hosting) so redirects work in Safari/iOS PWAs

@@ -1,8 +1,8 @@
-# ClassHQ setup (TEST first, PROD later)
+# Kratos Gym setup (TEST first, PROD later)
 
 Do this once per environment. Use a **new** Firebase project; never reuse a customer's project.
 
-1. console.firebase.google.com → Add project → e.g. `classhq-test` (the ID can't change later).
+1. console.firebase.google.com → Add project → e.g. `kratos-test` (the ID can't change later).
 2. Build → Authentication → Get started → enable **Google**.
 3. Build → Firestore Database → Create (production mode, region near India, e.g. asia-south1).
 4. Firestore → Start collection `access`, document `allowlist`, field `emails` (array) with the
