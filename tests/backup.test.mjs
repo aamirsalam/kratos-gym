@@ -1,75 +1,104 @@
-// Run: node --test tests/backup.test.mjs
+// Run: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sanitizeBackup } from '../public/backup.js';
+import { SEED_PLANS } from '../public/billing.js';
 
-const defaults = { version: 3, batches: [], students: [], attendance: {}, off: {}, makeup: {}, payments: [],
-  lastBackup: null, defaultFee: 1000, dueDay: 15, waTemplate: 'wa', receiptTemplate: 'rc' };
+const defaults = { version: 4, members: [], payments: [], plans: SEED_PLANS, lastBackup: null, waTemplate: 'wa', receiptTemplate: 'rc' };
 
 const good = () => ({
-  version: 3,
-  batches: [{ id: 'b1', name: 'Beginners', days: [1, 4], time: '5 pm' }],
-  students: [{ id: 's1', name: 'Asha', phone: '98765 43210', batchId: 'b1', fee: 1000, joined: '2026-06-01', notes: '', active: true },
-             { id: 's2', name: 'Meera', phone: '', batchId: 'b1', fee: 800, joined: '2026-06-01', notes: 'n', active: false, left: '2026-10-01' }],
-  payments: [{ id: 'p1', studentId: 's1', month: '2026-11', amount: 1000, date: '2026-11-05', mode: 'UPI' }],
-  attendance: { '2026-11-03|b1': ['s1'] },
-  off: { '2026-11-06|b1': 'Holiday' },
-  makeup: { '2026-11-03|b1': { s2: { on: '2026-11-05', note: 'sick' } } },
-  lastBackup: '2026-11-20T10:00:00.000Z', defaultFee: 1000, dueDay: 15, waTemplate: 'Hello {name}', receiptTemplate: 'Thanks {name}',
+  version: 4,
+  plans: [{ id: 'monthly', name: 'Monthly', price: 1000, days: 30, joinFee: 1000 },
+          { id: 'quarterly', name: 'Quarterly', price: 3000, days: 90, joinFee: 0 }],
+  members: [{ id: 'm1', name: 'Asha', phone: '98765 43210', joined: '2026-01-01', planId: 'monthly', paidUntil: '2026-01-30', notes: '', active: true },
+            { id: 'm2', name: 'Ravi', phone: '', joined: '2026-01-01', planId: 'quarterly', paidUntil: null, notes: 'n', active: false, left: '2026-02-01' }],
+  payments: [{ id: 'p1', memberId: 'm1', kind: 'join', planId: 'monthly', amount: 1000, date: '2026-01-01', mode: 'UPI' },
+             { id: 'p2', memberId: 'm1', kind: 'plan', planId: 'monthly', amount: 1000, date: '2026-01-01', mode: 'UPI', coverStart: '2026-01-01', coverEnd: '2026-01-30', prevPaidUntil: null }],
+  lastBackup: '2026-11-20T10:00:00.000Z', waTemplate: 'Hello {name}', receiptTemplate: 'Thanks {name}',
 });
 
-test('a normal backup restores unchanged', () => {
-  const out = sanitizeBackup(good(), defaults);
-  assert.deepEqual(out.students.map(s => s.id), ['s1', 's2']);
-  assert.equal(out.students[1].left, '2026-10-01');
-  assert.deepEqual(out.attendance, good().attendance);
-  assert.deepEqual(out.makeup, good().makeup);
-  assert.equal(out.payments.length, 1);
+test('a normal backup restores unchanged, new fields kept', () => {
+  const d = good(), out = sanitizeBackup(d, defaults);
+  assert.deepEqual(out.members, d.members);
+  assert.deepEqual(out.payments, d.payments);
+  assert.deepEqual(out.plans, d.plans);
   assert.equal(out.waTemplate, 'Hello {name}');
+  assert.equal(out.version, 4);
+});
+
+test('rejects bad and impossible dates on members and payments', () => {
+  const cases = [
+    d => { d.members[0].paidUntil = '2026-02-30'; },
+    d => { d.members[0].paidUntil = '30/01/2026'; },
+    d => { d.members[0].paidUntil = 20260130; },
+    d => { d.members[1].left = '2026-13-01'; },
+    d => { d.payments[1].coverEnd = '2026-02-31'; },
+    d => { d.payments[1].prevPaidUntil = 'yesterday'; },
+    d => { d.payments[0].date = '2026-1-1'; },
+  ];
+  for (const c of cases) { const d = good(); c(d); assert.throws(() => sanitizeBackup(d, defaults), /Invalid .*date/); }
+});
+
+test('a missing or bad joined date falls back to a real date', () => {
+  const d = good(); delete d.members[0].joined; d.members[1].joined = '2026-02-30';
+  const out = sanitizeBackup(d, defaults);
+  assert.match(out.members[0].joined, /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(out.members[1].joined, /^\d{4}-\d{2}-\d{2}$/);
+  assert.notEqual(out.members[1].joined, '2026-02-30');
+});
+
+test('clamps oversize text and bad numbers', () => {
+  const d = good();
+  d.members[0].name = 'x'.repeat(5000); d.members[0].phone = '9'.repeat(100); d.members[0].notes = 'n'.repeat(5000);
+  d.payments[0].mode = 'm'.repeat(500); d.payments[0].amount = -5;
+  d.plans[0].name = 'p'.repeat(500); d.plans[0].price = 1e12; d.plans[1].days = 99999;
+  d.waTemplate = 'w'.repeat(5000);
+  const out = sanitizeBackup(d, defaults);
+  assert.equal(out.members[0].name.length, 100);
+  assert.equal(out.members[0].phone.length, 20);
+  assert.equal(out.members[0].notes.length, 500);
+  assert.equal(out.payments[0].mode.length, 30);
+  assert.equal(out.payments[0].amount, 0);
+  assert.equal(out.plans[0].name.length, 50);
+  assert.equal(out.plans[0].price, 0);
+  assert.equal(out.waTemplate.length, 1000);
+  assert.equal(out.plans.length, 1, 'plan with days outside 1-3650 is dropped');
 });
 
 test('rejects ids that could break out of an HTML attribute', () => {
   for (const bad of ['"><img src=x onerror=alert(1)>', "a'b", 'a b', '', 'x'.repeat(41), '<b>']) {
-    const d = good(); d.students[0].id = bad;
-    assert.throws(() => sanitizeBackup(d, defaults), /Invalid student id/);
+    const d = good(); d.members[0].id = bad;
+    assert.throws(() => sanitizeBackup(d, defaults), /Invalid member id/);
   }
-  const d = good(); d.batches[0].id = '"><script>'; assert.throws(() => sanitizeBackup(d, defaults));
-});
-
-test('rejects bad attendance keys, including __proto__', () => {
-  const d = good(); d.attendance = JSON.parse('{"__proto__":["s1"]}');
-  assert.throws(() => sanitizeBackup(d, defaults), /Invalid attendance key/);
-  const e = good(); e.attendance = { 'not-a-date|b1': [] };
-  assert.throws(() => sanitizeBackup(e, defaults));
+  const d = good(); d.plans[0].id = '"><script>'; assert.throws(() => sanitizeBackup(d, defaults), /Invalid plan id/);
 });
 
 test('drops unknown fields instead of copying them to the database', () => {
-  const d = good(); d.students[0].isAdmin = true; d.evil = 'x'; d.batches[0].extra = { a: 1 };
+  const d = good(); d.members[0].isAdmin = true; d.evil = 'x'; d.plans[0].extra = { a: 1 }; d.payments[0].hack = 1;
   const out = sanitizeBackup(d, defaults);
-  assert.equal('isAdmin' in out.students[0], false);
+  assert.equal('isAdmin' in out.members[0], false);
   assert.equal('evil' in out, false);
-  assert.equal('extra' in out.batches[0], false);
+  assert.equal('extra' in out.plans[0], false);
+  assert.equal('hack' in out.payments[0], false);
 });
 
-test('clamps text length and numbers', () => {
-  const d = good(); d.students[0].name = 'x'.repeat(5000); d.students[0].fee = -5; d.dueDay = 99;
-  const out = sanitizeBackup(d, defaults);
-  assert.equal(out.students[0].name.length, 100);
-  assert.equal(out.students[0].fee, 0);
-  assert.equal(out.dueDay, 15);
+test('payment kind is join or plan only; payments for unknown members are dropped', () => {
+  const d = good(); d.payments[0].kind = 'refund';
+  assert.throws(() => sanitizeBackup(d, defaults), /Invalid payment kind/);
+  const e = good(); e.payments.push({ id: 'p3', memberId: 'gone', kind: 'plan', planId: 'monthly', amount: 1, date: '2026-01-01', mode: 'Cash', coverStart: '2026-01-01', coverEnd: '2026-01-30', prevPaidUntil: null });
+  assert.equal(sanitizeBackup(e, defaults).payments.length, 2);
 });
 
-test('drops payments for unknown students and tolerates a missing joined date', () => {
-  const d = good(); d.payments.push({ id: 'p2', studentId: 'gone', month: '2026-11', amount: 1, date: '2026-11-01', mode: 'Cash' });
-  delete d.students[0].joined;
-  const out = sanitizeBackup(d, defaults);
-  assert.equal(out.payments.length, 1);
-  assert.match(out.students[0].joined, /^\d{4}-\d{2}-\d{2}$/);
+test('missing plans fall back to the seed plans', () => {
+  const d = good(); delete d.plans;
+  assert.deepEqual(sanitizeBackup(d, defaults).plans, SEED_PLANS);
 });
 
-test('rejects files that are not backups or are far too large', () => {
+test('rejects files that are not Kratos backups or are far too large', () => {
   assert.throws(() => sanitizeBackup(null, defaults));
-  assert.throws(() => sanitizeBackup({ students: [] }, defaults));
-  const d = good(); d.students = Array.from({ length: 5001 }, (_, i) => ({ ...good().students[0], id: 's' + i }));
+  assert.throws(() => sanitizeBackup({ students: [], batches: [] }, defaults), /Not a Kratos Gym backup/);
+  const d = good(); d.members = Array.from({ length: 5001 }, (_, i) => ({ ...good().members[0], id: 'm' + i }));
   assert.throws(() => sanitizeBackup(d, defaults), /Too many/);
+  const e = good(); e.plans = Array.from({ length: 21 }, (_, i) => ({ ...good().plans[0], id: 'x' + i }));
+  assert.throws(() => sanitizeBackup(e, defaults), /Too many/);
 });
