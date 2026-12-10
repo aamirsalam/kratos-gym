@@ -32,3 +32,13 @@ export async function terminate(){}
 export async function clearIndexedDbPersistence(){}
 export async function waitForPendingWrites(){}
 window.__fakeRemote=(path,data)=>{const st=store();if(data===null)delete st[path];else st[path]=data;persist();notify()};
+// Public join page writes. Mirrors firestore.rules: a join request is only accepted with the current joinKey.
+export const serverTimestamp=()=>({__serverTimestamp:true});
+export async function setDoc(ref,data){
+  const st=store();
+  if(/\/joinRequests\/[^/]+$/.test(ref.path)){
+    const s=st[ref.path.split('/joinRequests/')[0]]||{};
+    if(!s.joinKey||data.key!==s.joinKey)throw Object.assign(new Error('Missing or insufficient permissions.'),{code:'permission-denied'});
+  }
+  window.__ops++;st[ref.path]=structuredClone(data);persist();setTimeout(notify,0);
+}

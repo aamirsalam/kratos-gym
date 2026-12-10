@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Join Kratos Gym</title>
+<meta name="theme-color" content="#121212">
+<meta name="robots" content="noindex">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<style>
+:root{color-scheme:dark;--bg:#121212;--card:#1e1e1e;--raise:#262626;--ink:#f2f2f2;--muted:#a8a8a8;--line:#333;
+  --accent:#D7263D;--accent-text:#FF6B7D;--accent-ink:#fff;--ok:#5fd394;--due:#ff8a7a;
+  --font-body:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
+  --font-display:Bahnschrift,"Roboto Condensed","Arial Narrow","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--font-body);-webkit-tap-highlight-color:transparent}
+main{max-width:440px;margin:0 auto;padding:28px 18px calc(28px + env(safe-area-inset-bottom))}
+:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+.brand img{width:48px;height:48px;border-radius:12px}
+.brand b{font:700 22px/1 var(--font-display);letter-spacing:.06em}
+h1{font:700 30px/1.15 var(--font-display);margin:0 0 6px;text-wrap:balance}
+p{margin:0 0 18px;color:var(--muted)}
+label.field{display:block;margin:0 0 14px}
+label.field span{display:block;font-size:14px;font-weight:600;margin-bottom:6px}
+input[type=text],input[type=tel]{width:100%;font:inherit;color:var(--ink);background:var(--raise);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-height:48px}
+input:focus-visible{border-color:var(--accent-text)}
+.check{display:flex;gap:12px;align-items:flex-start;margin:4px 0 20px;font-size:15px;cursor:pointer}
+.check input{width:22px;height:22px;margin:1px 0 0;accent-color:var(--accent);flex:none}
+.trap{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+button{width:100%;font:600 17px/1 var(--font-body);min-height:52px;border:0;border-radius:14px;background:var(--accent);color:var(--accent-ink);cursor:pointer;transition:transform .16s cubic-bezier(.23,1,.32,1)}
+button:active{transform:scale(.97)}
+button[disabled]{opacity:.6;cursor:progress}
+.err{color:var(--due);font-weight:600;margin:-4px 0 14px}
+.done{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
+.done h1{color:var(--ok)}
+.done time{display:block;font:700 40px/1 var(--font-display);margin:14px 0 4px;color:var(--ink)}
+@media (prefers-reduced-motion:reduce){button{transition:none}button:active{transform:none}}
+</style>
+</head>
+<body>
+<main id="main">
+<div class="brand"><img src="logo.svg" alt="" width="48" height="48"><b>KRATOS GYM</b></div>
+<noscript><p>Turn on JavaScript to send your join request, or ask at the desk.</p></noscript>
+</main>
+<script src="config.js"></script>
+<script type="module" src="join.js"></script>
+</body>
+</html>

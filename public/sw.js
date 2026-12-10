@@ -25,6 +25,7 @@ self.addEventListener('fetch', e => {
 
   if (url.origin === location.origin) {
     if (url.pathname.startsWith('/__/')) return;           // Firebase Hosting reserved URLs (sign-in handler)
+    if (/\/join\.(html|js)$/.test(url.pathname)) return;   // public join page: always from the network, never cached
     // App files: network-first so updates arrive; cache fallback when offline.
     e.respondWith(
       fetch(req).then(res => {

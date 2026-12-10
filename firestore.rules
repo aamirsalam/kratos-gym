@@ -54,6 +54,20 @@ service cloud.firestore {
         allow read, delete: if allowed();
         allow create, update: if allowed() && validPayment(request.resource.data);
       }
+      // Public join page (join.html): anyone holding the current QR key may add a request, nobody but
+      // the owner may read or delete one, and nobody may change one. "Make a new code" in the app
+      // replaces joinKey, so an old printed QR code stops working.
+      match /joinRequests/{id} {
+        allow read, delete: if allowed();
+        allow create: if request.resource.data.keys().hasOnly(['name', 'phone', 'consent', 'key', 'createdAt'])
+          && request.resource.data.keys().hasAll(['name', 'phone', 'consent', 'key', 'createdAt'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 100
+          && request.resource.data.phone is string && request.resource.data.phone.size() <= 20
+          && request.resource.data.consent == true
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.key is string && request.resource.data.key.size() == 24
+          && request.resource.data.key == get(/databases/$(database)/documents/studios/$(studio)).data.joinKey;
+      }
     }
   }
 }

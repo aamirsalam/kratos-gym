@@ -26,7 +26,7 @@ class Quiet(SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
     def end_headers(self):
         # same Content-Security-Policy as production, so a blocked script fails the tests
-        if self.path.split('?')[0] in ('/', '/index.html') and 'Content-Security-Policy' in _HDR:
+        if self.path.split('?')[0] in ('/', '/index.html', '/join.html') and 'Content-Security-Policy' in _HDR:
             self.send_header('Content-Security-Policy', _HDR['Content-Security-Policy'])
         super().end_headers()
 srv = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=SITE))
@@ -370,10 +370,37 @@ async def restore_safety(b):
     check('page runs under the production CSP without violations', not pg.errors, pg.errors[:2])
     await ctx.close()
 
+KEY = 'K' * 24
+async def join(b):
+    # public join page: no sign-in, writes a join request only when the key matches settings.joinKey
+    ctx, pg = await new_page(b, mobile=True)
+    await pg.goto(URL + 'join.html?k=' + KEY); await pg.wait_for_timeout(200)
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos',{{joinKey:'{KEY}'}})")
+    reqs = lambda d: {k: v for k, v in d.items() if '/joinRequests/' in k}
+    await pg.fill('#j-name', 'Meera Iyer'); await pg.fill('#j-phone', '98765 11111')
+    await pg.click('text=Send request'); await pg.wait_for_timeout(200)
+    check('missing consent blocks submit', not reqs(await fs(pg)) and await pg.locator('text=Show this screen at the desk').count() == 0)
+    await pg.check('#j-consent'); await pg.click('text=Send request'); await pg.wait_for_timeout(300)
+    r = list(reqs(await fs(pg)).values())
+    check('join page submits a request', await pg.locator('text=Show this screen at the desk').count() == 1 and len(r) == 1
+          and sorted(r[0]) == ['consent', 'createdAt', 'key', 'name', 'phone'] and r[0]['name'] == 'Meera Iyer' and r[0]['consent'] is True, r)
+    await pg.goto(URL + 'join.html?k=' + 'X' * 24); await pg.wait_for_timeout(200)
+    await pg.fill('#j-name', 'Old Code'); await pg.fill('#j-phone', '98765 22222'); await pg.check('#j-consent')
+    await pg.click('text=Send request'); await pg.wait_for_timeout(300)
+    check('wrong key shows out-of-date message', await pg.locator('text=This code is out of date').count() == 1 and len(reqs(await fs(pg))) == 1
+          and await pg.input_value('#j-name') == 'Old Code')
+    await pg.goto(URL + 'join.html?k=' + KEY); await pg.wait_for_timeout(200)
+    await pg.fill('#j-name', 'Bot'); await pg.fill('#j-phone', '98765 33333'); await pg.check('#j-consent')
+    await pg.evaluate("document.getElementById('j-web').value='http://spam'")
+    await pg.click('text=Send request'); await pg.wait_for_timeout(300)
+    check('honeypot writes nothing', len(reqs(await fs(pg))) == 1 and await pg.locator('text=Show this screen at the desk').count() == 1)
+    check('no JS errors (join)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join):
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])
         await b.close()
