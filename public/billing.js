@@ -9,6 +9,9 @@ export const SEED_PLANS = [
   { id: 'year', name: '12 months', price: 9000, days: 365, joinFee: 0 },
 ];
 
+// What the public join page may see about plans (no join fee, nothing else from settings).
+export const publicPlans = plans => plans.map(({ id, name, price, days }) => ({ id, name, price, days }));
+
 const pad = n => String(n).padStart(2, '0');
 const toDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const fromDate = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());

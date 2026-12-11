@@ -1,7 +1,7 @@
 // Run: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover, STATUS_FILTERS, filterByStatus, statusCounts, waNumber, fmtPhone, randomKey } from '../public/billing.js';
+import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover, STATUS_FILTERS, filterByStatus, statusCounts, waNumber, fmtPhone, randomKey, publicPlans } from '../public/billing.js';
 
 const MONTHLY = SEED_PLANS.find(p => p.id === 'monthly');
 const QUARTERLY = SEED_PLANS.find(p => p.id === 'quarterly');
@@ -189,4 +189,11 @@ test('seed plans: monthly, quarterly, 6 months, 12 months', () => {
   assert.deepEqual(SEED_PLANS.map(p => [p.id, p.name, p.price, p.days, p.joinFee]), [
     ['monthly', 'Monthly', 1000, 30, 1000], ['quarterly', 'Quarterly', 3000, 90, 0],
     ['half', '6 months', 5000, 180, 0], ['year', '12 months', 9000, 365, 0]]);
+});
+
+test('public plan list keeps only id, name, price and days', () => {
+  const out = publicPlans([...SEED_PLANS, { id: 'x', name: 'X', price: 1, days: 2, joinFee: 3, secret: 'no' }]);
+  assert.equal(out.length, 5);
+  assert.ok(out.every(p => Object.keys(p).sort().join() === 'days,id,name,price'));
+  assert.deepEqual(out[2], { id: 'half', name: '6 months', price: 5000, days: 180 });
 });

@@ -1,6 +1,6 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
-import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey} from './billing.js';
+import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
@@ -67,6 +67,9 @@ function save(extraDeletes=[]){
   });
   const st=clean(settingsOf()), ss=stable(st);
   if(synced.settings!==ss){ops.push({ref:doc(db,...BASE),d:st});synced.settings=ss}
+  // Plan list for the public join page: its own write, so a project still on older rules only loses this.
+  const pub={plans:publicPlans(state.plans)}, ps=stable(pub);
+  if(synced.pub!==ps){synced.pub=ps;const b=writeBatch(db);b.set(doc(db,...BASE,'public','plans'),pub);b.commit().catch(e=>{console.error(e);synced.pub=null})}
   for(let i=0;i<ops.length;i+=400){
     const b=writeBatch(db);
     ops.slice(i,i+400).forEach(o=>o.d?b.set(o.ref,o.d):b.delete(o.ref));
@@ -82,7 +85,7 @@ function onData(name,snap,sig,apply){
   if(!serverSynced&&SOURCES.every(n=>server[n])){serverSynced=true;changed=true}
   // Don't show an empty app from an empty offline cache: wait for the server unless the cache has data
   if(phase==='loading'&&SOURCES.every(n=>loaded[n])&&(serverSynced||state.members.length)){phase='ready';changed=true}
-  if(changed&&phase==='ready'&&serverSynced&&rechain())save();
+  if(changed&&phase==='ready'&&serverSynced&&(rechain()||synced.pub!==stable({plans:publicPlans(state.plans)})))save();
   if(changed&&phase==='ready')softRender();
 }
 // Two devices that took a payment for the same member offline both extended from the same paidUntil.
