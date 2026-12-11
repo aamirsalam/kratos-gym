@@ -12,6 +12,9 @@ export const SEED_PLANS = [
 // What the public join page may see about plans (no join fee, nothing else from settings).
 export const publicPlans = plans => plans.map(({ id, name, price, days }) => ({ id, name, price, days }));
 
+// Ticked enquiries that can get a WhatsApp message, in list order.
+export const marketingQueue = (enquiries, ids) => { const want = new Set(ids); return enquiries.filter(e => want.has(e.id) && waNumber(e.phone)).map(e => e.id); };
+
 const pad = n => String(n).padStart(2, '0');
 const toDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const fromDate = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());

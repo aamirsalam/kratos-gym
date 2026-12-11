@@ -1,6 +1,6 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
-import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans} from './billing.js';
+import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
@@ -12,6 +12,7 @@ const THEME=(ENV&&ENV.theme)||{};
 const GYM=THEME.name||'Kratos Gym';
 const DEFAULT_MSG="Hi {name}, this is Kratos Gym. Your membership end date is {expiry}. Renewal fee: {amount}. Thank you.";
 const DEFAULT_RECEIPT="Received {amount} from {name} on {date} at Kratos Gym. Your membership is now paid until {expiry}. Thank you.";
+const DEFAULT_MKT="Hi {name}, this is Kratos Gym. Thanks for visiting us. Come in this week to start your membership.";
 const MODES=['UPI','Cash','Bank transfer','Other'];
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
@@ -27,16 +28,18 @@ const addMonth=(m,n)=>{const d=parse(m+'-01');d.setMonth(d.getMonth()+n);return 
 const initials=n=>n.trim().split(/\s+/).map(w=>(w.match(/[\p{L}\p{N}]/u)||[''])[0]).filter(Boolean).slice(0,2).join('').toUpperCase();
 const byName=(a,b)=>a.name.localeCompare(b.name);
 const plural=(n,w)=>n+' '+w+(n===1?'':'s');
-const fresh=()=>({version:4,members:[],payments:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,joinKey:null});
+const fresh=()=>({version:4,members:[],payments:[],enquiries:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,marketingTemplate:DEFAULT_MKT,joinKey:null});
 
 let state=fresh(), tab='collect';
 let today=ymd(new Date()), thisMonth=today.slice(0,7);
-const ui={month:thisMonth,search:'',status:'all',showArchived:false,lastMode:'UPI',member:null};
+const ui={month:thisMonth,search:'',status:'all',showArchived:false,lastMode:'UPI',member:null,enqSel:new Set()};
 
 /* ---------- cloud data layer (Firebase Auth + Firestore) ----------
    Data lives in Firestore under studios/kratos:
-     studios/kratos                 -> settings (plans, waTemplate, receiptTemplate, lastBackup, joinKey)
-     studios/kratos/joinRequests/{id} -> {name, phone, consent, key, createdAt}, written by the public join page
+     studios/kratos                 -> settings (plans, waTemplate, receiptTemplate, marketingTemplate, lastBackup, joinKey)
+     studios/kratos/public/plans    -> {plans:[{id,name,price,days}]}, readable by anyone, for the join page
+     studios/kratos/joinRequests/{id} -> {name, phone, planId, key, createdAt}, written by the public join page
+     studios/kratos/enquiries/{id}  -> {name, phone, planId, received, lastMessaged, notes}
      studios/kratos/members/{id}    -> {name, phone, joined, planId, paidUntil, active, notes, left?}
      studios/kratos/payments/{id}   -> {memberId, kind:'join'|'plan', planId, amount, date, mode, coverStart?, coverEnd?, prevPaidUntil?}
    paidUntil is stored on the member so a scheduled job can query it later.
@@ -44,7 +47,7 @@ const ui={month:thisMonth,search:'',status:'all',showArchived:false,lastMode:'UP
    changed docs. Firestore's persistent cache gives offline use + queued writes. */
 let auth=null, db=null, user=null, phase='boot';   // phase: boot|noconfig|signedout|loading|denied|ready
 const BASE=['studios','kratos'];
-const COLS=['members','payments'];
+const COLS=['members','payments','enquiries'];
 const SOURCES=['settings',...COLS];
 let synced={}, sigs={}, loaded={}, server={}, serverSynced=false, unsub=[], pendingRender=false;
 // Join requests from the public join page. Kept apart from `state`: never backed up, never re-saved.
@@ -52,10 +55,10 @@ let joinReqs=[]; const handledReqs=new Set();
 const clean=o=>JSON.parse(JSON.stringify(o));
 const sortKeys=v=>Array.isArray(v)?v.map(sortKeys):(v&&typeof v==='object')?Object.keys(v).sort().reduce((o,k)=>(o[k]=sortKeys(v[k]),o),{}):v;
 const stable=o=>JSON.stringify(sortKeys(o));
-const settingsOf=()=>({plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,lastBackup:state.lastBackup,joinKey:state.joinKey});
+const settingsOf=()=>({plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,marketingTemplate:state.marketingTemplate,lastBackup:state.lastBackup,joinKey:state.joinKey});
 function toDocs(){
   const byId=a=>new Map(a.map(x=>{const d=clean(x);delete d.id;return [x.id,d]}));
-  return {members:byId(state.members),payments:byId(state.payments)};
+  return {members:byId(state.members),payments:byId(state.payments),enquiries:byId(state.enquiries)};
 }
 function save(extraDeletes=[]){
   if(phase!=='ready'||!db)return;
@@ -120,7 +123,7 @@ function subscribe(keep){
     onData('settings',snap,d?stable(d):'none',()=>{
       const f=fresh(),x=d||{};
       state.plans=Array.isArray(x.plans)&&x.plans.length?x.plans:f.plans;
-      state.waTemplate=x.waTemplate||f.waTemplate;state.receiptTemplate=x.receiptTemplate||f.receiptTemplate;state.lastBackup=x.lastBackup??null;
+      state.waTemplate=x.waTemplate||f.waTemplate;state.receiptTemplate=x.receiptTemplate||f.receiptTemplate;state.lastBackup=x.lastBackup??null;state.marketingTemplate=x.marketingTemplate||f.marketingTemplate;
       state.joinKey=typeof x.joinKey==='string'?x.joinKey:null;
       synced.settings=d?stable(d):null;
     });
@@ -135,7 +138,7 @@ function subscribe(keep){
   // Not one of SOURCES: the app does not wait for it, and a missing rule only hides the requests.
   unsub.push(onSnapshot(collection(db,...BASE,'joinRequests'),opts,snap=>{
     const ms=x=>x&&typeof x.toMillis==='function'?x.toMillis():0;
-    joinReqs=snap.docs.map(x=>{const d=x.data()||{};return {id:x.id,name:String(d.name||'').slice(0,100),phone:String(d.phone||'').slice(0,20),at:ms(d.createdAt)}})
+    joinReqs=snap.docs.map(x=>{const d=x.data()||{};return {id:x.id,name:String(d.name||'').slice(0,100),phone:String(d.phone||'').slice(0,20),planId:typeof d.planId==='string'?d.planId.slice(0,40):'',at:ms(d.createdAt)}})
       .filter(r=>!handledReqs.has(r.id)).sort((a,b)=>a.at-b.at);
     if(phase==='ready')softRender();
   },e=>{if(e.code==='permission-denied'){joinReqs=[];return}onErr(e)}));
@@ -166,6 +169,7 @@ async function doSignOut(){
 const memberById=id=>state.members.find(m=>m.id===id);
 const planById=id=>state.plans.find(p=>p.id===id);
 const planOf=m=>planById(m.planId)||state.plans[0];
+const planIdOr=id=>planById(id)?id:state.plans[0].id;
 const paysOf=id=>state.payments.filter(p=>p.memberId===id);
 const hasPlanPayment=id=>state.payments.some(p=>p.memberId===id&&p.kind==='plan');
 const PILL_CLASS={new:'none',active:'ok',soon:'up',today:'up',expired:'due'};
@@ -189,6 +193,7 @@ function dayCounter(m){
 const fill=(tpl,vals)=>tpl.replace(/\{(\w+)\}/g,(x,k)=>vals[k]??x);
 const fillMsg=m=>fill(state.waTemplate||DEFAULT_MSG,{name:m.name,amount:rupee(planOf(m).price),expiry:fmtDate(m.paidUntil)||'—'});
 const fillReceipt=(m,p)=>fill(state.receiptTemplate||DEFAULT_RECEIPT,{name:m.name,amount:rupee(p.amount),date:fmtDate(p.date),mode:p.mode,expiry:fmtDate(p.coverEnd||m.paidUntil)||'—',plan:(planById(p.planId)||{}).name||''});
+const fillMkt=e=>fill(state.marketingTemplate||DEFAULT_MKT,{name:e.name});
 const waLink=(m,text)=>'https://wa.me/'+waNumber(m.phone)+'?text='+encodeURIComponent(text);
 const sendReceipt=(m,p)=>{if(waNumber(m.phone))window.open(waLink(m,fillReceipt(m,p)),'_blank')};
 const sampleMember=()=>state.members.find(m=>m.active&&m.paidUntil)||{name:'Arjun',planId:state.plans[0].id,paidUntil:addDays(today,3)};
@@ -222,9 +227,26 @@ function joinRequestsHtml(){
   const same=r=>{const n=waNumber(r.phone);return n&&state.members.find(m=>m.active&&waNumber(m.phone)===n)};
   const when=r=>r.at?new Date(r.at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'';
   return `<h2 class="sect" id="l-join">Join requests <span class="n">(${joinReqs.length})</span></h2><div class="list">${joinReqs.map(r=>{const m=same(r);
-    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small>${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
-      <span class="actions"><button class="btn sm ghost" data-act="jr-delete" data-id="${esc(r.id)}" aria-label="Delete request from ${esc(r.name||'No name')}">Delete</button><button class="btn primary sm" data-act="jr-approve" data-id="${esc(r.id)}" aria-label="Approve ${esc(r.name||'No name')}">Approve</button></span></div>`}).join('')}</div>`;
+    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small><small>${esc(planById(r.planId)?.name||'Not sure about the plan yet')}</small>${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
+      <span class="actions"><button class="btn sm ghost" data-act="jr-delete" data-id="${esc(r.id)}" aria-label="Delete request from ${esc(r.name||'No name')}">Delete</button><button class="btn sm" data-act="jr-enquiry" data-id="${esc(r.id)}" aria-label="Move ${esc(r.name||'No name')} to enquiries">Enquiry</button><button class="btn primary sm" data-act="jr-approve" data-id="${esc(r.id)}" aria-label="Approve ${esc(r.name||'No name')}">Approve</button></span></div>`}).join('')}</div>`;
 }
+/* ---------- Enquiries ---------- */
+const enqPlan=e=>planById(e.planId)?.name||'Not sure about the plan';
+function enqBar(){
+  const sel=[...ui.enqSel].filter(id=>state.enquiries.some(e=>e.id===id)), q=marketingQueue(state.enquiries,sel), nop=sel.length-q.length;
+  const all=state.enquiries.length&&sel.length===state.enquiries.length;
+  return `<div class="enqbar" id="enq-bar"><label class="tickl"><input type="checkbox" class="tick" data-act="enq-all"${all?' checked':''}> Select all</label>
+    <button class="btn primary" data-act="enq-send"${q.length?'':' disabled'}>Send message (${q.length})</button>${nop?`<span class="hint" style="margin:0">${nop} without a phone</span>`:''}</div>`;
+}
+function viewEnquiries(){
+  if(!state.enquiries.length)return empty('No enquiries yet','When someone scans the join code just to ask, tap Enquiry on their request in To collect. They show up here so you can message them later.');
+  const list=[...state.enquiries].sort((a,b)=>(b.received||'').localeCompare(a.received||'')||byName(a,b));
+  return `<h2 class="sect">Enquiries <span class="n">(${list.length})</span></h2>${enqBar()}<div class="list" id="enq-list">${list.map(e=>`<div class="item">
+    <input type="checkbox" class="tick" data-act="enq-toggle" data-id="${esc(e.id)}" aria-label="Select ${esc(e.name||'No name')}"${ui.enqSel.has(e.id)?' checked':''}>
+    <span class="grow"><b>${esc(e.name||'No name')}</b><small>${esc(e.phone||'No phone')}, ${esc(enqPlan(e))}</small><small>Asked ${fmtDate(e.received)}${e.lastMessaged?`, Messaged ${fmtDate(e.lastMessaged)}`:', not messaged yet'}</small></span>
+    <span class="actions"><button class="btn sm ghost" data-act="enq-delete" data-id="${esc(e.id)}" aria-label="Delete enquiry from ${esc(e.name||'No name')}">Delete</button><button class="btn primary sm" data-act="enq-member" data-id="${esc(e.id)}" aria-label="Make ${esc(e.name||'No name')} a member">Make member</button></span></div>`).join('')}</div>`;
+}
+const refreshEnqBar=()=>{const b=document.getElementById('enq-bar');if(b)b.outerHTML=enqBar()};
 const joinUrl=()=>new URL('join.html?k='+encodeURIComponent(state.joinKey||''),location.href).href;
 function qrDialog(){
   if(!state.joinKey){state.joinKey=randomKey(24);save()}
@@ -329,12 +351,16 @@ function viewSettings(){
   <div class="card"><h2>WhatsApp messages</h2>
     <label class="field" for="set-msg"><span>Renewal reminder</span></label>
     <textarea id="set-msg" rows="3">${esc(state.waTemplate)}</textarea>
-    <div class="preview" id="msg-preview">${esc(fillMsg(s))}</div>
+    <p class="preview-label">Preview</p><div class="preview" id="msg-preview">${esc(fillMsg(s))}</div>
     <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-msg">Reset</button></p>
     <label class="field" for="set-receipt"><span>Payment receipt</span></label>
     <textarea id="set-receipt" rows="3">${esc(state.receiptTemplate)}</textarea>
-    <div class="preview" id="receipt-preview">${esc(fillReceipt(s,{amount:planOf(s).price,date:today,mode:'UPI',coverEnd:s.paidUntil,planId:planOf(s).id}))}</div>
-    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{date}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-receipt">Reset</button></p></div>
+    <p class="preview-label">Preview</p><div class="preview" id="receipt-preview">${esc(fillReceipt(s,{amount:planOf(s).price,date:today,mode:'UPI',coverEnd:s.paidUntil,planId:planOf(s).id}))}</div>
+    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{date}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-receipt">Reset</button></p>
+    <label class="field" for="set-mkt"><span>Message to enquiries</span></label>
+    <textarea id="set-mkt" rows="3">${esc(state.marketingTemplate)}</textarea>
+    <p class="preview-label">Preview</p><div class="preview" id="mkt-preview">${esc(fillMkt({name:'Asha'}))}</div>
+    <p class="hint">Keep <code>{name}</code>. It fills in automatically. Send it from the Enquiries page. <button class="link u" data-act="reset-mkt">Reset</button></p></div>
   <button class="item" data-act="join-qr" style="margin-bottom:12px"><span class="grow"><b>Join QR code</b><small>New members scan it to send their details</small></span><span class="chev" aria-hidden="true">›</span></button>
   <button class="item" data-act="tab" data-id="reports" style="margin-bottom:16px"><span class="grow"><b>Reports &amp; income</b><small>Money received, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
   <div class="card"><h2>Backup</h2><p class="hint">Your data is safe in your account and on all your devices. A backup file is an extra copy, so download one now and then.</p>
@@ -391,7 +417,7 @@ const endDrag=e=>{
 navEl.addEventListener('pointerup',endDrag);navEl.addEventListener('pointercancel',endDrag);
 navEl.addEventListener('click',e=>{if(eatClick){e.stopPropagation();e.preventDefault();eatClick=false}},true);
 window.addEventListener('resize',()=>placePill(false));
-const VIEWS={collect:viewCollect,members:viewMembers,member:viewMember,reports:viewReports,settings:viewSettings};
+const VIEWS={collect:viewCollect,members:viewMembers,enquiries:viewEnquiries,member:viewMember,reports:viewReports,settings:viewSettings};
 const NAV_OF={member:'members',reports:'settings'};
 function gate(){
   const card=(t,p,a)=>`<div class="gate"><img src="icon-192.png" alt="" width="72" height="72"><h2>${t}</h2>${p?`<p>${p}</p>`:''}${a||''}</div>`;
@@ -504,14 +530,16 @@ let queue=null;
 function showQueue(){
   const q=queue;
   if(q.i>=q.ids.length){
-    openDlg(`<h2>Reminders done</h2><p>${plural(q.opened,'chat')} opened${q.skipped?`, ${q.skipped} skipped`:''}.</p><div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Close</button></div>`,()=>{});
+    openDlg(`<h2>${q.kind==='mkt'?'Messages done':'Reminders done'}</h2><p>${plural(q.opened,'chat')} opened${q.skipped?`, ${q.skipped} skipped`:''}.</p><div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Close</button></div>`,()=>{});
     dlg.querySelector('.btn.primary').focus();
     return;
   }
-  const m=memberById(q.ids[q.i]), ph=waNumber(m.phone);
-  openDlg(`<h2>Send reminders</h2><p class="hint" style="margin:-6px 0 0" id="q-pos">${q.i+1} of ${q.ids.length}</p>
-    <div class="rowline"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b id="q-name">${esc(m.name)}</b><small style="display:block;color:var(--muted)">${statusText(m)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small></span></div>
-    ${ph?`<div class="preview" id="q-msg">${esc(fillMsg(m))}</div>
+  const mkt=q.kind==='mkt', m=mkt?state.enquiries.find(e=>e.id===q.ids[q.i]):memberById(q.ids[q.i]);
+  if(!m){q.i++;return showQueue()}
+  const ph=waNumber(m.phone);
+  openDlg(`<h2>${mkt?'Send messages':'Send reminders'}</h2><p class="hint" style="margin:-6px 0 0" id="q-pos">${q.i+1} of ${q.ids.length}</p>
+    <div class="rowline"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b id="q-name">${esc(m.name)}</b><small style="display:block;color:var(--muted)">${mkt?esc(enqPlan(m)):statusText(m)+(m.paidUntil?', paid until '+fmtDate(m.paidUntil):'')}</small></span></div>
+    ${ph?`<div class="preview" id="q-msg">${esc(mkt?fillMkt(m):fillMsg(m))}</div>
       <p class="hint" style="margin:0">${q.sent?'Tap send in WhatsApp, then come back here for the next one.':'Opens WhatsApp with the message filled in.'}</p>`
       :'<p class="warn" id="q-nophone">No valid phone number. This member will be skipped.</p>'}
     <div class="dlg-actions"><span class="left"><button type="button" class="btn ghost" data-act="dlg-close">Stop</button></span>
@@ -588,10 +616,30 @@ const ACT={
   'jr-approve':id=>{
     const r=joinReqs.find(x=>x.id===id);if(!r||handledReqs.has(id))return;
     handledReqs.add(id);joinReqs=joinReqs.filter(x=>x.id!==id);
-    const m={id:uid(),name:r.name||'New member',phone:fmtPhone(r.phone),joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true};
+    const m={id:uid(),name:r.name||'New member',phone:fmtPhone(r.phone),joined:today,planId:planIdOr(r.planId),paidUntil:null,notes:'',active:true};
     state.members.push(m);
     save([doc(db,...BASE,'joinRequests',id)]);render();toast(m.name+' added');payForm(m.id);
   },
+  'jr-enquiry':id=>{
+    const r=joinReqs.find(x=>x.id===id);if(!r||handledReqs.has(id))return;
+    handledReqs.add(id);joinReqs=joinReqs.filter(x=>x.id!==id);
+    state.enquiries.push({id:uid(),name:r.name||'No name',phone:fmtPhone(r.phone),planId:planById(r.planId)?r.planId:'',received:today,lastMessaged:null,notes:''});
+    save([doc(db,...BASE,'joinRequests',id)]);render();toast((r.name||'Request')+' moved to Enquiries');
+  },
+  'enq-member':id=>{
+    const e=state.enquiries.find(x=>x.id===id);if(!e)return;
+    const m={id:uid(),name:e.name||'New member',phone:fmtPhone(e.phone),joined:today,planId:planIdOr(e.planId),paidUntil:null,notes:e.notes||'',active:true};
+    state.members.push(m);state.enquiries=state.enquiries.filter(x=>x.id!==id);ui.enqSel.delete(id);
+    save();render();toast(m.name+' added');payForm(m.id);
+  },
+  'enq-delete':id=>{
+    const e=state.enquiries.find(x=>x.id===id);if(!e)return;
+    if(!confirm(`Delete the enquiry from ${e.name||'this person'}?`))return;
+    state.enquiries=state.enquiries.filter(x=>x.id!==id);ui.enqSel.delete(id);save();render();toast('Enquiry deleted');
+  },
+  'enq-toggle':(id,t)=>{if(t.checked)ui.enqSel.add(id);else ui.enqSel.delete(id);refreshEnqBar()},
+  'enq-all':(id,t)=>{ui.enqSel=new Set(t.checked?state.enquiries.map(e=>e.id):[]);document.querySelectorAll('[data-act=enq-toggle]').forEach(c=>c.checked=t.checked);refreshEnqBar();document.querySelector('[data-act=enq-all]')?.focus()},
+  'enq-send':()=>{const ids=marketingQueue(state.enquiries,[...ui.enqSel]);if(!ids.length)return;queue={kind:'mkt',ids,i:0,opened:0,skipped:0,sent:false};showQueue()},
   'jr-delete':id=>{
     const r=joinReqs.find(x=>x.id===id);if(!r)return;
     if(!confirm(`Delete the join request from ${r.name||'this person'}?`))return;
@@ -602,9 +650,13 @@ const ACT={
   status:k=>{if(!STATUS_FILTERS.includes(k))return;ui.status=k;render();document.querySelector(`[data-act=status][data-id=${k}]`)?.focus()},
   'search-clear':()=>{ui.search='';render();document.getElementById('s-search')?.focus()},
   'remind-all':()=>{const L=collectLists();queue={ids:[...L.today,...L.soon,...L.expired].filter(m=>waNumber(m.phone)).map(m=>m.id),i:0,opened:0,skipped:0,sent:false};if(queue.ids.length)showQueue()},
-  'q-open':()=>{if(!queue)return;const m=memberById(queue.ids[queue.i]);window.open(waLink(m,fillMsg(m)),'_blank');queue.opened++;queue.sent=true;showQueue()},
+  'q-open':()=>{if(!queue)return;
+    if(queue.kind==='mkt'){const e=state.enquiries.find(x=>x.id===queue.ids[queue.i]);if(!e)return;window.open(waLink(e,fillMkt(e)),'_blank');e.lastMessaged=today;save()}
+    else{const m=memberById(queue.ids[queue.i]);window.open(waLink(m,fillMsg(m)),'_blank')}
+    queue.opened++;queue.sent=true;showQueue()},
   'q-next':()=>{if(!queue)return;if(!queue.sent)queue.skipped++;queue.i++;queue.sent=false;showQueue()},
   'reset-msg':()=>{state.waTemplate=DEFAULT_MSG;save();render();toast('Message reset')},
+  'reset-mkt':()=>{state.marketingTemplate=DEFAULT_MKT;save();render();toast('Message reset')},
   'reset-receipt':()=>{state.receiptTemplate=DEFAULT_RECEIPT;save();render();toast('Receipt reset')},
   'csv-pay':()=>{
     const out=[['Received on','Member','Type','Plan','Covers from','Covers to','Amount','Mode']];
@@ -630,6 +682,7 @@ document.addEventListener('change',e=>{
   if(t.id==='r-month'&&t.value){ui.month=t.value;render()}
   else if(t.id==='set-msg'){state.waTemplate=t.value.trim().slice(0,1000)||DEFAULT_MSG;save();toast('Message saved')}
   else if(t.id==='set-receipt'){state.receiptTemplate=t.value.trim().slice(0,1000)||DEFAULT_RECEIPT;save();toast('Receipt message saved')}
+  else if(t.id==='set-mkt'){state.marketingTemplate=t.value.trim().slice(0,1000)||DEFAULT_MKT;save();toast('Message saved')}
   else if(t.id==='pay-plan'){const pl=planById(t.value);if(pl){document.getElementById('pay-amount').value=pl.price;const j=document.getElementById('pay-join');if(j)j.value=pl.joinFee}paySummary(memberById(dlgMember()))}
   else if(t.id==='import-file'&&t.files[0]){
     const r=new FileReader();
@@ -643,6 +696,7 @@ document.addEventListener('input',e=>{
   const t=e.target;
   if(t.id==='s-search'){ui.search=t.value;const el=document.getElementById('s-list');if(el)el.innerHTML=memberListHtml()}
   else if(t.id==='set-msg'){const keep=state.waTemplate;state.waTemplate=t.value||DEFAULT_MSG;document.getElementById('msg-preview').textContent=fillMsg(previewMember());state.waTemplate=keep}
+  else if(t.id==='set-mkt'){const keep=state.marketingTemplate;state.marketingTemplate=t.value||DEFAULT_MKT;document.getElementById('mkt-preview').textContent=fillMkt({name:'Asha'});state.marketingTemplate=keep}
   else if(t.id==='set-receipt'){const s=previewMember(),keep=state.receiptTemplate;state.receiptTemplate=t.value||DEFAULT_RECEIPT;document.getElementById('receipt-preview').textContent=fillReceipt(s,{amount:planOf(s).price,date:today,mode:'UPI',coverEnd:s.paidUntil,planId:planOf(s).id});state.receiptTemplate=keep}
   else if(['pay-amount','pay-join','pay-date'].includes(t.id))paySummary(memberById(dlgMember()));
 });

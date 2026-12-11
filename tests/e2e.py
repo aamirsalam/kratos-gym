@@ -88,7 +88,7 @@ async def core(b):
     check('logo text from theme', (await pg.inner_text('#brand')) == 'KRATOS')
     await pg.click('text=Sign in with Google'); await pg.wait_for_timeout(400)
     check('empty account -> add first member', await pg.locator('text=Add your first member').count() == 1)
-    check('no attendance or batch screens', await pg.locator('nav button').count() == 3
+    check('no attendance or batch screens', await pg.locator('nav button').count() == 4
           and await pg.locator('nav >> text=Today').count() == 0 and await pg.locator('text=batch').count() == 0)
     await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
     d = await fs(pg)
@@ -515,10 +515,57 @@ async def statuschips(b):
     check('no JS errors (chips)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
+async def enquiries(b):
+    ctx, pg = await new_page(b, mobile=True)
+    await signed_in_with_sample(pg)
+    today = dt.date.today().isoformat()
+    enqs = lambda d: {k.split('/')[-1]: v for k, v in d.items() if '/enquiries/' in k}
+    req = lambda rid, name, phone, plan: pg.evaluate(f"window.__fakeRemote('studios/kratos/joinRequests/{rid}',{json.dumps({'name': name, 'phone': phone, 'planId': plan, 'key': 'K' * 24, 'createdAt': {}})})")
+    await req('r1', 'Asha Rao', '98765 70001', 'half'); await req('r2', 'Bala Das', '98765 70002', 'half'); await req('r3', 'Gone Plan', '98765 70003', 'nope')
+    await pg.click('nav >> text=To collect'); await pg.wait_for_timeout(200)
+    check('request has Approve, Enquiry and Delete', await pg.get_attribute('[data-act=jr-enquiry][data-id=r1]', 'aria-label') == 'Move Asha Rao to enquiries'
+          and await pg.locator('[data-id=r1][data-act^=jr-]').count() == 3)
+    await pg.click('[data-act=jr-enquiry][data-id=r1]'); await pg.wait_for_timeout(300)
+    d = await fs(pg); e = list(enqs(d).values())
+    check('Enquiry moves the request to enquiries', 'studios/kratos/joinRequests/r1' not in d and len(e) == 1 and e[0] == {
+          'name': 'Asha Rao', 'phone': '98765 70001', 'planId': 'half', 'received': today, 'lastMessaged': None, 'notes': ''}, e)
+    await pg.click('[data-act=jr-approve][data-id=r2]'); await pg.wait_for_timeout(300); await pg.keyboard.press('Escape')
+    check('Approve uses the requested plan', member_named(await fs(pg), 'Bala Das')[1]['planId'] == 'half')
+    await pg.click('[data-act=jr-enquiry][data-id=r3]'); await pg.wait_for_timeout(300)
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos/enquiries/nophone',{json.dumps({'name': 'No Phone', 'phone': '', 'planId': '', 'received': today, 'lastMessaged': None, 'notes': ''})})")
+    await pg.click('nav >> text=Enquiries'); await pg.wait_for_timeout(200)
+    rows = await pg.inner_text('#enq-list')
+    check('Enquiries page lists people with their plan', 'Asha Rao' in rows and '6 months' in rows and 'Not sure' in rows and 'No Phone' in rows, rows[:200])
+    ids = {v['name']: k for k, v in enqs(await fs(pg)).items()}
+    await pg.check(f"[data-act=enq-toggle][data-id={ids['Asha Rao']}]"); await pg.check("[data-act=enq-toggle][data-id=nophone]")
+    label = await pg.inner_text('[data-act=enq-send]')
+    check('send button counts only people with a phone', 'Send message (1)' in label and '1 without a phone' in await pg.inner_text('#enq-bar'), label)
+    await pg.click('[data-act=enq-send]'); await pg.click('[data-act=q-open]'); await pg.wait_for_timeout(300)
+    urls = await opened(pg)
+    check('marketing message opens WhatsApp with the template', len(urls) == 1 and '919876570001' in urls[0] and 'Thanks%20for%20visiting' in urls[0] and 'Asha' in unquote(urls[0]), urls)
+    check('sending stamps last messaged', enqs(await fs(pg))[ids['Asha Rao']]['lastMessaged'] == today)
+    await pg.click('[data-act=q-next]'); await pg.click('[data-act=dlg-close]'); await pg.wait_for_timeout(200)
+    check('row shows when last messaged', 'Messaged' in await pg.inner_text('#enq-list'))
+    await pg.click(f"[data-act=enq-member][data-id={ids['Gone Plan']}]"); await pg.wait_for_timeout(300); await pg.keyboard.press('Escape')
+    d = await fs(pg)
+    check('Make member with a deleted plan uses the first plan', member_named(d, 'Gone Plan')[1]['planId'] == 'monthly' and ids['Gone Plan'] not in enqs(d))
+    await pg.click('nav >> text=Enquiries'); await pg.click('[data-act=enq-delete][data-id=nophone]'); await pg.wait_for_timeout(300)
+    check('Delete removes the enquiry after asking', 'nophone' not in enqs(await fs(pg)) and any('No Phone' in m for m in pg.dialogs))
+    await pg.click('nav >> text=Settings')
+    await pg.fill('#set-mkt', 'Offer for {name}'); await pg.dispatch_event('#set-mkt', 'change'); await pg.wait_for_timeout(200)
+    check('marketing message saved from Settings', (await fs(pg))['studios/kratos'].get('marketingTemplate') == 'Offer for {name}')
+    looks = await pg.evaluate("[...document.querySelectorAll('.preview')].map(p=>[getComputedStyle(p).backgroundColor,getComputedStyle(document.querySelector('textarea')).backgroundColor,(p.previousElementSibling||{}).textContent])")
+    check('message previews look different from the edit boxes', len(looks) == 3 and all(a != b and 'Preview' in (c or '') for a, b, c in looks), looks)
+    async with pg.expect_download() as dl: await pg.click('text=Download backup')
+    backup = json.load(open(await (await dl.value).path(), encoding='utf-8'))
+    check('backup includes enquiries and the marketing message', len(backup.get('enquiries', [])) == 1 and backup.get('marketingTemplate') == 'Offer for {name}')
+    check('no JS errors (enquiries)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, joinapp, statuschips):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, joinapp, statuschips, enquiries):
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])
         await b.close()

@@ -1,7 +1,7 @@
 // Run: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover, STATUS_FILTERS, filterByStatus, statusCounts, waNumber, fmtPhone, randomKey, publicPlans } from '../public/billing.js';
+import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover, STATUS_FILTERS, filterByStatus, statusCounts, waNumber, fmtPhone, randomKey, publicPlans, marketingQueue } from '../public/billing.js';
 
 const MONTHLY = SEED_PLANS.find(p => p.id === 'monthly');
 const QUARTERLY = SEED_PLANS.find(p => p.id === 'quarterly');
@@ -196,4 +196,10 @@ test('public plan list keeps only id, name, price and days', () => {
   assert.equal(out.length, 5);
   assert.ok(out.every(p => Object.keys(p).sort().join() === 'days,id,name,price'));
   assert.deepEqual(out[2], { id: 'half', name: '6 months', price: 5000, days: 180 });
+});
+
+test('marketing queue keeps list order, drops unknown ids and people without a valid phone', () => {
+  const list = [{ id: 'a', phone: '98765 43210' }, { id: 'b', phone: '' }, { id: 'c', phone: '12' }, { id: 'd', phone: '+91 98765 00000' }];
+  assert.deepEqual(marketingQueue(list, ['d', 'x', 'b', 'a', 'c']), ['a', 'd']);
+  assert.deepEqual(marketingQueue(list, []), []);
 });
