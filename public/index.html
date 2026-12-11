@@ -97,14 +97,27 @@ dialog form{padding:20px;display:flex;flex-direction:column;gap:14px}
 dialog h2{margin:0;font-family:var(--font-display);font-size:24px;font-weight:700}
 dialog[open]{animation:dlg-in .18s var(--ease-out)}
 @keyframes dlg-in{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+/* Join QR: a slower open with a small overshoot. Fade and movement run separately so the card is solid before it settles. */
+dialog.pop[open]{animation:dlg-fade .2s var(--ease-out),dlg-pop .48s cubic-bezier(.34,1.36,.64,1)}
+dialog.pop[open]::backdrop{animation:dlg-fade .3s var(--ease-out)}
+/* Closing: a quick fade instead of vanishing (browsers without allow-discrete just close at once). */
+dialog.pop{opacity:0;transition:opacity .15s var(--ease-out),display .15s allow-discrete,overlay .15s allow-discrete}
+dialog.pop[open]{opacity:1}
+@keyframes dlg-pop{from{transform:translateY(18px) scale(.9)}to{transform:none}}
 .btn:active{transform:scale(.97)}
 .dlg-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .dlg-actions .left{margin-right:auto;display:flex;gap:8px}
 .check{display:flex;gap:8px;align-items:center;min-height:44px;color:var(--muted);font-weight:600;font-size:14px}
 .check input{width:20px;height:20px;min-height:0;accent-color:var(--accent)}
 .hint{color:var(--muted);font-size:14px;margin:0 0 10px}
-.preview{background:#1f3d33;color:#e7f6ee;border-radius:14px 14px 14px 4px;padding:10px 14px;font-size:14px;white-space:pre-wrap;margin:4px 0 10px;overflow-wrap:anywhere;max-width:92%;box-shadow:0 1px 0 rgba(0,0,0,.25)}
-.preview-label{margin:12px 0 0;font-size:12px;font-weight:700;color:var(--muted)}
+.preview{background:#1f3d33;color:#e7f6ee;border-radius:14px 14px 14px 4px;padding:10px 14px;font-size:14px;white-space:pre-wrap;margin:0 0 10px;overflow-wrap:anywhere;max-width:92%;box-shadow:0 1px 0 rgba(0,0,0,.25)}
+.preview-label{margin:16px 0 6px;font-size:12px;font-weight:700;color:var(--muted)}
+.tpl+.tpl{margin-top:20px;padding-top:20px;border-top:1px solid var(--line)}
+.tpl .field{margin-bottom:6px}
+.tpl textarea{resize:none;line-height:1.45;overflow-y:auto}
+.tpl .preview{max-width:min(92%,30em)}
+.tpl .hint{margin:0}
+.tpl .warn{margin:0 0 8px}
 .tick{width:22px;height:22px;min-height:0;margin:0;flex:none;accent-color:var(--accent);cursor:pointer}
 .enqbar .hint{margin:0}
 .tickhit{display:flex;align-items:center;justify-content:center;width:44px;min-height:44px;margin:-10px -6px -10px -10px;flex:none;cursor:pointer}
@@ -168,7 +181,7 @@ details.adv summary::-webkit-details-marker{display:none}
 @media (max-width:640px){#toast{bottom:calc(118px + env(safe-area-inset-bottom))}}
 @media (hover:hover) and (pointer:fine){.btn:hover,button.item:hover{border-color:var(--muted)}.btn.primary:hover{background:var(--accent-dark);border-color:var(--accent-dark)}}
 @keyframes dlg-fade{from{opacity:0}to{opacity:1}}
-@media (prefers-reduced-motion:reduce){*{transition:none!important}dialog[open]{animation:dlg-fade .15s linear}.btn:active,nav button:active{transform:none}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}dialog[open],dialog.pop[open]{animation:dlg-fade .15s linear}.btn:active,nav button:active{transform:none}}
 .nbadge{display:inline-block;vertical-align:1px;margin-left:6px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:var(--accent-ink);font:700 11px/18px var(--font-body);text-align:center;pointer-events:none}
 .warnt{color:var(--up)!important;font-weight:600}
 .qr{background:#fff;border-radius:14px;padding:6px;width:min(240px,100%);margin:6px auto 14px}

@@ -259,7 +259,7 @@ function qrDialog(){
     <label class="field"><span>Join link</span><input id="qr-link" readonly value="${esc(url)}"></label>
     <div class="row"><button type="button" class="btn" data-act="qr-copy">Copy link</button><button type="button" class="btn" data-act="qr-print">Print</button><button type="button" class="btn ghost" data-act="qr-new">Make a new code</button></div>
     <p class="hint" style="margin-top:10px">A new code stops old printed copies from working.</p>
-    <div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Done</button></div>`,()=>false);
+    <div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Done</button></div>`,()=>false,true);
   dlg.querySelector('[data-act=dlg-close]').focus();
 }
 function viewCollect(){
@@ -351,19 +351,19 @@ function viewSettings(){
     <p class="hint" style="margin-top:10px">The joining fee is added to a member's first payment only.</p>
     <button class="btn primary" data-act="plan-new">+ Add plan</button></div>
   <div class="card"><h2>WhatsApp messages</h2>
-    <label class="field" for="set-msg"><span>Renewal reminder</span></label>
-    <textarea id="set-msg" rows="3">${esc(state.waTemplate)}</textarea>
+    <div class="tpl"><label class="field" for="set-msg"><span>Renewal reminder</span></label>
+    <textarea id="set-msg" rows="4">${esc(state.waTemplate)}</textarea>
     <p class="preview-label">Preview</p><div class="preview" id="msg-preview">${esc(fillMsg(s))}</div>
-    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-msg">Reset</button></p>
-    <label class="field" for="set-receipt"><span>Payment receipt</span></label>
-    <textarea id="set-receipt" rows="3">${esc(state.receiptTemplate)}</textarea>
+    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-msg">Reset</button></p></div>
+    <div class="tpl"><label class="field" for="set-receipt"><span>Payment receipt</span></label>
+    <textarea id="set-receipt" rows="4">${esc(state.receiptTemplate)}</textarea>
     <p class="preview-label">Preview</p><div class="preview" id="receipt-preview">${esc(fillReceipt(s,{amount:planOf(s).price,date:today,mode:'UPI',coverEnd:s.paidUntil,planId:planOf(s).id}))}</div>
-    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{date}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-receipt">Reset</button></p>
-    <label class="field" for="set-mkt"><span>Message to enquiries</span></label>
-    <textarea id="set-mkt" rows="3">${esc(state.marketingTemplate)}</textarea>
+    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{date}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-receipt">Reset</button></p></div>
+    <div class="tpl"><label class="field" for="set-mkt"><span>Message to enquiries</span></label>
+    <textarea id="set-mkt" rows="4">${esc(state.marketingTemplate)}</textarea>
     <p class="preview-label">Preview</p><div class="preview" id="mkt-preview">${esc(fillMkt({name:'Asha'}))}</div>
     <p class="warn" id="mkt-warn"${state.marketingTemplate.includes('{name}')?' hidden':''}>This message has no <code>{name}</code>, so it won't greet people by name.</p>
-    <p class="hint">Keep <code>{name}</code>. It fills in automatically. Send it from the Enquiries page. <button class="link u" data-act="reset-mkt">Reset</button></p></div>
+    <p class="hint">Keep <code>{name}</code>. It fills in automatically. Send it from the Enquiries page. <button class="link u" data-act="reset-mkt">Reset</button></p></div></div>
   <button class="item" data-act="join-qr" style="margin-bottom:12px"><span class="grow"><b>Join QR code</b><small>New members scan it to send their details</small></span><span class="chev" aria-hidden="true">›</span></button>
   <button class="item" data-act="tab" data-id="reports" style="margin-bottom:16px"><span class="grow"><b>Reports &amp; income</b><small>Money received, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
   <div class="card"><h2>Backup</h2><p class="hint">Your data is safe in your account and on all your devices. A backup file is an extra copy, so download one now and then.</p>
@@ -445,12 +445,16 @@ function render(){
   navBadge('collect',joinReqs.length,n=>plural(n,'join request'));
   navBadge('enquiries',state.enquiries.filter(e=>!e.lastMessaged).length,n=>plural(n,'enquiry','enquiries')+' not messaged yet');
   document.getElementById('main').innerHTML=VIEWS[tab]();
+  document.querySelectorAll('.tpl textarea').forEach(fitBox);
 }
+// Grow a message box to fit its text, so nothing hides behind a scrollbar.
+const fitBox=t=>{t.style.height='auto';t.style.height=t.scrollHeight+2+'px'};
+addEventListener('resize',()=>document.querySelectorAll('.tpl textarea').forEach(fitBox));
 
 /* ---------- dialogs ---------- */
 const dlg=document.getElementById('dlg');
 let dlgSubmit=null;
-function openDlg(html,onSubmit){dlg.innerHTML=`<form>${html}</form>`;dlgSubmit=onSubmit;if(!dlg.open)dlg.showModal()}
+function openDlg(html,onSubmit,pop){dlg.innerHTML=`<form>${html}</form>`;dlgSubmit=onSubmit;if(!dlg.open){dlg.classList.toggle('pop',!!pop);dlg.showModal()}}
 dlg.addEventListener('close',()=>{queue=null;if(pendingRender){pendingRender=false;render()}});
 dlg.addEventListener('submit',e=>{e.preventDefault();if(dlgSubmit&&dlgSubmit(new FormData(e.target))!==false){dlg.close();save();render()}});
 const cancelBtns=label=>`<button type="button" class="btn ghost" data-act="dlg-close">Cancel</button><button class="btn primary">${label}</button>`;
@@ -703,6 +707,7 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('input',e=>{
   const t=e.target;
+  if(t.closest?.('.tpl')&&t.tagName==='TEXTAREA')fitBox(t);
   if(t.id==='s-search'){ui.search=t.value;const el=document.getElementById('s-list');if(el)el.innerHTML=memberListHtml()}
   else if(t.id==='set-msg'){const keep=state.waTemplate;state.waTemplate=t.value||DEFAULT_MSG;document.getElementById('msg-preview').textContent=fillMsg(previewMember());state.waTemplate=keep}
   else if(t.id==='set-mkt'){const keep=state.marketingTemplate;state.marketingTemplate=t.value||DEFAULT_MKT;document.getElementById('mkt-preview').textContent=fillMkt({name:'Asha'});document.getElementById('mkt-warn').hidden=t.value.includes('{name}')||!t.value.trim();state.marketingTemplate=keep}
