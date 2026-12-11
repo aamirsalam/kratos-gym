@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { sanitizeBackup } from '../public/backup.js';
 import { SEED_PLANS } from '../public/billing.js';
 
-const defaults = { version: 4, members: [], payments: [], plans: SEED_PLANS, lastBackup: null, waTemplate: 'wa', receiptTemplate: 'rc' };
+const defaults = { version: 4, members: [], payments: [], enquiries: [], plans: SEED_PLANS, lastBackup: null, waTemplate: 'wa', receiptTemplate: 'rc', marketingTemplate: 'mk' };
 
 const good = () => ({
   version: 4,
@@ -106,4 +106,26 @@ test('rejects files that are not Kratos backups or are far too large', () => {
 test('restore ignores joinKey', () => {
   const out = sanitizeBackup({ ...good(), joinKey: 'X'.repeat(24) }, defaults);
   assert.equal('joinKey' in out, false);
+});
+
+const enq = { id: 'e1', name: 'Asha', phone: '98765 43210', planId: 'half', received: '2026-12-12', lastMessaged: null, notes: '' };
+
+test('enquiries and the marketing message restore', () => {
+  const out = sanitizeBackup({ ...good(), enquiries: [enq, { ...enq, id: 'e2', lastMessaged: '2026-12-13' }], marketingTemplate: 'Come in {name}' }, defaults);
+  assert.deepEqual(out.enquiries, [enq, { ...enq, id: 'e2', lastMessaged: '2026-12-13' }]);
+  assert.equal(out.marketingTemplate, 'Come in {name}');
+});
+
+test('enquiry fields are clamped, bad dates and ids rejected', () => {
+  const out = sanitizeBackup({ ...good(), enquiries: [{ ...enq, name: 'x'.repeat(200), phone: '9'.repeat(30), planId: '<b>', notes: 'n'.repeat(900), extra: 1 }] }, defaults);
+  assert.deepEqual(out.enquiries[0], { ...enq, name: 'x'.repeat(100), phone: '9'.repeat(20), planId: '', notes: 'n'.repeat(500) });
+  assert.throws(() => sanitizeBackup({ ...good(), enquiries: [{ ...enq, received: '2026-02-30' }] }, defaults), /Invalid enquiry date/);
+  assert.throws(() => sanitizeBackup({ ...good(), enquiries: [{ ...enq, id: 'a"b' }] }, defaults), /Invalid enquiry id/);
+  assert.throws(() => sanitizeBackup({ ...good(), enquiries: Array.from({ length: 5001 }, (_, i) => ({ ...enq, id: 'e' + i })) }, defaults), /Too many/);
+});
+
+test('an old backup without enquiries restores with an empty list and the default message', () => {
+  const out = sanitizeBackup(good(), defaults);
+  assert.deepEqual(out.enquiries, []);
+  assert.equal(out.marketingTemplate, 'mk');
 });

@@ -1,7 +1,7 @@
 // Run: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover, STATUS_FILTERS, filterByStatus, statusCounts, waNumber, fmtPhone, randomKey } from '../public/billing.js';
+import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover, STATUS_FILTERS, filterByStatus, statusCounts, waNumber, fmtPhone, randomKey, publicPlans, marketingQueue } from '../public/billing.js';
 
 const MONTHLY = SEED_PLANS.find(p => p.id === 'monthly');
 const QUARTERLY = SEED_PLANS.find(p => p.id === 'quarterly');
@@ -183,4 +183,23 @@ test('randomKey gives letters and digits of the asked length', () => {
   const k = randomKey(24);
   assert.match(k, /^[A-Za-z0-9]{24}$/);
   assert.notEqual(k, randomKey(24));
+});
+
+test('seed plans: monthly, quarterly, 6 months, 12 months', () => {
+  assert.deepEqual(SEED_PLANS.map(p => [p.id, p.name, p.price, p.days, p.joinFee]), [
+    ['monthly', 'Monthly', 1000, 30, 1000], ['quarterly', 'Quarterly', 3000, 90, 0],
+    ['half', '6 months', 5000, 180, 0], ['year', '12 months', 9000, 365, 0]]);
+});
+
+test('public plan list keeps only id, name, price and days', () => {
+  const out = publicPlans([...SEED_PLANS, { id: 'x', name: 'X', price: 1, days: 2, joinFee: 3, secret: 'no' }]);
+  assert.equal(out.length, 5);
+  assert.ok(out.every(p => Object.keys(p).sort().join() === 'days,id,name,price'));
+  assert.deepEqual(out[2], { id: 'half', name: '6 months', price: 5000, days: 180 });
+});
+
+test('marketing queue keeps list order, drops unknown ids and people without a valid phone', () => {
+  const list = [{ id: 'a', phone: '98765 43210' }, { id: 'b', phone: '' }, { id: 'c', phone: '12' }, { id: 'd', phone: '+91 98765 00000' }];
+  assert.deepEqual(marketingQueue(list, ['d', 'x', 'b', 'a', 'c']), ['a', 'd']);
+  assert.deepEqual(marketingQueue(list, []), []);
 });

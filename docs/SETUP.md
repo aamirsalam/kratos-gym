@@ -64,12 +64,13 @@ the console groups products under **Product categories** in the left sidebar.
    Authorized domains** (`web.app` and `firebaseapp.com` are usually there already). A custom domain
    later needs the same entries for that domain.
 10. **First sign-in:** open the site, sign in with an allowlisted email, open **Settings → Plans** and
-    check the plan prices before adding members. For members who paid before the app, type their
+    check the plan prices before adding members. New projects start with Monthly, Quarterly, 6 months
+    and 12 months. Projects set up before December 2026 (TEST) add the 6 and 12 month plans here. For members who paid before the app, type their
     "Already paid until" date when adding them.
 11. **Join QR code:** the deploy also publishes `firestore.rules`, which let the public join page
     create join requests. Before printing the code, test it on TEST: open **Settings → Join QR code**,
-    scan it with a phone that is not signed in, send a request, and check it appears in **To
-    collect**. Then try the link with one character of the `k=` value changed: it must say the code
+    scan it with a phone that is not signed in, pick a plan, send a request, and check it appears in **To
+    collect** with that plan. Then try the link with one character of the `k=` value changed: it must say the code
     is out of date. `tests/rules.emu.mjs` checks the rules in the emulator; this step checks the
     real project.
 

@@ -1,6 +1,6 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
-import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey} from './billing.js';
+import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
@@ -12,6 +12,7 @@ const THEME=(ENV&&ENV.theme)||{};
 const GYM=THEME.name||'Kratos Gym';
 const DEFAULT_MSG="Hi {name}, this is Kratos Gym. Your membership end date is {expiry}. Renewal fee: {amount}. Thank you.";
 const DEFAULT_RECEIPT="Received {amount} from {name} on {date} at Kratos Gym. Your membership is now paid until {expiry}. Thank you.";
+const DEFAULT_MKT="Hi {name}, this is Kratos Gym. You asked about joining us. Reply here or come to the desk and we'll get you started. Reply STOP if you'd rather not hear from us.";
 const MODES=['UPI','Cash','Bank transfer','Other'];
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
@@ -22,21 +23,25 @@ const rupee=n=>'₹'+Number(n||0).toLocaleString('en-IN');
 const monthLabel=m=>parse(m+'-01').toLocaleDateString('en-IN',{month:'long',year:'numeric'});
 const shortMonth=m=>parse(m+'-01').toLocaleDateString('en-IN',{month:'short'});
 const fmtDate=s=>s?parse(s.slice(0,10)).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}):'';
+// Short date for chips: the year only when it isn't this year.
+const fmtDay=s=>s&&s.slice(0,4)===today.slice(0,4)?parse(s.slice(0,10)).toLocaleDateString('en-IN',{day:'numeric',month:'short'}):fmtDate(s);
 const addMonth=(m,n)=>{const d=parse(m+'-01');d.setMonth(d.getMonth()+n);return ymd(d).slice(0,7)};
 // first letter or digit of the first two words; skips emoji so they are never cut in half
 const initials=n=>n.trim().split(/\s+/).map(w=>(w.match(/[\p{L}\p{N}]/u)||[''])[0]).filter(Boolean).slice(0,2).join('').toUpperCase();
 const byName=(a,b)=>a.name.localeCompare(b.name);
-const plural=(n,w)=>n+' '+w+(n===1?'':'s');
-const fresh=()=>({version:4,members:[],payments:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,joinKey:null});
+const plural=(n,w,pl=w+'s')=>n+' '+(n===1?w:pl);
+const fresh=()=>({version:4,members:[],payments:[],enquiries:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,marketingTemplate:DEFAULT_MKT,joinKey:null});
 
 let state=fresh(), tab='collect';
 let today=ymd(new Date()), thisMonth=today.slice(0,7);
-const ui={month:thisMonth,search:'',status:'all',showArchived:false,lastMode:'UPI',member:null};
+const ui={month:thisMonth,search:'',status:'all',showArchived:false,lastMode:'UPI',member:null,enqSel:new Set()};
 
 /* ---------- cloud data layer (Firebase Auth + Firestore) ----------
    Data lives in Firestore under studios/kratos:
-     studios/kratos                 -> settings (plans, waTemplate, receiptTemplate, lastBackup, joinKey)
-     studios/kratos/joinRequests/{id} -> {name, phone, consent, key, createdAt}, written by the public join page
+     studios/kratos                 -> settings (plans, waTemplate, receiptTemplate, marketingTemplate, lastBackup, joinKey)
+     studios/kratos/public/plans    -> {plans:[{id,name,price,days}]}, readable by anyone, for the join page
+     studios/kratos/joinRequests/{id} -> {name, phone, planId, key, createdAt}, written by the public join page
+     studios/kratos/enquiries/{id}  -> {name, phone, planId, received, lastMessaged, notes}
      studios/kratos/members/{id}    -> {name, phone, joined, planId, paidUntil, active, notes, left?}
      studios/kratos/payments/{id}   -> {memberId, kind:'join'|'plan', planId, amount, date, mode, coverStart?, coverEnd?, prevPaidUntil?}
    paidUntil is stored on the member so a scheduled job can query it later.
@@ -44,7 +49,7 @@ const ui={month:thisMonth,search:'',status:'all',showArchived:false,lastMode:'UP
    changed docs. Firestore's persistent cache gives offline use + queued writes. */
 let auth=null, db=null, user=null, phase='boot';   // phase: boot|noconfig|signedout|loading|denied|ready
 const BASE=['studios','kratos'];
-const COLS=['members','payments'];
+const COLS=['members','payments','enquiries'];
 const SOURCES=['settings',...COLS];
 let synced={}, sigs={}, loaded={}, server={}, serverSynced=false, unsub=[], pendingRender=false;
 // Join requests from the public join page. Kept apart from `state`: never backed up, never re-saved.
@@ -52,10 +57,10 @@ let joinReqs=[]; const handledReqs=new Set();
 const clean=o=>JSON.parse(JSON.stringify(o));
 const sortKeys=v=>Array.isArray(v)?v.map(sortKeys):(v&&typeof v==='object')?Object.keys(v).sort().reduce((o,k)=>(o[k]=sortKeys(v[k]),o),{}):v;
 const stable=o=>JSON.stringify(sortKeys(o));
-const settingsOf=()=>({plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,lastBackup:state.lastBackup,joinKey:state.joinKey});
+const settingsOf=()=>({plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,marketingTemplate:state.marketingTemplate,lastBackup:state.lastBackup,joinKey:state.joinKey});
 function toDocs(){
   const byId=a=>new Map(a.map(x=>{const d=clean(x);delete d.id;return [x.id,d]}));
-  return {members:byId(state.members),payments:byId(state.payments)};
+  return {members:byId(state.members),payments:byId(state.payments),enquiries:byId(state.enquiries)};
 }
 function save(extraDeletes=[]){
   if(phase!=='ready'||!db)return;
@@ -67,6 +72,9 @@ function save(extraDeletes=[]){
   });
   const st=clean(settingsOf()), ss=stable(st);
   if(synced.settings!==ss){ops.push({ref:doc(db,...BASE),d:st});synced.settings=ss}
+  // Plan list for the public join page: its own write, so a project still on older rules only loses this.
+  const pub={plans:publicPlans(state.plans)}, ps=stable(pub);
+  if(synced.pub!==ps){synced.pub=ps;const b=writeBatch(db);b.set(doc(db,...BASE,'public','plans'),pub);b.commit().catch(e=>{console.error(e);synced.pub=null})}
   for(let i=0;i<ops.length;i+=400){
     const b=writeBatch(db);
     ops.slice(i,i+400).forEach(o=>o.d?b.set(o.ref,o.d):b.delete(o.ref));
@@ -82,7 +90,7 @@ function onData(name,snap,sig,apply){
   if(!serverSynced&&SOURCES.every(n=>server[n])){serverSynced=true;changed=true}
   // Don't show an empty app from an empty offline cache: wait for the server unless the cache has data
   if(phase==='loading'&&SOURCES.every(n=>loaded[n])&&(serverSynced||state.members.length)){phase='ready';changed=true}
-  if(changed&&phase==='ready'&&serverSynced&&rechain())save();
+  if(changed&&phase==='ready'&&serverSynced&&(rechain()||synced.pub!==stable({plans:publicPlans(state.plans)})))save();
   if(changed&&phase==='ready')softRender();
 }
 // Two devices that took a payment for the same member offline both extended from the same paidUntil.
@@ -117,7 +125,7 @@ function subscribe(keep){
     onData('settings',snap,d?stable(d):'none',()=>{
       const f=fresh(),x=d||{};
       state.plans=Array.isArray(x.plans)&&x.plans.length?x.plans:f.plans;
-      state.waTemplate=x.waTemplate||f.waTemplate;state.receiptTemplate=x.receiptTemplate||f.receiptTemplate;state.lastBackup=x.lastBackup??null;
+      state.waTemplate=x.waTemplate||f.waTemplate;state.receiptTemplate=x.receiptTemplate||f.receiptTemplate;state.lastBackup=x.lastBackup??null;state.marketingTemplate=x.marketingTemplate||f.marketingTemplate;
       state.joinKey=typeof x.joinKey==='string'?x.joinKey:null;
       synced.settings=d?stable(d):null;
     });
@@ -132,7 +140,7 @@ function subscribe(keep){
   // Not one of SOURCES: the app does not wait for it, and a missing rule only hides the requests.
   unsub.push(onSnapshot(collection(db,...BASE,'joinRequests'),opts,snap=>{
     const ms=x=>x&&typeof x.toMillis==='function'?x.toMillis():0;
-    joinReqs=snap.docs.map(x=>{const d=x.data()||{};return {id:x.id,name:String(d.name||'').slice(0,100),phone:String(d.phone||'').slice(0,20),at:ms(d.createdAt)}})
+    joinReqs=snap.docs.map(x=>{const d=x.data()||{};return {id:x.id,name:String(d.name||'').slice(0,100),phone:String(d.phone||'').slice(0,20),planId:typeof d.planId==='string'?d.planId.slice(0,40):'',at:ms(d.createdAt)}})
       .filter(r=>!handledReqs.has(r.id)).sort((a,b)=>a.at-b.at);
     if(phase==='ready')softRender();
   },e=>{if(e.code==='permission-denied'){joinReqs=[];return}onErr(e)}));
@@ -163,6 +171,7 @@ async function doSignOut(){
 const memberById=id=>state.members.find(m=>m.id===id);
 const planById=id=>state.plans.find(p=>p.id===id);
 const planOf=m=>planById(m.planId)||state.plans[0];
+const planIdOr=id=>planById(id)?id:state.plans[0].id;
 const paysOf=id=>state.payments.filter(p=>p.memberId===id);
 const hasPlanPayment=id=>state.payments.some(p=>p.memberId===id&&p.kind==='plan');
 const PILL_CLASS={new:'none',active:'ok',soon:'up',today:'up',expired:'due'};
@@ -186,6 +195,7 @@ function dayCounter(m){
 const fill=(tpl,vals)=>tpl.replace(/\{(\w+)\}/g,(x,k)=>vals[k]??x);
 const fillMsg=m=>fill(state.waTemplate||DEFAULT_MSG,{name:m.name,amount:rupee(planOf(m).price),expiry:fmtDate(m.paidUntil)||'—'});
 const fillReceipt=(m,p)=>fill(state.receiptTemplate||DEFAULT_RECEIPT,{name:m.name,amount:rupee(p.amount),date:fmtDate(p.date),mode:p.mode,expiry:fmtDate(p.coverEnd||m.paidUntil)||'—',plan:(planById(p.planId)||{}).name||''});
+const fillMkt=e=>fill(state.marketingTemplate||DEFAULT_MKT,{name:e.name});
 const waLink=(m,text)=>'https://wa.me/'+waNumber(m.phone)+'?text='+encodeURIComponent(text);
 const sendReceipt=(m,p)=>{if(waNumber(m.phone))window.open(waLink(m,fillReceipt(m,p)),'_blank')};
 const sampleMember=()=>state.members.find(m=>m.active&&m.paidUntil)||{name:'Arjun',planId:state.plans[0].id,paidUntil:addDays(today,3)};
@@ -219,9 +229,26 @@ function joinRequestsHtml(){
   const same=r=>{const n=waNumber(r.phone);return n&&state.members.find(m=>m.active&&waNumber(m.phone)===n)};
   const when=r=>r.at?new Date(r.at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'';
   return `<h2 class="sect" id="l-join">Join requests <span class="n">(${joinReqs.length})</span></h2><div class="list">${joinReqs.map(r=>{const m=same(r);
-    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small>${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
-      <span class="actions"><button class="btn sm ghost" data-act="jr-delete" data-id="${esc(r.id)}" aria-label="Delete request from ${esc(r.name||'No name')}">Delete</button><button class="btn primary sm" data-act="jr-approve" data-id="${esc(r.id)}" aria-label="Approve ${esc(r.name||'No name')}">Approve</button></span></div>`}).join('')}</div>`;
+    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small><small>${esc(planById(r.planId)?.name||'Not sure about the plan yet')}</small>${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
+      <span class="actions"><button class="btn sm ghost" data-act="jr-delete" data-id="${esc(r.id)}" aria-label="Delete request from ${esc(r.name||'No name')}">Delete</button><button class="btn sm" data-act="jr-enquiry" data-id="${esc(r.id)}" aria-label="Move ${esc(r.name||'No name')} to enquiries">Enquiry</button><button class="btn primary sm" data-act="jr-approve" data-id="${esc(r.id)}" aria-label="Approve ${esc(r.name||'No name')}">Approve</button></span></div>`}).join('')}</div>`;
 }
+/* ---------- Enquiries ---------- */
+const enqPlan=e=>planById(e.planId)?.name||'Not sure about the plan';
+function enqBar(){
+  const sel=[...ui.enqSel].filter(id=>state.enquiries.some(e=>e.id===id)), q=marketingQueue(state.enquiries,sel), nop=sel.length-q.length;
+  const all=state.enquiries.length&&sel.length===state.enquiries.length;
+  return `<div class="enqbar" id="enq-bar"><label class="tickl"><input type="checkbox" class="tick" data-act="enq-all"${all?' checked':''}> Select all</label>
+    <button class="btn primary" data-act="enq-send">Send message (${q.length})</button>${nop?`<span class="hint">${nop} without a phone</span>`:''}</div>`;
+}
+function viewEnquiries(){
+  if(!state.enquiries.length)return empty('No enquiries yet','When someone scans the join code just to ask, tap Enquiry on their request in To collect. They show up here so you can message them later.');
+  const list=[...state.enquiries].sort((a,b)=>(b.received||'').localeCompare(a.received||'')||byName(a,b));
+  return `<h2 class="sect">Enquiries <span class="n">(${list.length})</span></h2>${enqBar()}<p class="sr" id="enq-live" aria-live="polite"></p><div class="list" id="enq-list">${list.map(e=>`<div class="item">
+    <label class="tickhit"><input type="checkbox" class="tick" data-act="enq-toggle" data-id="${esc(e.id)}" aria-label="Select ${esc(e.name||'No name')}"${ui.enqSel.has(e.id)?' checked':''}></label>
+    <span class="grow"><b>${esc(e.name||'No name')}</b><small>${esc(e.phone||'No phone')}, ${esc(enqPlan(e))}</small><small>Asked ${fmtDate(e.received)}</small>${e.lastMessaged?`<span class="chip ok">Messaged ${fmtDay(e.lastMessaged)}</span>`:'<span class="chip up">Not messaged yet</span>'}</span>
+    <span class="actions"><button class="btn sm ghost" data-act="enq-delete" data-id="${esc(e.id)}" aria-label="Delete enquiry from ${esc(e.name||'No name')}">Delete</button><button class="btn primary sm" data-act="enq-member" data-id="${esc(e.id)}" aria-label="Make ${esc(e.name||'No name')} a member">Make member</button></span></div>`).join('')}</div>`;
+}
+const refreshEnqBar=()=>{const b=document.getElementById('enq-bar');if(b)b.outerHTML=enqBar();const l=document.getElementById('enq-live');if(l)l.textContent=ui.enqSel.size+' selected'};
 const joinUrl=()=>new URL('join.html?k='+encodeURIComponent(state.joinKey||''),location.href).href;
 function qrDialog(){
   if(!state.joinKey){state.joinKey=randomKey(24);save()}
@@ -232,7 +259,7 @@ function qrDialog(){
     <label class="field"><span>Join link</span><input id="qr-link" readonly value="${esc(url)}"></label>
     <div class="row"><button type="button" class="btn" data-act="qr-copy">Copy link</button><button type="button" class="btn" data-act="qr-print">Print</button><button type="button" class="btn ghost" data-act="qr-new">Make a new code</button></div>
     <p class="hint" style="margin-top:10px">A new code stops old printed copies from working.</p>
-    <div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Done</button></div>`,()=>false);
+    <div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Done</button></div>`,()=>false,true);
   dlg.querySelector('[data-act=dlg-close]').focus();
 }
 function viewCollect(){
@@ -324,14 +351,19 @@ function viewSettings(){
     <p class="hint" style="margin-top:10px">The joining fee is added to a member's first payment only.</p>
     <button class="btn primary" data-act="plan-new">+ Add plan</button></div>
   <div class="card"><h2>WhatsApp messages</h2>
-    <label class="field" for="set-msg"><span>Renewal reminder</span></label>
-    <textarea id="set-msg" rows="3">${esc(state.waTemplate)}</textarea>
-    <div class="preview" id="msg-preview">${esc(fillMsg(s))}</div>
-    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-msg">Reset</button></p>
-    <label class="field" for="set-receipt"><span>Payment receipt</span></label>
-    <textarea id="set-receipt" rows="3">${esc(state.receiptTemplate)}</textarea>
-    <div class="preview" id="receipt-preview">${esc(fillReceipt(s,{amount:planOf(s).price,date:today,mode:'UPI',coverEnd:s.paidUntil,planId:planOf(s).id}))}</div>
+    <div class="tpl"><label class="field" for="set-msg"><span>Renewal reminder</span></label>
+    <textarea id="set-msg" rows="4">${esc(state.waTemplate)}</textarea>
+    <p class="preview-label">Preview</p><div class="preview" id="msg-preview">${esc(fillMsg(s))}</div>
+    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-msg">Reset</button></p></div>
+    <div class="tpl"><label class="field" for="set-receipt"><span>Payment receipt</span></label>
+    <textarea id="set-receipt" rows="4">${esc(state.receiptTemplate)}</textarea>
+    <p class="preview-label">Preview</p><div class="preview" id="receipt-preview">${esc(fillReceipt(s,{amount:planOf(s).price,date:today,mode:'UPI',coverEnd:s.paidUntil,planId:planOf(s).id}))}</div>
     <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{date}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-receipt">Reset</button></p></div>
+    <div class="tpl"><label class="field" for="set-mkt"><span>Message to enquiries</span></label>
+    <textarea id="set-mkt" rows="4">${esc(state.marketingTemplate)}</textarea>
+    <p class="preview-label">Preview</p><div class="preview" id="mkt-preview">${esc(fillMkt({name:'Asha'}))}</div>
+    <p class="warn" id="mkt-warn"${state.marketingTemplate.includes('{name}')?' hidden':''}>This message has no <code>{name}</code>, so it won't greet people by name.</p>
+    <p class="hint">Keep <code>{name}</code>. It fills in automatically. Send it from the Enquiries page. <button class="link u" data-act="reset-mkt">Reset</button></p></div></div>
   <button class="item" data-act="join-qr" style="margin-bottom:12px"><span class="grow"><b>Join QR code</b><small>New members scan it to send their details</small></span><span class="chev" aria-hidden="true">›</span></button>
   <button class="item" data-act="tab" data-id="reports" style="margin-bottom:16px"><span class="grow"><b>Reports &amp; income</b><small>Money received, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
   <div class="card"><h2>Backup</h2><p class="hint">Your data is safe in your account and on all your devices. A backup file is an extra copy, so download one now and then.</p>
@@ -367,7 +399,7 @@ function placePill(animate){
 }
 // drag along the bar to scrub between tabs (phone)
 let drag=null, eatClick=false;
-const nearestTab=x=>[...navEl.querySelectorAll('button')].reduce((a,b)=>Math.abs(b.offsetLeft+b.offsetWidth/2-x)<Math.abs(a.offsetLeft+a.offsetWidth/2-x)?b:a);
+const nearestTab=x=>[...navEl.querySelectorAll('button[data-act=tab]')].reduce((a,b)=>Math.abs(b.offsetLeft+b.offsetWidth/2-x)<Math.abs(a.offsetLeft+a.offsetWidth/2-x)?b:a);
 navEl.addEventListener('pointerdown',e=>{if(!isPhone.matches||!pillPos)return;drag={x0:e.clientX,id:e.pointerId,moved:false}});
 navEl.addEventListener('pointermove',e=>{
   if(!drag||e.pointerId!==drag.id)return;
@@ -376,7 +408,7 @@ navEl.addEventListener('pointermove',e=>{
   const x=e.clientX-navEl.getBoundingClientRect().left, w=pillPos.w;
   const nx=Math.max(6,Math.min(navEl.clientWidth-w-6,x-w/2));
   setPill(nx,w,' scale(1.1,1.12)');pillPos={x:nx,w};
-  const nb=nearestTab(x);navEl.querySelectorAll('button').forEach(b=>b.classList.toggle('near',b===nb));
+  const nb=nearestTab(x);navEl.querySelectorAll('button[data-act=tab]').forEach(b=>b.classList.toggle('near',b===nb));
 });
 const endDrag=e=>{
   if(!drag)return;const d=drag;drag=null;if(!d.moved)return;
@@ -388,7 +420,7 @@ const endDrag=e=>{
 navEl.addEventListener('pointerup',endDrag);navEl.addEventListener('pointercancel',endDrag);
 navEl.addEventListener('click',e=>{if(eatClick){e.stopPropagation();e.preventDefault();eatClick=false}},true);
 window.addEventListener('resize',()=>placePill(false));
-const VIEWS={collect:viewCollect,members:viewMembers,member:viewMember,reports:viewReports,settings:viewSettings};
+const VIEWS={collect:viewCollect,members:viewMembers,enquiries:viewEnquiries,member:viewMember,reports:viewReports,settings:viewSettings};
 const NAV_OF={member:'members',reports:'settings'};
 function gate(){
   const card=(t,p,a)=>`<div class="gate"><img src="icon-192.png" alt="" width="72" height="72"><h2>${t}</h2>${p?`<p>${p}</p>`:''}${a||''}</div>`;
@@ -398,6 +430,11 @@ function gate(){
   if(phase==='loading'&&!navigator.onLine)return card("You're offline",'Connect to the internet once so your data can load on this device. After that, the app works offline too.');
   return card(phase==='loading'?'Loading your data…':'Starting…','');
 }
+function navBadge(id,n,say){
+  const b=document.querySelector(`nav [data-id=${id}]`);let nb=b.querySelector('.nbadge');
+  if(n){if(!nb){nb=document.createElement('span');nb.className='nbadge';b.append(nb)}nb.innerHTML=`<span aria-hidden="true">${n>99?'99+':n}</span><span class="sr">, ${say(n)}</span>`}
+  else if(nb)nb.remove();
+}
 function render(){
   const ready=phase==='ready';
   document.querySelector('nav').hidden=!ready;
@@ -405,16 +442,19 @@ function render(){
   const navTab=NAV_OF[tab]||tab;
   document.querySelectorAll('nav button').forEach(b=>{const on=b.dataset.id===navTab;b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   placePill(pillTab!==null&&pillTab!==navTab);pillTab=navTab;
-  const cb=document.querySelector('nav [data-id=collect]'), n=joinReqs.length;let nb=cb.querySelector('.nbadge');
-  if(n){if(!nb){nb=document.createElement('span');nb.className='nbadge';cb.append(nb)}nb.innerHTML=`<span aria-hidden="true">${n>99?'99+':n}</span><span class="sr">, ${plural(n,'join request')}</span>`}
-  else if(nb)nb.remove();
+  navBadge('collect',joinReqs.length,n=>plural(n,'join request'));
+  navBadge('enquiries',state.enquiries.filter(e=>!e.lastMessaged).length,n=>plural(n,'enquiry','enquiries')+' not messaged yet');
   document.getElementById('main').innerHTML=VIEWS[tab]();
+  document.querySelectorAll('.tpl textarea').forEach(fitBox);
 }
+// Grow a message box to fit its text, so nothing hides behind a scrollbar.
+const fitBox=t=>{t.style.height='auto';t.style.height=t.scrollHeight+2+'px'};
+addEventListener('resize',()=>document.querySelectorAll('.tpl textarea').forEach(fitBox));
 
 /* ---------- dialogs ---------- */
 const dlg=document.getElementById('dlg');
 let dlgSubmit=null;
-function openDlg(html,onSubmit){dlg.innerHTML=`<form>${html}</form>`;dlgSubmit=onSubmit;if(!dlg.open)dlg.showModal()}
+function openDlg(html,onSubmit,pop){dlg.innerHTML=`<form>${html}</form>`;dlgSubmit=onSubmit;if(!dlg.open){dlg.classList.toggle('pop',!!pop);dlg.showModal()}}
 dlg.addEventListener('close',()=>{queue=null;if(pendingRender){pendingRender=false;render()}});
 dlg.addEventListener('submit',e=>{e.preventDefault();if(dlgSubmit&&dlgSubmit(new FormData(e.target))!==false){dlg.close();save();render()}});
 const cancelBtns=label=>`<button type="button" class="btn ghost" data-act="dlg-close">Cancel</button><button class="btn primary">${label}</button>`;
@@ -501,18 +541,21 @@ let queue=null;
 function showQueue(){
   const q=queue;
   if(q.i>=q.ids.length){
-    openDlg(`<h2>Reminders done</h2><p>${plural(q.opened,'chat')} opened${q.skipped?`, ${q.skipped} skipped`:''}.</p><div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Close</button></div>`,()=>{});
+    openDlg(`<h2>${q.kind==='mkt'?'Messages done':'Reminders done'}</h2><p>${plural(q.opened,'chat')} opened${q.skipped?`, ${q.skipped} skipped`:''}.</p><div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Close</button></div>`,()=>{});
     dlg.querySelector('.btn.primary').focus();
     return;
   }
-  const m=memberById(q.ids[q.i]), ph=waNumber(m.phone);
-  openDlg(`<h2>Send reminders</h2><p class="hint" style="margin:-6px 0 0" id="q-pos">${q.i+1} of ${q.ids.length}</p>
-    <div class="rowline"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b id="q-name">${esc(m.name)}</b><small style="display:block;color:var(--muted)">${statusText(m)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small></span></div>
-    ${ph?`<div class="preview" id="q-msg">${esc(fillMsg(m))}</div>
-      <p class="hint" style="margin:0">${q.sent?'Tap send in WhatsApp, then come back here for the next one.':'Opens WhatsApp with the message filled in.'}</p>`
+  const mkt=q.kind==='mkt', m=mkt?state.enquiries.find(e=>e.id===q.ids[q.i]):memberById(q.ids[q.i]);
+  if(!m){q.i++;return showQueue()}
+  const ph=waNumber(m.phone);
+  openDlg(`<h2>${mkt?'Send messages':'Send reminders'}</h2><p class="hint" style="margin:-6px 0 0" id="q-pos">${q.i+1} of ${q.ids.length}</p>
+    <div class="rowline"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b id="q-name">${esc(m.name)}</b><small style="display:block;color:var(--muted)">${mkt?esc(enqPlan(m)):statusText(m)+(m.paidUntil?', paid until '+fmtDate(m.paidUntil):'')}</small></span></div>
+    ${ph?`<div class="preview" id="q-msg">${esc(mkt?fillMkt(m):fillMsg(m))}</div>
+      <p class="hint" style="margin:0">${q.sent?(mkt?'Tap send in WhatsApp, then come back and tap Sent.':'Tap send in WhatsApp, then come back here for the next one.'):'Opens WhatsApp with the message filled in.'}</p>`
       :'<p class="warn" id="q-nophone">No valid phone number. This member will be skipped.</p>'}
     <div class="dlg-actions"><span class="left"><button type="button" class="btn ghost" data-act="dlg-close">Stop</button></span>
       ${ph&&!q.sent?`<button type="button" class="btn" data-act="q-next">Skip</button><button type="button" class="btn primary" data-act="q-open">Open WhatsApp</button>`
+        :mkt&&ph?`<button type="button" class="btn" data-act="q-next">Not sent</button><button type="button" class="btn primary" data-act="q-sent">Sent</button>`
         :`<button type="button" class="btn primary" data-act="q-next">${q.i+1<q.ids.length?'Next':'Finish'}</button>`}</div>`,()=>false);
   // the dialog content was replaced, so put keyboard focus back on the next step's main button
   dlg.querySelector('.btn.primary').focus();
@@ -585,10 +628,30 @@ const ACT={
   'jr-approve':id=>{
     const r=joinReqs.find(x=>x.id===id);if(!r||handledReqs.has(id))return;
     handledReqs.add(id);joinReqs=joinReqs.filter(x=>x.id!==id);
-    const m={id:uid(),name:r.name||'New member',phone:fmtPhone(r.phone),joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true};
+    const m={id:uid(),name:r.name||'New member',phone:fmtPhone(r.phone),joined:today,planId:planIdOr(r.planId),paidUntil:null,notes:'',active:true};
     state.members.push(m);
     save([doc(db,...BASE,'joinRequests',id)]);render();toast(m.name+' added');payForm(m.id);
   },
+  'jr-enquiry':id=>{
+    const r=joinReqs.find(x=>x.id===id);if(!r||handledReqs.has(id))return;
+    handledReqs.add(id);joinReqs=joinReqs.filter(x=>x.id!==id);
+    state.enquiries.push({id:uid(),name:r.name||'No name',phone:fmtPhone(r.phone),planId:planById(r.planId)?r.planId:'',received:today,lastMessaged:null,notes:''});
+    save([doc(db,...BASE,'joinRequests',id)]);render();toast((r.name||'Request')+' moved to Enquiries');
+  },
+  'enq-member':id=>{
+    const e=state.enquiries.find(x=>x.id===id);if(!e)return;
+    const m={id:uid(),name:e.name||'New member',phone:fmtPhone(e.phone),joined:today,planId:planIdOr(e.planId),paidUntil:null,notes:e.notes||'',active:true};
+    state.members.push(m);state.enquiries=state.enquiries.filter(x=>x.id!==id);ui.enqSel.delete(id);
+    save();render();toast(m.name+' added');payForm(m.id);
+  },
+  'enq-delete':id=>{
+    const e=state.enquiries.find(x=>x.id===id);if(!e)return;
+    if(!confirm(`Delete the enquiry from ${e.name||'this person'}?`))return;
+    state.enquiries=state.enquiries.filter(x=>x.id!==id);ui.enqSel.delete(id);save();render();toast('Enquiry deleted');
+  },
+  'enq-toggle':(id,t)=>{if(t.checked)ui.enqSel.add(id);else ui.enqSel.delete(id);refreshEnqBar()},
+  'enq-all':(id,t)=>{ui.enqSel=new Set(t.checked?state.enquiries.map(e=>e.id):[]);document.querySelectorAll('[data-act=enq-toggle]').forEach(c=>c.checked=t.checked);refreshEnqBar();document.querySelector('[data-act=enq-all]')?.focus()},
+  'enq-send':()=>{const ids=marketingQueue(state.enquiries,[...ui.enqSel]);if(!ids.length){toast(ui.enqSel.size?'None of them has a phone number':'Tick the people to message first');return}queue={kind:'mkt',ids,i:0,opened:0,skipped:0,sent:false};showQueue()},
   'jr-delete':id=>{
     const r=joinReqs.find(x=>x.id===id);if(!r)return;
     if(!confirm(`Delete the join request from ${r.name||'this person'}?`))return;
@@ -599,9 +662,14 @@ const ACT={
   status:k=>{if(!STATUS_FILTERS.includes(k))return;ui.status=k;render();document.querySelector(`[data-act=status][data-id=${k}]`)?.focus()},
   'search-clear':()=>{ui.search='';render();document.getElementById('s-search')?.focus()},
   'remind-all':()=>{const L=collectLists();queue={ids:[...L.today,...L.soon,...L.expired].filter(m=>waNumber(m.phone)).map(m=>m.id),i:0,opened:0,skipped:0,sent:false};if(queue.ids.length)showQueue()},
-  'q-open':()=>{if(!queue)return;const m=memberById(queue.ids[queue.i]);window.open(waLink(m,fillMsg(m)),'_blank');queue.opened++;queue.sent=true;showQueue()},
+  'q-open':()=>{if(!queue)return;
+    if(queue.kind==='mkt'){const e=state.enquiries.find(x=>x.id===queue.ids[queue.i]);if(!e)return;window.open(waLink(e,fillMkt(e)),'_blank')}
+    else{const m=memberById(queue.ids[queue.i]);window.open(waLink(m,fillMsg(m)),'_blank')}
+    queue.opened++;queue.sent=true;showQueue()},
+  'q-sent':()=>{if(!queue)return;const e=state.enquiries.find(x=>x.id===queue.ids[queue.i]);if(e){e.lastMessaged=today;save()}queue.i++;queue.sent=false;showQueue()},
   'q-next':()=>{if(!queue)return;if(!queue.sent)queue.skipped++;queue.i++;queue.sent=false;showQueue()},
   'reset-msg':()=>{state.waTemplate=DEFAULT_MSG;save();render();toast('Message reset')},
+  'reset-mkt':()=>{state.marketingTemplate=DEFAULT_MKT;save();render();toast('Message reset')},
   'reset-receipt':()=>{state.receiptTemplate=DEFAULT_RECEIPT;save();render();toast('Receipt reset')},
   'csv-pay':()=>{
     const out=[['Received on','Member','Type','Plan','Covers from','Covers to','Amount','Mode']];
@@ -627,6 +695,7 @@ document.addEventListener('change',e=>{
   if(t.id==='r-month'&&t.value){ui.month=t.value;render()}
   else if(t.id==='set-msg'){state.waTemplate=t.value.trim().slice(0,1000)||DEFAULT_MSG;save();toast('Message saved')}
   else if(t.id==='set-receipt'){state.receiptTemplate=t.value.trim().slice(0,1000)||DEFAULT_RECEIPT;save();toast('Receipt message saved')}
+  else if(t.id==='set-mkt'){state.marketingTemplate=t.value.trim().slice(0,1000)||DEFAULT_MKT;save();toast('Message saved')}
   else if(t.id==='pay-plan'){const pl=planById(t.value);if(pl){document.getElementById('pay-amount').value=pl.price;const j=document.getElementById('pay-join');if(j)j.value=pl.joinFee}paySummary(memberById(dlgMember()))}
   else if(t.id==='import-file'&&t.files[0]){
     const r=new FileReader();
@@ -638,8 +707,10 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('input',e=>{
   const t=e.target;
+  if(t.closest?.('.tpl')&&t.tagName==='TEXTAREA')fitBox(t);
   if(t.id==='s-search'){ui.search=t.value;const el=document.getElementById('s-list');if(el)el.innerHTML=memberListHtml()}
   else if(t.id==='set-msg'){const keep=state.waTemplate;state.waTemplate=t.value||DEFAULT_MSG;document.getElementById('msg-preview').textContent=fillMsg(previewMember());state.waTemplate=keep}
+  else if(t.id==='set-mkt'){const keep=state.marketingTemplate;state.marketingTemplate=t.value||DEFAULT_MKT;document.getElementById('mkt-preview').textContent=fillMkt({name:'Asha'});document.getElementById('mkt-warn').hidden=t.value.includes('{name}')||!t.value.trim();state.marketingTemplate=keep}
   else if(t.id==='set-receipt'){const s=previewMember(),keep=state.receiptTemplate;state.receiptTemplate=t.value||DEFAULT_RECEIPT;document.getElementById('receipt-preview').textContent=fillReceipt(s,{amount:planOf(s).price,date:today,mode:'UPI',coverEnd:s.paidUntil,planId:planOf(s).id});state.receiptTemplate=keep}
   else if(['pay-amount','pay-join','pay-date'].includes(t.id))paySummary(memberById(dlgMember()));
 });
