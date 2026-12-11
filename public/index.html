@@ -36,6 +36,7 @@ nav{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px sol
 .navpill{position:absolute;left:0;bottom:0;height:3px;width:0;border-radius:3px;background:var(--accent);pointer-events:none;z-index:0;will-change:transform,width}
 nav button{flex:1;min-width:84px;border:0;background:none;color:var(--muted);font:inherit;font-weight:600;padding:14px 10px;cursor:pointer;position:relative;z-index:1;transition:color .2s,transform .18s cubic-bezier(.3,1.4,.5,1);-webkit-tap-highlight-color:transparent}
 nav button.on{color:var(--ink)}
+nav .navqr{flex:none;min-width:0;color:var(--accent-text)}
 main{max-width:1000px;margin:0 auto;padding:16px 16px 60px}
 .bar{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-bottom:10px}
 .field{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted);font-weight:600}
@@ -126,6 +127,10 @@ dialog{max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain}
   .nbadge{position:absolute;top:3px;left:calc(50% + 6px);margin:0}
   nav button:active{transform:scale(.95)}
   nav button.near{color:var(--ink)}
+  nav .navqr{width:60px;height:60px;margin:-20px 4px -2px;padding:0;align-self:center;justify-content:center;border-radius:50%;background:var(--accent);color:var(--accent-ink);
+    box-shadow:0 6px 18px color-mix(in srgb,var(--accent) 45%,transparent),0 0 0 4px var(--bg)}
+  nav .navqr svg{width:28px;height:28px}
+  nav .navqr span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   .navpill{top:6px;bottom:6px;height:auto;border-radius:26px;
     background:color-mix(in srgb,var(--accent) 22%,transparent);
     box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent),0 4px 14px color-mix(in srgb,var(--accent) 20%,transparent)}
@@ -188,6 +193,7 @@ details.adv summary::-webkit-details-marker{display:none}
 <nav aria-label="Main">
   <button data-act="tab" data-id="collect"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a5 5 0 0 0 0-10"/></svg><span>To collect</span></button>
   <button data-act="tab" data-id="members"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 20v-2a4 4 0 0 0-3-3.9M16 2.1a4 4 0 0 1 0 7.8"/></svg><span>Members</span></button>
+  <button class="navqr" data-act="join-qr" aria-label="Join QR code"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h2v2h-2zM19 15h2M15 19v2M19 19h2v2M6 6h0M18 6h0M6 18h0"/></svg><span>Join QR</span></button>
   <button data-act="tab" data-id="enquiries"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2zM8 9h8M8 13h5"/></svg><span>Enquiries</span></button>
   <button data-act="tab" data-id="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></button>
 </nav>

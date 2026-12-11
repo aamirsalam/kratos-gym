@@ -396,7 +396,7 @@ function placePill(animate){
 }
 // drag along the bar to scrub between tabs (phone)
 let drag=null, eatClick=false;
-const nearestTab=x=>[...navEl.querySelectorAll('button')].reduce((a,b)=>Math.abs(b.offsetLeft+b.offsetWidth/2-x)<Math.abs(a.offsetLeft+a.offsetWidth/2-x)?b:a);
+const nearestTab=x=>[...navEl.querySelectorAll('button[data-act=tab]')].reduce((a,b)=>Math.abs(b.offsetLeft+b.offsetWidth/2-x)<Math.abs(a.offsetLeft+a.offsetWidth/2-x)?b:a);
 navEl.addEventListener('pointerdown',e=>{if(!isPhone.matches||!pillPos)return;drag={x0:e.clientX,id:e.pointerId,moved:false}});
 navEl.addEventListener('pointermove',e=>{
   if(!drag||e.pointerId!==drag.id)return;
@@ -405,7 +405,7 @@ navEl.addEventListener('pointermove',e=>{
   const x=e.clientX-navEl.getBoundingClientRect().left, w=pillPos.w;
   const nx=Math.max(6,Math.min(navEl.clientWidth-w-6,x-w/2));
   setPill(nx,w,' scale(1.1,1.12)');pillPos={x:nx,w};
-  const nb=nearestTab(x);navEl.querySelectorAll('button').forEach(b=>b.classList.toggle('near',b===nb));
+  const nb=nearestTab(x);navEl.querySelectorAll('button[data-act=tab]').forEach(b=>b.classList.toggle('near',b===nb));
 });
 const endDrag=e=>{
   if(!drag)return;const d=drag;drag=null;if(!d.moved)return;
@@ -427,6 +427,11 @@ function gate(){
   if(phase==='loading'&&!navigator.onLine)return card("You're offline",'Connect to the internet once so your data can load on this device. After that, the app works offline too.');
   return card(phase==='loading'?'Loading your data…':'Starting…','');
 }
+function navBadge(id,n,say){
+  const b=document.querySelector(`nav [data-id=${id}]`);let nb=b.querySelector('.nbadge');
+  if(n){if(!nb){nb=document.createElement('span');nb.className='nbadge';b.append(nb)}nb.innerHTML=`<span aria-hidden="true">${n>99?'99+':n}</span><span class="sr">, ${say(n)}</span>`}
+  else if(nb)nb.remove();
+}
 function render(){
   const ready=phase==='ready';
   document.querySelector('nav').hidden=!ready;
@@ -434,9 +439,8 @@ function render(){
   const navTab=NAV_OF[tab]||tab;
   document.querySelectorAll('nav button').forEach(b=>{const on=b.dataset.id===navTab;b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   placePill(pillTab!==null&&pillTab!==navTab);pillTab=navTab;
-  const cb=document.querySelector('nav [data-id=collect]'), n=joinReqs.length;let nb=cb.querySelector('.nbadge');
-  if(n){if(!nb){nb=document.createElement('span');nb.className='nbadge';cb.append(nb)}nb.innerHTML=`<span aria-hidden="true">${n>99?'99+':n}</span><span class="sr">, ${plural(n,'join request')}</span>`}
-  else if(nb)nb.remove();
+  navBadge('collect',joinReqs.length,n=>plural(n,'join request'));
+  navBadge('enquiries',state.enquiries.filter(e=>!e.lastMessaged).length,n=>plural(n,'enquiry').replace('enquirys','enquiries')+' not messaged yet');
   document.getElementById('main').innerHTML=VIEWS[tab]();
 }
 

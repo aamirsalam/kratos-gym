@@ -88,7 +88,7 @@ async def core(b):
     check('logo text from theme', (await pg.inner_text('#brand')) == 'KRATOS')
     await pg.click('text=Sign in with Google'); await pg.wait_for_timeout(400)
     check('empty account -> add first member', await pg.locator('text=Add your first member').count() == 1)
-    check('no attendance or batch screens', await pg.locator('nav button').count() == 4
+    check('no attendance or batch screens', await pg.locator('nav button').count() == 5
           and await pg.locator('nav >> text=Today').count() == 0 and await pg.locator('text=batch').count() == 0)
     await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
     d = await fs(pg)
@@ -339,6 +339,24 @@ async def tabbar(b):
     await pg.wait_for_timeout(3000)
     hid = await pg.evaluate("(()=>{const t=document.querySelector('#toast'),r=t.getBoundingClientRect();return getComputedStyle(t).visibility==='hidden'||r.top>=innerHeight})()")
     check('long toast fully hidden after timeout', hid is True, hid)
+    names = await pg.eval_on_selector_all('nav button', "e=>e.map(b=>b.getAttribute('aria-label')||b.textContent.trim())")
+    check('bottom bar order with Join QR in the middle', names == ['To collect', 'Members', 'Join QR code', 'Enquiries', 'Settings'], names)
+    geo = await pg.evaluate("(()=>{const n=document.querySelector('nav').getBoundingClientRect(),q=document.querySelector('nav .navqr').getBoundingClientRect(),o=document.querySelector('nav [data-id=members]').getBoundingClientRect();return [q.height-o.height,Math.abs((q.left+q.width/2)-(n.left+n.width/2)),q.top-n.top]})()")
+    check('QR button is larger, centred and raised', geo[0] > 4 and geo[1] < 4 and geo[2] < 0, geo)
+    cur = await pg.evaluate("document.querySelector('nav [aria-current=page]').dataset.id")
+    await pg.click('nav .navqr'); await pg.wait_for_timeout(200)
+    check('QR button opens the join code without changing tab', await pg.locator('dialog .qr svg').count() == 1
+          and await pg.evaluate("document.querySelector('nav [aria-current=page]').dataset.id") == cur)
+    await pg.click('[data-act=dlg-close]')
+    t = dt.date.today().isoformat()
+    for i, lm in (('e1', None), ('e2', None), ('e3', t)):
+        await pg.evaluate(f"window.__fakeRemote('studios/kratos/enquiries/{i}',{json.dumps({'name': i, 'phone': '', 'planId': '', 'received': t, 'lastMessaged': lm, 'notes': ''})})")
+    await pg.wait_for_timeout(200)
+    badge = await pg.inner_text('nav [data-id=enquiries] .nbadge')
+    check('Enquiries badge counts people not messaged yet', badge.startswith('2') and 'not messaged' in badge, badge)
+    await pg.set_viewport_size({'width': 375, 'height': 800}); await pg.wait_for_timeout(200)
+    fit = await pg.evaluate("[document.documentElement.scrollWidth,[...document.querySelectorAll('nav button')].filter(b=>{const r=b.getBoundingClientRect();return r.left<0||r.right>innerWidth}).length]")
+    check('bottom bar fits at 375px', fit[0] <= 375 and fit[1] == 0, fit)
     check('no JS errors (tab bar)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
