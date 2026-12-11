@@ -4,7 +4,7 @@
 import { isRealDate, SEED_PLANS, todayStr as today } from './billing.js';
 
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
-const MAX = { members: 5000, payments: 200000, plans: 20 };
+const MAX = { members: 5000, payments: 200000, plans: 20, enquiries: 5000 };
 const KINDS = ['join', 'plan'];
 
 const fail = m => { throw new Error(m); };
@@ -65,8 +65,19 @@ export function sanitizeBackup(d, defaults) {
     return r;
   });
 
+  out.enquiries = (d.enquiries === undefined ? [] : list(d.enquiries, MAX.enquiries, 'enquiries')).map(e => ({
+    id: id(e && e.id, 'enquiry'),
+    name: str(e.name, 100),
+    phone: str(e.phone, 20),
+    planId: ID.test(e.planId) ? e.planId : '',
+    received: date(e.received, 'enquiry'),
+    lastMessaged: dateOrNull(e.lastMessaged, 'enquiry'),
+    notes: str(e.notes, 500),
+  }));
+
   out.waTemplate = str(d.waTemplate, 1000) || defaults.waTemplate;
   out.receiptTemplate = str(d.receiptTemplate, 1000) || defaults.receiptTemplate;
+  out.marketingTemplate = str(d.marketingTemplate, 1000) || defaults.marketingTemplate;
   out.lastBackup = typeof d.lastBackup === 'string' && !Number.isNaN(Date.parse(d.lastBackup)) ? d.lastBackup : null;
   return out;
 }

@@ -31,18 +31,32 @@ Billing is rolling, not by calendar month. Each member has a `paidUntil` date (t
 
 ## Join QR code (new members add themselves)
 
-Settings → Join QR code shows a QR code, its link (Copy) and a Print button. A new member scans it at
-the desk and opens `join.html?k=<joinKey>`, a public page with no sign-in, where they send their name,
-mobile number and WhatsApp consent. The request appears at the top of To collect (with a nav badge).
-**Approve** adds them as a member with no payment yet and opens Take payment; **Delete** removes the
-request. A request whose phone matches a current member shows "Same phone as …".
+The round QR button in the middle of the bottom bar (or Settings → Join QR code) shows a QR code, its
+link (Copy) and a Print button. A new member scans it at the desk and opens `join.html?k=<joinKey>`, a
+public page with no sign-in, where they send their name, mobile number and the plan they want (or
+"Not sure yet, just asking"). The request appears at the top of To collect (with a nav badge).
+**Approve** adds them as a member on the plan they picked, with no payment yet, and opens Take payment;
+**Enquiry** moves them to the Enquiries page; **Delete** removes the request. A request whose phone
+matches a current member shows "Same phone as …".
+
+The join page reads plan names and prices from `studios/kratos/public/plans`, the only public document.
+The app rewrites it whenever plans change. If it can't load, the page still works with "Not sure yet".
+
+## Enquiries
+
+The Enquiries tab lists people who asked but haven't joined, newest first, with the plan they asked
+about and when they were last messaged (the tab badge counts people not messaged yet). Tick people
+and tap **Send message** to open their WhatsApp chats one at a time with the message from
+Settings → WhatsApp messages → Message to enquiries. After sending each one, tap **Sent** so it is
+marked as messaged (**Not sent** leaves it unmarked). **Make member** adds them like Approve.
 
 - `joinKey` is 24 random characters in the settings document, made the first time the QR card is
   opened. **Make a new code** replaces it, and old printed codes stop working.
 - `joinKey` is never written to a backup file; restoring a backup or erasing all data keeps the
   current key.
-- `firestore.rules` lets anyone create a join request only with exactly the five fields, the current
-  `joinKey`, `consent == true` and a server timestamp. Only allowlisted accounts can read or delete
+- `firestore.rules` lets anyone create a join request only with name, phone, an optional `planId`,
+  the current `joinKey` and a server timestamp (`consent:true` is still accepted from join pages
+  cached before the plan choice). Only allowlisted accounts can read or delete
   requests; nobody can change one. The page also has a hidden honeypot field for bots.
 - The join page needs the app deployed (it has no URL before that), and the service worker never
   caches it.
@@ -52,9 +66,11 @@ request. A request whose phone matches a current member shows "Same phone as …
 ## Data model (Firestore)
 
 ```
-studios/kratos                 { plans:[{id,name,price,days,joinFee}], waTemplate, receiptTemplate, lastBackup,
-                                 joinKey|null }
-studios/kratos/joinRequests/{id} { name, phone, consent:true, key, createdAt }   (from join.html)
+studios/kratos                 { plans:[{id,name,price,days,joinFee}], waTemplate, receiptTemplate,
+                                 marketingTemplate, lastBackup, joinKey|null }
+studios/kratos/public/plans    { plans:[{id,name,price,days}] }   (public: read by join.html)
+studios/kratos/joinRequests/{id} { name, phone, planId?, key, createdAt }   (from join.html)
+studios/kratos/enquiries/{id}  { name, phone, planId, received, lastMessaged|null, notes }
 studios/kratos/members/{id}    { name, phone, joined, planId, paidUntil|null, active, notes, left? }
 studios/kratos/payments/{id}   { memberId, kind:'join'|'plan', planId, amount, date, mode,
                                  coverStart?, coverEnd?, prevPaidUntil? }   (cover fields on plan payments)

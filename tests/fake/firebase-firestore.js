@@ -42,3 +42,4 @@ export async function setDoc(ref,data){
   }
   window.__ops++;st[ref.path]=structuredClone(data);persist();setTimeout(notify,0);
 }
+export async function getDoc(ref){return snapFor(ref,false)}
