@@ -449,6 +449,7 @@ function render(){
 }
 // Grow a message box to fit its text, so nothing hides behind a scrollbar.
 const fitBox=t=>{t.style.height='auto';t.style.height=t.scrollHeight+2+'px'};
+addEventListener('resize',()=>document.querySelectorAll('.tpl textarea').forEach(fitBox));
 
 /* ---------- dialogs ---------- */
 const dlg=document.getElementById('dlg');

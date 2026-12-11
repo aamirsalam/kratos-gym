@@ -100,6 +100,9 @@ dialog[open]{animation:dlg-in .18s var(--ease-out)}
 /* Join QR: a slower open with a small overshoot. Fade and movement run separately so the card is solid before it settles. */
 dialog.pop[open]{animation:dlg-fade .2s var(--ease-out),dlg-pop .48s cubic-bezier(.34,1.36,.64,1)}
 dialog.pop[open]::backdrop{animation:dlg-fade .3s var(--ease-out)}
+/* Closing: a quick fade instead of vanishing (browsers without allow-discrete just close at once). */
+dialog.pop{opacity:0;transition:opacity .15s var(--ease-out),display .15s allow-discrete,overlay .15s allow-discrete}
+dialog.pop[open]{opacity:1}
 @keyframes dlg-pop{from{transform:translateY(18px) scale(.9)}to{transform:none}}
 .btn:active{transform:scale(.97)}
 .dlg-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
@@ -111,7 +114,8 @@ dialog.pop[open]::backdrop{animation:dlg-fade .3s var(--ease-out)}
 .preview-label{margin:16px 0 6px;font-size:12px;font-weight:700;color:var(--muted)}
 .tpl+.tpl{margin-top:20px;padding-top:20px;border-top:1px solid var(--line)}
 .tpl .field{margin-bottom:6px}
-.tpl textarea{resize:vertical;line-height:1.45;overflow:hidden}
+.tpl textarea{resize:none;line-height:1.45;overflow-y:auto}
+.tpl .preview{max-width:min(92%,30em)}
 .tpl .hint{margin:0}
 .tpl .warn{margin:0 0 8px}
 .tick{width:22px;height:22px;min-height:0;margin:0;flex:none;accent-color:var(--accent);cursor:pointer}
