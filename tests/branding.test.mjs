@@ -39,6 +39,9 @@ test('no forbidden names in any tracked or new file, contents or paths', () => {
 
 test('env files carry the Kratos theme and the right firebase project', () => {
   const projects = { test: 'kratos-gym-test', prod: 'kratos-gym-e5cf4' };
+  // prod is served from its own Hosting site; test uses the project's default site.
+  assert.equal(envOf('prod').hostingSite, 'kratosgym');
+  assert.equal(envOf('test').hostingSite, undefined);
   for (const name of ['test', 'prod']) {
     const env = envOf(name);
     assert.equal(env.name, name);
