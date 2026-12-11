@@ -560,7 +560,7 @@ async def enquiries(b):
     check('send button counts only people with a phone', 'Send message (1)' in label and '1 without a phone' in await pg.inner_text('#enq-bar'), label)
     await pg.click('[data-act=enq-send]'); await pg.click('[data-act=q-open]'); await pg.wait_for_timeout(300)
     urls = await opened(pg)
-    check('marketing message opens WhatsApp with the template', len(urls) == 1 and '919876570001' in urls[0] and 'Thanks%20for%20visiting' in urls[0] and 'Asha' in unquote(urls[0]), urls)
+    check('marketing message opens WhatsApp with the template', len(urls) == 1 and '919876570001' in urls[0] and 'You%20asked%20about%20joining' in urls[0] and 'Asha' in unquote(urls[0]), urls)
     check('sending stamps last messaged', enqs(await fs(pg))[ids['Asha Rao']]['lastMessaged'] == today)
     await pg.click('[data-act=q-next]'); await pg.click('[data-act=dlg-close]'); await pg.wait_for_timeout(200)
     check('row shows when last messaged', 'Messaged' in await pg.inner_text('#enq-list'))

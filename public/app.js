@@ -12,7 +12,7 @@ const THEME=(ENV&&ENV.theme)||{};
 const GYM=THEME.name||'Kratos Gym';
 const DEFAULT_MSG="Hi {name}, this is Kratos Gym. Your membership end date is {expiry}. Renewal fee: {amount}. Thank you.";
 const DEFAULT_RECEIPT="Received {amount} from {name} on {date} at Kratos Gym. Your membership is now paid until {expiry}. Thank you.";
-const DEFAULT_MKT="Hi {name}, this is Kratos Gym. Thanks for visiting us. Come in this week to start your membership.";
+const DEFAULT_MKT="Hi {name}, this is Kratos Gym. You asked about joining us. Reply here or come to the desk and we'll get you started.";
 const MODES=['UPI','Cash','Bank transfer','Other'];
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
@@ -236,14 +236,14 @@ function enqBar(){
   const sel=[...ui.enqSel].filter(id=>state.enquiries.some(e=>e.id===id)), q=marketingQueue(state.enquiries,sel), nop=sel.length-q.length;
   const all=state.enquiries.length&&sel.length===state.enquiries.length;
   return `<div class="enqbar" id="enq-bar"><label class="tickl"><input type="checkbox" class="tick" data-act="enq-all"${all?' checked':''}> Select all</label>
-    <button class="btn primary" data-act="enq-send"${q.length?'':' disabled'}>Send message (${q.length})</button>${nop?`<span class="hint" style="margin:0">${nop} without a phone</span>`:''}</div>`;
+    <button class="btn primary" data-act="enq-send">Send message (${q.length})</button>${nop?`<span class="hint" style="margin:0">${nop} without a phone</span>`:''}</div>`;
 }
 function viewEnquiries(){
   if(!state.enquiries.length)return empty('No enquiries yet','When someone scans the join code just to ask, tap Enquiry on their request in To collect. They show up here so you can message them later.');
   const list=[...state.enquiries].sort((a,b)=>(b.received||'').localeCompare(a.received||'')||byName(a,b));
   return `<h2 class="sect">Enquiries <span class="n">(${list.length})</span></h2>${enqBar()}<div class="list" id="enq-list">${list.map(e=>`<div class="item">
-    <input type="checkbox" class="tick" data-act="enq-toggle" data-id="${esc(e.id)}" aria-label="Select ${esc(e.name||'No name')}"${ui.enqSel.has(e.id)?' checked':''}>
-    <span class="grow"><b>${esc(e.name||'No name')}</b><small>${esc(e.phone||'No phone')}, ${esc(enqPlan(e))}</small><small>Asked ${fmtDate(e.received)}${e.lastMessaged?`, Messaged ${fmtDate(e.lastMessaged)}`:', not messaged yet'}</small></span>
+    <label class="tickhit"><input type="checkbox" class="tick" data-act="enq-toggle" data-id="${esc(e.id)}" aria-label="Select ${esc(e.name||'No name')}"${ui.enqSel.has(e.id)?' checked':''}></label>
+    <span class="grow"><b>${esc(e.name||'No name')}</b><small>${esc(e.phone||'No phone')}, ${esc(enqPlan(e))}</small><small>Asked ${fmtDate(e.received)}</small>${e.lastMessaged?`<span class="chip ok">Messaged ${fmtDate(e.lastMessaged).replace(/ \d{4}$/,'')}</span>`:'<span class="chip up">Not messaged yet</span>'}</span>
     <span class="actions"><button class="btn sm ghost" data-act="enq-delete" data-id="${esc(e.id)}" aria-label="Delete enquiry from ${esc(e.name||'No name')}">Delete</button><button class="btn primary sm" data-act="enq-member" data-id="${esc(e.id)}" aria-label="Make ${esc(e.name||'No name')} a member">Make member</button></span></div>`).join('')}</div>`;
 }
 const refreshEnqBar=()=>{const b=document.getElementById('enq-bar');if(b)b.outerHTML=enqBar()};
@@ -643,7 +643,7 @@ const ACT={
   },
   'enq-toggle':(id,t)=>{if(t.checked)ui.enqSel.add(id);else ui.enqSel.delete(id);refreshEnqBar()},
   'enq-all':(id,t)=>{ui.enqSel=new Set(t.checked?state.enquiries.map(e=>e.id):[]);document.querySelectorAll('[data-act=enq-toggle]').forEach(c=>c.checked=t.checked);refreshEnqBar();document.querySelector('[data-act=enq-all]')?.focus()},
-  'enq-send':()=>{const ids=marketingQueue(state.enquiries,[...ui.enqSel]);if(!ids.length)return;queue={kind:'mkt',ids,i:0,opened:0,skipped:0,sent:false};showQueue()},
+  'enq-send':()=>{const ids=marketingQueue(state.enquiries,[...ui.enqSel]);if(!ids.length){toast(ui.enqSel.size?'None of them has a phone number':'Tick the people to message first');return}queue={kind:'mkt',ids,i:0,opened:0,skipped:0,sent:false};showQueue()},
   'jr-delete':id=>{
     const r=joinReqs.find(x=>x.id===id);if(!r)return;
     if(!confirm(`Delete the join request from ${r.name||'this person'}?`))return;
