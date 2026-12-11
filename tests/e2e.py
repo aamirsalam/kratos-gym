@@ -94,7 +94,7 @@ async def core(b):
     d = await fs(pg)
     check('sample data written to studios/kratos', len(members(d)) == 9 and 'studios/kratos' in d)
     check('settings hold the seeded plans', [(p['id'], p['price'], p['days'], p['joinFee']) for p in d['studios/kratos']['plans']]
-          == [('monthly', 1000, 30, 1000), ('quarterly', 3000, 90, 0)])
+          == [('monthly', 1000, 30, 1000), ('quarterly', 3000, 90, 0), ('half', 5000, 180, 0), ('year', 9000, 365, 0)])
     check('paidUntil stored on member documents', sum(bool(v.get('paidUntil')) for v in members(d).values()) == 8)
     ops0 = await pg.evaluate('window.__ops')
     await pg.click('nav >> text=Members'); await pg.locator('#s-list .item').first.click()
@@ -334,6 +334,11 @@ async def tabbar(b):
     await pg.wait_for_timeout(2600); await pg.evaluate("document.querySelector('#toast').classList.add('show')"); await pg.wait_for_timeout(350)
     gap = await pg.evaluate("document.querySelector('nav').getBoundingClientRect().top-document.querySelector('#toast').getBoundingClientRect().bottom")
     check('toast sits above the tab bar', gap > 0, f'gap={gap}')
+    await pg.click('nav >> text=Settings'); await pg.click('[data-act=reset-msg]')
+    await pg.evaluate("document.querySelector('#toast').textContent='Payment saved. Paid until 10 Mar 2027. Receipt ready to send on WhatsApp to the member right now.'")
+    await pg.wait_for_timeout(3000)
+    hid = await pg.evaluate("(()=>{const t=document.querySelector('#toast'),r=t.getBoundingClientRect();return getComputedStyle(t).visibility==='hidden'||r.top>=innerHeight})()")
+    check('long toast fully hidden after timeout', hid is True, hid)
     check('no JS errors (tab bar)', not pg.errors, pg.errors[:2])
     await ctx.close()
 

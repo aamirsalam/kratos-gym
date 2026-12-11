@@ -148,8 +148,8 @@ details.adv summary::-webkit-details-marker{display:none}
 .gate img{width:72px;height:72px;border-radius:16px}
 .gate h2{margin:14px 0 6px}.gate p{color:var(--muted);margin:0 0 18px}
 .envtag{background:var(--up);color:var(--bg);font-family:var(--font-body);font-size:11px;font-weight:800;padding:2px 8px;border-radius:6px;margin-left:10px;vertical-align:middle;letter-spacing:.04em}
-#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,140px);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;transition:transform .25s var(--ease-out);z-index:20;font-weight:600;max-width:calc(100vw - 32px)}
-#toast.show{transform:translate(-50%,0)}
+#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,calc(100% + 140px));opacity:0;visibility:hidden;background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;transition:transform .25s var(--ease-out),opacity .2s,visibility 0s .25s;z-index:20;font-weight:600;max-width:calc(100vw - 32px)}
+#toast.show{transform:translate(-50%,0);opacity:1;visibility:visible;transition:transform .25s var(--ease-out),opacity .2s,visibility 0s}
 @media (max-width:640px){#toast{bottom:calc(98px + env(safe-area-inset-bottom))}}
 @media (hover:hover) and (pointer:fine){.btn:hover,button.item:hover{border-color:var(--muted)}.btn.primary:hover{background:var(--accent-dark);border-color:var(--accent-dark)}}
 @keyframes dlg-fade{from{opacity:0}to{opacity:1}}

@@ -184,3 +184,9 @@ test('randomKey gives letters and digits of the asked length', () => {
   assert.match(k, /^[A-Za-z0-9]{24}$/);
   assert.notEqual(k, randomKey(24));
 });
+
+test('seed plans: monthly, quarterly, 6 months, 12 months', () => {
+  assert.deepEqual(SEED_PLANS.map(p => [p.id, p.name, p.price, p.days, p.joinFee]), [
+    ['monthly', 'Monthly', 1000, 30, 1000], ['quarterly', 'Quarterly', 3000, 90, 0],
+    ['half', '6 months', 5000, 180, 0], ['year', '12 months', 9000, 365, 0]]);
+});

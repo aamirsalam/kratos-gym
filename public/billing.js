@@ -5,6 +5,8 @@
 export const SEED_PLANS = [
   { id: 'monthly', name: 'Monthly', price: 1000, days: 30, joinFee: 1000 },
   { id: 'quarterly', name: 'Quarterly', price: 3000, days: 90, joinFee: 0 },
+  { id: 'half', name: '6 months', price: 5000, days: 180, joinFee: 0 },
+  { id: 'year', name: '12 months', price: 9000, days: 365, joinFee: 0 },
 ];
 
 const pad = n => String(n).padStart(2, '0');
