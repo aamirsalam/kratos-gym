@@ -1,34 +1,91 @@
-# ClassHQ — Attendance & Fees
+# Kratos Gym — Members & Renewals
 
-A web app (PWA on Firebase) for small class owners: batches, students, attendance, monthly fees,
-WhatsApp reminders and receipts. Product of Durlin.
-
-This is a separate codebase from the single-class app it started from. It has its own Firebase
-projects and its own deploys; nothing here touches any customer's existing site.
+A web app (PWA on Firebase) for Kratos Gym: members, rolling membership plans, renewal reminders on
+WhatsApp, payment receipts and income reports. One gym per Firebase project. Vanilla JS, no build step.
 
 | | TEST | PROD |
 |---|---|---|
 | Branch | `dev` | `main` |
-| Firebase project | to be created (`env/test.js`) | to be created (`env/prod.js`) |
+| Firebase project | `kratos-gym-test`, config in `env/test.js`, live at https://kratos-gym-test.web.app | not created yet, config in `env/prod.js` |
 
-Push to `dev` deploys TEST; push to `main` deploys PROD; PRs to `main` run tests only.
-Deploys are skipped until `env/*.js` has a real project id and the GitHub environment has a
-`FIREBASE_SERVICE_ACCOUNT` secret. Setup steps: `docs/SETUP.md`.
+Push to `dev` deploys TEST; push to `main` deploys PROD; pull requests to `dev` or `main` run the tests only.
+Deploys are skipped while `env/*.js` still has `projectId: 'REPLACE_ME'` or the GitHub environment has
+no `FIREBASE_SERVICE_ACCOUNT` secret. The code is on GitHub at aamirsalam/kratos-gym. To set up a
+Firebase project (PROD next), follow `docs/SETUP.md`.
 
-## Data model (Firestore, one academy per Firebase project)
+## How billing works
+
+Billing is rolling, not by calendar month. Each member has a `paidUntil` date (the last covered day).
+
+- Taking a payment: `coverStart = max(paidUntil + 1 day, payment date)` and
+  `paidUntil = coverStart + plan days - 1`. Early renewals continue; late ones restart on the payment date.
+- The joining fee (Monthly plan: ₹1,000) is charged on a member's first payment only, as its own record.
+- Status: **Active**, **Expires soon** (1 to 3 days left), **Expires today**, **Expired**, **Not paid yet** (never paid).
+- Plans are edited in Settings. Seeded with Monthly (₹1,000, 30 days, joining fee ₹1,000) and
+  Quarterly (₹3,000, 90 days, no joining fee).
+- The To collect screen lists members expiring in 3 days, expiring today, and expired (with days
+  overdue). "Send reminders" opens one WhatsApp chat at a time with the message filled in.
+- The Members screen has status chips: All, Expired, Expires today, Expires soon, Active and Not paid
+  yet, each with a count. Expired lists the most recently expired first; the others list whoever runs
+  out soonest first.
+
+## Join QR code (new members add themselves)
+
+Settings → Join QR code shows a QR code, its link (Copy) and a Print button. A new member scans it at
+the desk and opens `join.html?k=<joinKey>`, a public page with no sign-in, where they send their name,
+mobile number and WhatsApp consent. The request appears at the top of To collect (with a nav badge).
+**Approve** adds them as a member with no payment yet and opens Take payment; **Delete** removes the
+request. A request whose phone matches a current member shows "Same phone as …".
+
+- `joinKey` is 24 random characters in the settings document, made the first time the QR card is
+  opened. **Make a new code** replaces it, and old printed codes stop working.
+- `joinKey` is never written to a backup file; restoring a backup or erasing all data keeps the
+  current key.
+- `firestore.rules` lets anyone create a join request only with exactly the five fields, the current
+  `joinKey`, `consent == true` and a server timestamp. Only allowlisted accounts can read or delete
+  requests; nobody can change one. The page also has a hidden honeypot field for bots.
+- The join page needs the app deployed (it has no URL before that), and the service worker never
+  caches it.
+- `tests/rules.emu.mjs` runs `firestore.rules` in the Firestore emulator (see Tests). Still send one
+  real request in TEST before printing the QR code.
+
+## Data model (Firestore)
 
 ```
-studios/classhq                             { defaultFee, dueDay, waTemplate, receiptTemplate, lastBackup }
-studios/classhq/batches/{id}                { name, days:[0-6], time }
-studios/classhq/students/{id}               { name, phone, batchId, fee, joined, notes, active, left?, prevBatches? }
-studios/classhq/payments/{id}               { studentId, month:'YYYY-MM', amount, date, mode }
-studios/classhq/attendance/{date|batchId}   { date, batchId, present:[studentId,...] } or { off:true, reason }
-access/allowlist                            { emails:[...] }   (edited in the Firebase console only)
+studios/kratos                 { plans:[{id,name,price,days,joinFee}], waTemplate, receiptTemplate, lastBackup,
+                                 joinKey|null }
+studios/kratos/joinRequests/{id} { name, phone, consent:true, key, createdAt }   (from join.html)
+studios/kratos/members/{id}    { name, phone, joined, planId, paidUntil|null, active, notes, left? }
+studios/kratos/payments/{id}   { memberId, kind:'join'|'plan', planId, amount, date, mode,
+                                 coverStart?, coverEnd?, prevPaidUntil? }   (cover fields on plan payments)
+access/allowlist               { emails:[...] }   (edited in the Firebase console only)
 ```
+
+Dates are `YYYY-MM-DD` local dates. `paidUntil` is kept on the member document so a scheduled job
+can query it later (for example, members expiring in 3 days).
+
+## Theme
+
+`env/*.js` holds a `theme` object (`name`, `accent`, `accentDark`, `accentText`, `logoText`). It is
+applied at startup as CSS custom properties, the browser theme colour and the page title. If you
+change the accent, also change `theme_color` in `public/manifest.json` (a test checks they match) and
+keep the contrast tests in `tests/branding.test.mjs` passing.
+
+The logo is `public/logo.svg` (a K whose leg ends in a weight plate, red on near-black). After changing
+it, run `python tools/render-icons.py` to remake `icon-192.png`, `icon-512.png` and
+`icon-maskable-512.png`.
 
 ## Tests
 
 ```
-node --test tests/backup.test.mjs
+node --test tests/*.test.mjs
 pip install playwright && python -m playwright install chromium && python tests/e2e.py
+npx --yes firebase-tools@13 emulators:exec --only firestore --project demo-kratos "node --test tests/rules.emu.mjs"
 ```
+
+The last line tests `firestore.rules` in the local Firestore emulator (needs Java 11+; `demo-kratos` is a
+fake project, nothing real is touched). It covers the allowlist, member and payment field checks, and who
+can create, read, edit or delete join requests. CI runs all three before any deploy.
+
+`tests/qr.test.mjs` checks `public/qr.js` against reference QR codes in `tests/fixtures/qr.json`, made by
+`python tools/make-qr-fixtures.py` (needs `pip install segno`; only to remake the fixtures).

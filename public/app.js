@@ -1,16 +1,18 @@
 import {sanitizeBackup} from './backup.js';
+import {qrSvg} from './qr.js';
+import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 window.__booted=true;
-const ENV=window.CLASSHQ_ENV||null;
+const ENV=window.KRATOS_ENV||null;
 const IS_PROD=!ENV||ENV.name==='prod';
+const THEME=(ENV&&ENV.theme)||{};
 /* ---------- constants & helpers ---------- */
-const STUDIO='ClassHQ';
-const DEFAULT_MSG="Namaste! A gentle reminder that {name}'s fee of {amount} for {month} is due on {due}. Thank you!";
-const DEFAULT_RECEIPT="Received {amount} towards {name}'s {month} fee on {date}. Thank you! 🙏";
-const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-const WEEK=[1,2,3,4,5,6,0];
+const GYM=THEME.name||'Kratos Gym';
+const DEFAULT_MSG="Hi {name}, this is Kratos Gym. Your membership end date is {expiry}. Renewal fee: {amount}. Thank you.";
+const DEFAULT_RECEIPT="Received {amount} from {name} on {date} at Kratos Gym. Your membership is now paid until {expiry}. Thank you.";
+const MODES=['UPI','Cash','Bank transfer','Other'];
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const parse=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d||1)};
@@ -20,46 +22,44 @@ const rupee=n=>'₹'+Number(n||0).toLocaleString('en-IN');
 const monthLabel=m=>parse(m+'-01').toLocaleDateString('en-IN',{month:'long',year:'numeric'});
 const shortMonth=m=>parse(m+'-01').toLocaleDateString('en-IN',{month:'short'});
 const fmtDate=s=>s?parse(s.slice(0,10)).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}):'';
-const dayMonth=s=>parse(s).toLocaleDateString('en-IN',{day:'numeric',month:'short'});
 const addMonth=(m,n)=>{const d=parse(m+'-01');d.setMonth(d.getMonth()+n);return ymd(d).slice(0,7)};
-const initials=n=>n.trim().split(/\s+/).slice(0,2).map(w=>w[0]||'').join('').toUpperCase();
+// first letter or digit of the first two words; skips emoji so they are never cut in half
+const initials=n=>n.trim().split(/\s+/).map(w=>(w.match(/[\p{L}\p{N}]/u)||[''])[0]).filter(Boolean).slice(0,2).join('').toUpperCase();
 const byName=(a,b)=>a.name.localeCompare(b.name);
-const fresh=()=>({version:3,batches:[],students:[],attendance:{},off:{},makeup:{},payments:[],lastBackup:null,defaultFee:1000,dueDay:15,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT});
+const plural=(n,w)=>n+' '+w+(n===1?'':'s');
+const fresh=()=>({version:4,members:[],payments:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,joinKey:null});
 
-let state=fresh(), tab='today';
+let state=fresh(), tab='collect';
 let today=ymd(new Date()), thisMonth=today.slice(0,7);
-const ui={date:today,batch:null,month:thisMonth,search:'',showArchived:false,lastMode:'UPI',hist:'classes',hBatch:null,hStudent:null};
+const ui={month:thisMonth,search:'',status:'all',showArchived:false,lastMode:'UPI',member:null};
 
 /* ---------- cloud data layer (Firebase Auth + Firestore) ----------
-   Data lives in Firestore under studios/classhq:
-     studios/classhq                    -> settings (defaultFee, dueDay, waTemplate, lastBackup)
-     studios/classhq/batches/{id}       studios/classhq/students/{id}
-     studios/classhq/payments/{id}      studios/classhq/attendance/{date|batchId} -> {date,batchId,present:[ids]}
-   The app keeps one in-memory `state` (same shape as before). save() diffs it against what was last
-   synced and writes only changed docs. Firestore's persistent cache gives offline use + queued writes. */
-let auth=null, db=null, user=null, phase='boot', legacy=null;   // phase: boot|noconfig|signedout|loading|denied|ready
-const BASE=['studios','classhq'];
-const COLS=['batches','students','payments','attendance'];
+   Data lives in Firestore under studios/kratos:
+     studios/kratos                 -> settings (plans, waTemplate, receiptTemplate, lastBackup, joinKey)
+     studios/kratos/joinRequests/{id} -> {name, phone, consent, key, createdAt}, written by the public join page
+     studios/kratos/members/{id}    -> {name, phone, joined, planId, paidUntil, active, notes, left?}
+     studios/kratos/payments/{id}   -> {memberId, kind:'join'|'plan', planId, amount, date, mode, coverStart?, coverEnd?, prevPaidUntil?}
+   paidUntil is stored on the member so a scheduled job can query it later.
+   The app keeps one in-memory `state`. save() diffs it against what was last synced and writes only
+   changed docs. Firestore's persistent cache gives offline use + queued writes. */
+let auth=null, db=null, user=null, phase='boot';   // phase: boot|noconfig|signedout|loading|denied|ready
+const BASE=['studios','kratos'];
+const COLS=['members','payments'];
 const SOURCES=['settings',...COLS];
 let synced={}, sigs={}, loaded={}, server={}, serverSynced=false, unsub=[], pendingRender=false;
+// Join requests from the public join page. Kept apart from `state`: never backed up, never re-saved.
+let joinReqs=[]; const handledReqs=new Set();
 const clean=o=>JSON.parse(JSON.stringify(o));
 const sortKeys=v=>Array.isArray(v)?v.map(sortKeys):(v&&typeof v==='object')?Object.keys(v).sort().reduce((o,k)=>(o[k]=sortKeys(v[k]),o),{}):v;
 const stable=o=>JSON.stringify(sortKeys(o));
-const settingsOf=()=>({defaultFee:state.defaultFee,dueDay:state.dueDay,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,lastBackup:state.lastBackup});
+const settingsOf=()=>({plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,lastBackup:state.lastBackup,joinKey:state.joinKey});
 function toDocs(){
   const byId=a=>new Map(a.map(x=>{const d=clean(x);delete d.id;return [x.id,d]}));
-  return {batches:byId(state.batches),students:byId(state.students),payments:byId(state.payments),
-    attendance:attDocs()};
+  return {members:byId(state.members),payments:byId(state.payments)};
 }
-// attendance collection holds both marked classes and "no class" days (off:true)
-function attDocs(){
-  const m=new Map(Object.entries(state.attendance).map(([k,v])=>{const [date,batchId]=k.split('|'),mk=state.makeup[k];return [k,{date,batchId,present:v,...(mk&&Object.keys(mk).length?{makeup:mk}:{})}]}));
-  Object.entries(state.off||{}).forEach(([k,r])=>{const [date,batchId]=k.split('|');m.set(k,{date,batchId,present:[],off:true,reason:r})});
-  return m;
-}
-function save(){
+function save(extraDeletes=[]){
   if(phase!=='ready'||!db)return;
-  const ops=[], docs=toDocs();
+  const ops=extraDeletes.map(ref=>({ref})), docs=toDocs();
   COLS.forEach(c=>{
     const cur=docs[c], sy=synced[c];
     cur.forEach((d,id)=>{const sig=stable(d);if(sy.get(id)!==sig){ops.push({ref:doc(db,...BASE,c,id),d});sy.set(id,sig)}});
@@ -81,8 +81,21 @@ function onData(name,snap,sig,apply){
   if(sig!==sigs[name]){sigs[name]=sig;apply();changed=true}
   if(!serverSynced&&SOURCES.every(n=>server[n])){serverSynced=true;changed=true}
   // Don't show an empty app from an empty offline cache: wait for the server unless the cache has data
-  if(phase==='loading'&&SOURCES.every(n=>loaded[n])&&(serverSynced||state.batches.length||state.students.length)){phase='ready';changed=true}
+  if(phase==='loading'&&SOURCES.every(n=>loaded[n])&&(serverSynced||state.members.length)){phase='ready';changed=true}
+  if(changed&&phase==='ready'&&serverSynced&&rechain())save();
   if(changed&&phase==='ready')softRender();
+}
+// Two devices that took a payment for the same member offline both extended from the same paidUntil.
+// Once the server copy is complete, move the overlapping cover periods so both payments count.
+function rechain(){
+  let any=false;const by=new Map();
+  state.payments.forEach(p=>{if(p.kind==='plan')(by.get(p.memberId)||by.set(p.memberId,[]).get(p.memberId)).push(p)});
+  state.members.forEach(m=>{
+    const mine=by.get(m.id)||[],r=chainCover(mine,m.id);
+    r.changed.forEach(f=>{Object.assign(mine.find(p=>p.id===f.id),f);any=true});
+    if(r.paidUntil&&r.paidUntil>(m.paidUntil||'')){m.paidUntil=r.paidUntil;any=true}
+  });
+  return any;
 }
 // Firestore listeners stop for good after an error; re-subscribe with backoff, keeping what's on screen
 let retryT=null, retryN=0;
@@ -93,18 +106,19 @@ function scheduleResync(now){
 }
 function subscribe(keep){
   stopSync();
-  if(!keep){synced={settings:null};COLS.forEach(c=>synced[c]=new Map());sigs={};serverSynced=false;state=fresh()}
+  if(!keep){synced={settings:null};COLS.forEach(c=>synced[c]=new Map());sigs={};serverSynced=false;state=fresh();joinReqs=[]}
   loaded={};server={};
   const onErr=e=>{console.error(e);
     if(e.code==='permission-denied'){phase='denied';stopSync();render();return}
-    if(!retryT){if(!retryN)toast('Connection problem — retrying…');scheduleResync()}};
+    if(!retryT){if(!retryN)toast('Connection problem. Retrying…');scheduleResync()}};
   const opts={includeMetadataChanges:true};
   unsub.push(onSnapshot(doc(db,...BASE),opts,snap=>{
     const d=snap.exists()?snap.data():null;
     onData('settings',snap,d?stable(d):'none',()=>{
       const f=fresh(),x=d||{};
-      state.defaultFee=x.defaultFee??f.defaultFee;state.dueDay=x.dueDay??f.dueDay;
+      state.plans=Array.isArray(x.plans)&&x.plans.length?x.plans:f.plans;
       state.waTemplate=x.waTemplate||f.waTemplate;state.receiptTemplate=x.receiptTemplate||f.receiptTemplate;state.lastBackup=x.lastBackup??null;
+      state.joinKey=typeof x.joinKey==='string'?x.joinKey:null;
       synced.settings=d?stable(d):null;
     });
   },onErr));
@@ -112,12 +126,16 @@ function subscribe(keep){
     const rows=snap.docs.map(x=>[x.id,x.data()]);
     onData(c,snap,stable(rows),()=>{
       synced[c]=new Map(rows.map(([id,d])=>[id,stable(d)]));
-      if(c==='attendance'){state.attendance=Object.fromEntries(rows.filter(([,d])=>!d.off).map(([id,d])=>[id,d.present||[]]));
-        state.makeup=Object.fromEntries(rows.filter(([,d])=>!d.off&&d.makeup).map(([id,d])=>[id,d.makeup]));
-        state.off=Object.fromEntries(rows.filter(([,d])=>d.off).map(([id,d])=>[id,d.reason||'No class']))}
-      else state[c]=rows.map(([id,d])=>({id,...d}));
+      state[c]=rows.map(([id,d])=>({id,...d}));
     });
   },onErr)));
+  // Not one of SOURCES: the app does not wait for it, and a missing rule only hides the requests.
+  unsub.push(onSnapshot(collection(db,...BASE,'joinRequests'),opts,snap=>{
+    const ms=x=>x&&typeof x.toMillis==='function'?x.toMillis():0;
+    joinReqs=snap.docs.map(x=>{const d=x.data()||{};return {id:x.id,name:String(d.name||'').slice(0,100),phone:String(d.phone||'').slice(0,20),at:ms(d.createdAt)}})
+      .filter(r=>!handledReqs.has(r.id)).sort((a,b)=>a.at-b.at);
+    if(phase==='ready')softRender();
+  },e=>{if(e.code==='permission-denied'){joinReqs=[];return}onErr(e)}));
 }
 async function signIn(){
   if(!navigator.onLine){toast('Connect to the internet to sign in');return}
@@ -140,293 +158,189 @@ async function doSignOut(){
   try{await signOut(auth)}catch(e){}
   location.reload();
 }
-/* data saved by the old offline-only version (IndexedDB "dance-register") — offered for one-time upload */
-function loadLegacy(){
-  return new Promise(res=>{
-    const ls=()=>{try{return JSON.parse(localStorage.getItem('dance-register')||'null')}catch(e){return null}};
-    try{const r=indexedDB.open('dance-register',1);
-      r.onupgradeneeded=()=>r.result.createObjectStore('kv');
-      r.onsuccess=()=>{try{const q=r.result.transaction('kv').objectStore('kv').get('state');q.onsuccess=()=>{res(q.result||ls());r.result.close()};q.onerror=()=>res(ls())}catch(e){res(ls())}};
-      r.onerror=()=>res(ls());
-    }catch(e){res(ls())}
-  });
-}
-const lsGet=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
-const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
-function migrateBanner(){
-  if(!legacy||!(legacy.students||[]).length||!serverSynced||state.students.length||state.batches.length||lsGet('classhq-migrated'))return'';
-  return `<div class="banner" style="background:var(--up-bg)"><span class="grow">Found <b>${legacy.students.length} students</b> saved on this device by the earlier version of the app. Upload them to your account?</span><button class="btn sm primary" data-act="migrate">Upload</button><button class="btn sm ghost" data-act="migrate-skip">Not now</button></div>`;
-}
 
-/* ---------- lookups ---------- */
-const batchById=id=>state.batches.find(b=>b.id===id);
-const studentById=id=>state.students.find(s=>s.id===id);
-const studentsIn=(bid,all)=>state.students.filter(s=>s.batchId===bid&&(all||s.active)).sort(byName);
-const paymentFor=(sid,m)=>state.payments.find(p=>p.studentId===sid&&p.month===m);
-function defaultBatch(d){const wd=parse(d).getDay();const b=state.batches.find(b=>b.days.includes(wd))||state.batches[0];return b?b.id:null}
-
-/* ---------- fee rules: monthly, due on dueDay; first fee = first due date on/after joining ---------- */
-const dueDate=m=>m+'-'+pad(Math.min(Math.max(Number(state.dueDay)||15,1),28));
-function firstMonth(s){if(!s.joined)return thisMonth;const jm=s.joined.slice(0,7);return s.joined<=dueDate(jm)?jm:addMonth(jm,1)}
-function billable(s,m){
-  if(!(Number(s.fee)>0)||m<firstMonth(s))return false;
-  if(!s.active){const l=s.left?s.left.slice(0,7):null;if(!l||m>l)return false}
-  return true;
+/* ---------- lookups & billing helpers ---------- */
+const memberById=id=>state.members.find(m=>m.id===id);
+const planById=id=>state.plans.find(p=>p.id===id);
+const planOf=m=>planById(m.planId)||state.plans[0];
+const paysOf=id=>state.payments.filter(p=>p.memberId===id);
+const hasPlanPayment=id=>state.payments.some(p=>p.memberId===id&&p.kind==='plan');
+const PILL_CLASS={new:'none',active:'ok',soon:'up',today:'up',expired:'due'};
+const statusChip=m=>{const s=statusOf(m.paidUntil,today);return `<span class="chip ${PILL_CLASS[s]}">${STATUS_LABEL[s]}</span>`};
+function statusText(m){
+  const k=statusOf(m.paidUntil,today);
+  if(k==='new')return 'No payment yet';
+  const left=daysBetween(today,m.paidUntil);
+  if(k==='expired')return plural(-left,'day')+' overdue';
+  if(k==='today')return 'Ends today';
+  return plural(left,'day')+' left';
 }
-function feeStatus(s,m){
-  const p=paymentFor(s.id,m);if(p)return{k:'paid',p};
-  if(!(Number(s.fee)>0))return{k:'free'};
-  if(m<firstMonth(s))return{k:'notyet',f:firstMonth(s)};
-  if(!billable(s,m))return{k:'na'};
-  return{k:today>dueDate(m)?'overdue':'upcoming',due:dueDate(m)};
+// Scoreboard counter for to-collect rows: the number is days left (or days overdue), the label says which.
+function dayCounter(m){
+  const k=statusOf(m.paidUntil,today);
+  if(k==='new')return '<span class="dc none" aria-hidden="true"><b>New</b></span>';
+  const left=daysBetween(today,m.paidUntil), n=Math.abs(left);
+  const label=k==='expired'?(n===1?'day over':'days over'):k==='today'?'last day':(n===1?'day left':'days left');
+  return `<span class="dc ${k==='expired'?'due':'up'}" aria-hidden="true"><b>${k==='today'?0:n}</b><small>${label}</small></span>`;
 }
-function overdueMonths(s,upto){
-  const out=[];let m=firstMonth(s),g=0;
-  while(m<=upto&&g++<240){if(billable(s,m)&&!paymentFor(s.id,m)&&today>dueDate(m))out.push(m);m=addMonth(m,1)}
-  return out;
+const fill=(tpl,vals)=>tpl.replace(/\{(\w+)\}/g,(x,k)=>vals[k]??x);
+const fillMsg=m=>fill(state.waTemplate||DEFAULT_MSG,{name:m.name,amount:rupee(planOf(m).price),expiry:fmtDate(m.paidUntil)||'—'});
+const fillReceipt=(m,p)=>fill(state.receiptTemplate||DEFAULT_RECEIPT,{name:m.name,amount:rupee(p.amount),date:fmtDate(p.date),mode:p.mode,expiry:fmtDate(p.coverEnd||m.paidUntil)||'—',plan:(planById(p.planId)||{}).name||''});
+const waLink=(m,text)=>'https://wa.me/'+waNumber(m.phone)+'?text='+encodeURIComponent(text);
+const sendReceipt=(m,p)=>{if(waNumber(m.phone))window.open(waLink(m,fillReceipt(m,p)),'_blank')};
+const sampleMember=()=>state.members.find(m=>m.active&&m.paidUntil)||{name:'Arjun',planId:state.plans[0].id,paidUntil:addDays(today,3)};
+// The three to-collect lists (active members only), most urgent first inside each list
+function collectLists(){
+  const act=state.members.filter(m=>m.active), k=m=>statusOf(m.paidUntil,today), byDate=(a,b)=>a.paidUntil.localeCompare(b.paidUntil)||byName(a,b);
+  return {
+    soon:act.filter(m=>k(m)==='soon').sort(byDate),
+    today:act.filter(m=>k(m)==='today').sort(byName),
+    expired:act.filter(m=>k(m)==='expired').sort((a,b)=>b.paidUntil.localeCompare(a.paidUntil)||byName(a,b)),
+    fresh:act.filter(m=>k(m)==='new').sort(byName),
+  };
 }
-function feeChip(st){return{
-  paid:'<span class="chip ok">Paid</span>',free:'<span class="chip none">No fee</span>',na:'<span class="chip none">—</span>',
-  notyet:`<span class="chip none">First fee ${st.f?shortMonth(st.f):''}</span>`,
-  overdue:'<span class="chip due">Overdue</span>',upcoming:`<span class="chip up">Due ${st.due?dayMonth(st.due):''}</span>`}[st.k]}
-const waNumber=p=>{let n=(p||'').replace(/\D/g,'').replace(/^0+/,'');if(n.length===10)n='91'+n;return n.length>=11?n:''};
-const fillReceipt=(s,p)=>(state.receiptTemplate||DEFAULT_RECEIPT).replace(/\{(\w+)\}/g,(x,k)=>({name:s.name,amount:rupee(p.amount),month:monthLabel(p.month),date:fmtDate(p.date),mode:p.mode,studio:STUDIO})[k]??x);
-const sendReceipt=(s,p)=>{const n=waNumber(s.phone);if(n)window.open('https://wa.me/'+n+'?text='+encodeURIComponent(fillReceipt(s,p)),'_blank')};
-const fillMsg=(s,m)=>(state.waTemplate||DEFAULT_MSG).replace(/\{(\w+)\}/g,(x,k)=>({name:s.name,amount:rupee(s.fee),month:monthLabel(m),due:fmtDate(dueDate(m)),studio:STUDIO})[k]??x);
 
 /* ---------- UI bits ---------- */
 let toastT;
 function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),2400)}
 const empty=(title,text,action)=>`<div class="empty"><h3>${title}</h3>${text?`<p>${text}</p>`:''}${action||''}</div>`;
 function backupBanner(){
-  if(!state.students.length)return'';
+  if(!state.members.length)return'';
   const lb=state.lastBackup, days=lb?Math.floor((Date.now()-new Date(lb))/864e5):null;
   if(lb&&days<30)return'';
   return `<div class="banner"><span class="grow">${lb?`Last backup was ${days} days ago.`:'No backup yet.'} Your data is in the cloud, but an occasional backup file is a good extra safety copy.</span><button class="btn sm" data-act="backup">Back up now</button></div>`;
 }
 const monthInput=id=>`<label class="field month"><span>Month</span><input type="month" id="${id}" value="${ui.month}" max="${addMonth(thisMonth,1)}"></label>`;
-// which batch a student was in on date d (prevBatches records moves: [{batchId, until}])
-const batchOn=(s,d)=>{for(const p of (s.prevBatches||[]))if(d<p.until)return p.batchId;return s.batchId};
-const mkOf=(k,sid)=>(state.makeup[k]||{})[sid];
-const rosterOn=(bid,d)=>state.students.filter(s=>batchOn(s,d)===bid&&(!s.joined||s.joined<=d)&&(s.active||(s.left&&d<s.left)));
+const demoLink=()=>IS_PROD?'':'<p class="hint" style="margin-top:14px">Just exploring? <a href="#" data-act="demo">Load sample data</a></p>';
 
-/* ---------- Today ---------- */
-function viewToday(){
-  if(!state.batches.length)return empty('Start by creating a batch','Batches are your class groups, e.g. “Beginners — Mon &amp; Thu, 5 pm”.',`<button class="btn primary" data-act="batch-new">Create a batch</button>${IS_PROD?'':'<p class="hint" style="margin-top:14px">Just exploring? <a href="#" data-act="demo">Load sample data</a></p>'}`);
-  if(!batchById(ui.batch))ui.batch=defaultBatch(ui.date);
-  const b=batchById(ui.batch), key=ui.date+'|'+b.id, rec=state.attendance[key], present=new Set(rec||[]);
-  const wd=parse(ui.date).getDay(), scheduled=b.days.includes(wd);
-  const list=rosterOn(b.id,ui.date).sort(byName);
-  (rec||[]).forEach(id=>{if(!list.some(s=>s.id===id)){const s=studentById(id);if(s)list.push(s)}});
-  let h=`<div class="bar">
-    <label class="field"><span>Date</span><input type="date" id="t-date" value="${ui.date}" max="${today}"></label>
-    <label class="field grow"><span>Batch</span><select id="t-batch">${state.batches.map(x=>`<option value="${esc(x.id)}"${x.id===b.id?' selected':''}>${esc(x.name)}${x.days.includes(wd)?'  •  class day':''}</option>`).join('')}</select></label>
-    ${ui.date!==today?'<button class="btn" data-act="go-today">Back to today</button>':''}</div>
-    <div class="sub">${parse(ui.date).toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · ${scheduled?'Class day':`${esc(b.name)} usually meets ${WEEK.filter(d=>b.days.includes(d)).map(d=>DAYS[d]).join(', ')||'—'}`}${b.time?' · '+esc(b.time):''}</div>`;
-  const offR=state.off[key];
-  if(offR)return h+`<div class="empty"><h3>🌙 No class — ${esc(offR)}</h3><p>This day won't count as a missed class for anyone.</p><button class="btn" data-act="class-on">Class did happen — mark attendance</button></div>`;
-  if(!list.length)return h+empty('No students in this batch yet','','<button class="btn primary" data-act="student-new">Add a student</button>');
-  const n=list.filter(s=>present.has(s.id)).length;
-  h+=`<div class="countrow"><div class="count"><b>${n}</b> / ${list.length} present ${rec?'':'<span class="pill">not marked yet</span>'}</div>
-    <div class="row"><button class="btn" data-act="all-present">Mark all present</button>${rec?'<button class="btn ghost" data-act="clear-day">Remove class</button>':'<button class="btn ghost" data-act="no-class">No class</button>'}</div></div>
-    <div class="tiles">${list.map(s=>{const on=present.has(s.id),mk=mkOf(key,s.id);
-      return `<div class="tile${on?' on':''}" role="button" tabindex="0" data-act="toggle" data-id="${esc(s.id)}" aria-pressed="${on}"><button class="tmenu" data-act="tile-menu" data-id="${esc(s.id)}" aria-label="More options for ${esc(s.name)}">⋯</button><span class="av">${esc(initials(s.name))}</span><span class="nm">${esc(s.name)}</span><span class="st">${mk?`✓ Make-up · ${dayMonth(mk.on)}`:on?'✓ Present':'Tap to mark'}</span></div>`}).join('')}</div>`;
-  return h;
+/* ---------- To collect ---------- */
+function joinRequestsHtml(){
+  if(!joinReqs.length)return'';
+  const same=r=>{const n=waNumber(r.phone);return n&&state.members.find(m=>m.active&&waNumber(m.phone)===n)};
+  const when=r=>r.at?new Date(r.at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'';
+  return `<h2 class="sect" id="l-join">Join requests <span class="n">(${joinReqs.length})</span></h2><div class="list">${joinReqs.map(r=>{const m=same(r);
+    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small>${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
+      <span class="actions"><button class="btn sm ghost" data-act="jr-delete" data-id="${esc(r.id)}" aria-label="Delete request from ${esc(r.name||'No name')}">Delete</button><button class="btn primary sm" data-act="jr-approve" data-id="${esc(r.id)}" aria-label="Approve ${esc(r.name||'No name')}">Approve</button></span></div>`}).join('')}</div>`;
+}
+const joinUrl=()=>new URL('join.html?k='+encodeURIComponent(state.joinKey||''),location.href).href;
+function qrDialog(){
+  if(!state.joinKey){state.joinKey=randomKey(24);save()}
+  const url=joinUrl();
+  openDlg(`<h2>Join QR code</h2>
+    <p class="hint">New members scan this at the desk and send their name and number. Their request shows up in To collect for you to approve.</p>
+    <div class="qr">${qrSvg(url,6)}</div>
+    <label class="field"><span>Join link</span><input id="qr-link" readonly value="${esc(url)}"></label>
+    <div class="row"><button type="button" class="btn" data-act="qr-copy">Copy link</button><button type="button" class="btn" data-act="qr-print">Print</button><button type="button" class="btn ghost" data-act="qr-new">Make a new code</button></div>
+    <p class="hint" style="margin-top:10px">A new code stops old printed copies from working.</p>
+    <div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Done</button></div>`,()=>false);
+  dlg.querySelector('[data-act=dlg-close]').focus();
+}
+function viewCollect(){
+  if(!state.members.length)return joinRequestsHtml()+empty('Add your first member','Add a member to start tracking renewals.',`<button class="btn primary" data-act="member-new">Add a member</button>${demoLink()}`);
+  const L=collectLists(), dueList=[...L.today,...L.soon,...L.expired], queue=dueList.filter(m=>waNumber(m.phone)), noPhone=dueList.length-queue.length;
+  const due=dueList.reduce((t,m)=>t+Number(planOf(m).price||0),0);
+  const inc=received(thisMonth).total;
+  let h=backupBanner()+joinRequestsHtml()+`<div class="stats">
+      <div class="stat up"><small>Expires soon</small><b>${L.soon.length}</b></div>
+      <div class="stat up"><small>Expires today</small><b>${L.today.length}</b></div>
+      <div class="stat due"><small>Expired</small><b>${L.expired.length}</b></div>
+      <div class="stat ok"><small>Received in ${shortMonth(thisMonth)}</small><b>${rupee(inc)}</b></div></div>`;
+  if(queue.length)h+=`<div class="rowline" style="margin:0 2px 6px"><button class="btn primary" data-act="remind-all">Send reminders (${queue.length})</button><span class="hint" style="margin:0">Renewals due: ${rupee(due)}${noPhone?`. ${plural(noPhone,'member')} without a phone number`:''}</span></div>`;
+  else if(dueList.length)h+=`<p class="hint" style="margin:0 2px 6px">Renewals due: ${rupee(due)}. No one due has a phone number for reminders.</p>`;
+  else h+='<p class="hint" style="text-align:center;margin:8px 0">Everyone is paid up. Nothing to collect.</p>';
+  const row=m=>{const p=planOf(m),ph=waNumber(m.phone);
+    return `<div class="item">${dayCounter(m)}<span class="grow"><button class="link" data-act="open-member" data-id="${esc(m.id)}">${esc(m.name)}</button><small>${esc(p.name)}, ${rupee(p.price)}</small><small>${m.paidUntil?'Paid until '+fmtDate(m.paidUntil):'No payment yet'}</small>${m.paidUntil?`<small class="sr">${statusText(m)}</small>`:''}</span>
+      <span class="actions">${ph?`<button class="btn sm" data-act="remind" data-id="${esc(m.id)}">Remind</button>`:'<span class="hint" style="margin:0">No phone</span>'}<button class="btn primary sm" data-act="pay" data-id="${esc(m.id)}">Take payment</button></span></div>`};
+  const sect=(id,t,a)=>a.length?`<h2 class="sect" id="${id}">${t} <span class="n">(${a.length})</span></h2><div class="list">${a.map(row).join('')}</div>`:'';
+  return h+sect('l-soon','Expires soon',L.soon)+sect('l-today','Expires today',L.today)+sect('l-expired','Expired',L.expired)+sect('l-new','Not paid yet',L.fresh)
+    +`<p class="hint" style="margin:16px 2px 0"><button class="link u" data-act="tab" data-id="reports">Money received and downloads</button></p>`;
 }
 
-/* ---------- History ---------- */
-function viewHistory(){
-  if(!state.batches.length)return empty('No classes yet','Create a batch and mark some attendance first.','<button class="btn primary" data-act="batch-new">Create a batch</button>');
-  const seg=`<div class="seg"><button data-act="hist" data-id="classes" class="${ui.hist==='classes'?'on':''}">By class</button><button data-act="hist" data-id="student" class="${ui.hist==='student'?'on':''}">By student</button></div>`;
-  return ui.hist==='student'?histStudent(seg):histClasses(seg);
-}
-function classDates(bid,m){
-  const b=batchById(bid), set=new Set(), start=parse(m+'-01');
-  for(let d=new Date(start);d.getMonth()===start.getMonth();d.setDate(d.getDate()+1)){const s=ymd(d);if(s>today)break;if(b.days.includes(d.getDay()))set.add(s)}
-  [...Object.keys(state.attendance),...Object.keys(state.off)].forEach(k=>{const [d,id]=k.split('|');if(id===bid&&d.slice(0,7)===m)set.add(d)});
-  return [...set].sort().reverse();
-}
-function histClasses(seg){
-  if(!batchById(ui.hBatch))ui.hBatch=batchById(ui.batch)?ui.batch:state.batches[0].id;
-  const bid=ui.hBatch, dates=classDates(bid,ui.month);
-  let held=0,sum=0,unmarked=0;
-  const items=dates.map(d=>{
-    const rec=state.attendance[d+'|'+bid], label=parse(d).toLocaleDateString('en-IN',{weekday:'short',day:'numeric',month:'short'});
-    if(state.off[d+'|'+bid])return `<button class="item compact" data-act="open-class" data-id="${esc(d)}"><span class="grow"><b>${label}</b><small>${esc(state.off[d+'|'+bid])}</small></span><span class="chip none">No class</span><span class="chev">›</span></button>`;
-    if(!rec){unmarked++;return `<button class="item" data-act="open-class" data-id="${esc(d)}"><span class="grow"><b>${label}</b><small>No attendance recorded — tap to mark it, or ignore if there was no class</small></span><span class="chip up">Not marked</span><span class="chev">›</span></button>`}
-    const p=new Set(rec), roster=rosterOn(bid,d);
-    rec.forEach(id=>{if(!roster.some(s=>s.id===id)){const s=studentById(id);if(s)roster.push(s)}});
-    const absent=roster.filter(s=>!p.has(s.id)).sort(byName);
-    held++;if(roster.length)sum+=(roster.length-absent.length)/roster.length;
-    const mks=Object.entries(state.makeup[d+'|'+bid]||{}).map(([sid,v])=>{const x=studentById(sid);return x?`${esc(x.name)} (came ${dayMonth(v.on)})`:''}).filter(Boolean);
-    return `<button class="item" data-act="open-class" data-id="${esc(d)}"><span class="grow"><b>${label}</b><small>${absent.length?'Absent: '+absent.map(s=>esc(s.name)).join(', '):'Everyone present'}</small>${mks.length?`<small>Make-up: ${mks.join(', ')}</small>`:''}</span><span class="chip ${absent.length?'none':'ok'}">${roster.length-absent.length} / ${roster.length} present</span><span class="chev">›</span></button>`;
-  });
-  let h=`<div class="bar">${seg}<label class="field grow"><span>Batch</span><select id="h-batch">${state.batches.map(b=>`<option value="${esc(b.id)}"${b.id===bid?' selected':''}>${esc(b.name)}</option>`).join('')}</select></label>${monthInput('h-month')}</div>
-    <div class="stats"><div class="stat"><small>Classes held</small><b>${held}</b></div><div class="stat ok"><small>Average attendance</small><b>${held?Math.round(sum/held*100)+'%':'—'}</b></div>${unmarked?`<div class="stat up"><small>Not marked</small><b>${unmarked}</b></div>`:''}</div>`;
-  return h+(items.length?'<div class="list">'+items.join('')+'</div>':empty('No classes this month','',''));
-}
-function histStudent(seg){
-  const all=[...state.students].sort(byName);
-  const bar=sel=>`<div class="bar">${seg}${sel||''}${monthInput('h-month')}</div>`;
-  if(!all.length)return bar()+empty('No students yet','','<button class="btn primary" data-act="student-new">Add a student</button>');
-  if(!studentById(ui.hStudent))ui.hStudent=(all.find(s=>s.active)||all[0]).id;
-  const s=studentById(ui.hStudent), b=batchById(s.batchId), m=ui.month;
-  const opts=g=>g.map(x=>`<option value="${esc(x.id)}"${x.id===s.id?' selected':''}>${esc(x.name)}</option>`).join('');
-  const arch=all.filter(x=>!x.active);
-  const sel=`<label class="field grow"><span>Student</span><select id="h-student">${opts(all.filter(x=>x.active))}${arch.length?`<optgroup label="Left">${opts(arch)}</optgroup>`:''}</select></label>`;
-  const ended=d=>(s.joined&&d<s.joined)||d>today||(!s.active&&s.left&&d>=s.left);
-
-  // calendar
-  const start=parse(m+'-01'), n=new Date(start.getFullYear(),start.getMonth()+1,0).getDate(), lead=(start.getDay()+6)%7;
-  let att=0,miss=0,nm=0,hol=0;const cells=[];
-  for(let i=0;i<lead;i++)cells.push('<div></div>');
-  for(let i=1;i<=n;i++){
-    const d=m+'-'+pad(i), wd=parse(d).getDay();
-    const went=Object.keys(state.attendance).some(k=>k.startsWith(d+'|')&&state.attendance[k].includes(s.id));
-    let c='off',mk='';
-    const mkd=Object.keys(state.makeup).some(k=>k.startsWith(d+'|')&&state.makeup[k][s.id]);
-    if(went){c='att';mk=mkd?'M':'✓';att++}
-    else if(ended(d)){}
-    else{const bk=d+'|'+batchOn(s,d), bb=batchById(batchOn(s,d));
-      if(state.off[bk]){c='hol';mk='–';hol++}
-      else if(state.attendance[bk]){c='miss';mk='✗';miss++}
-      else if(bb&&bb.days.includes(wd)){c='nm';mk='?';nm++}}
-    cells.push(`<div class="d ${c}${d===today?' today':''}" title="${d}">${i}${mk?`<i>${mk}</i>`:''}</div>`);
-  }
-  // overall since joining
-  let oA=0,oH=0;
-  Object.keys(state.attendance).forEach(k=>{const [d,bid]=k.split('|');const was=state.attendance[k].includes(s.id);
-    if(was){oA++;oH++}else if(bid===batchOn(s,d)&&!ended(d))oH++});
-
-  // fees
-  const st=feeStatus(s,m), over=overdueMonths(s,thisMonth);
-  const curSt=feeStatus(s,thisMonth);
-  const feeRow=(mm,chip)=>`<div class="item"><span class="grow"><b>${monthLabel(mm)}</b><small>${rupee(s.fee)} · due ${fmtDate(dueDate(mm))}</small></span><span class="actions">${chip}${waNumber(s.phone)?`<button class="btn sm" data-act="remind" data-id="${esc(s.id)}" data-m="${mm}">Remind</button>`:''}<button class="btn primary sm" data-act="pay" data-id="${esc(s.id)}" data-m="${mm}">Mark paid</button></span></div>`;
-  const pays=state.payments.filter(p=>p.studentId===s.id).sort((a,b)=>b.month.localeCompare(a.month)).slice(0,6);
-  const fees=[];
-  over.forEach(mm=>fees.push(feeRow(mm,'<span class="chip due">Overdue</span>')));
-  if(curSt.k==='upcoming')fees.push(feeRow(thisMonth,feeChip(curSt)));
-  const fNote=curSt.k==='notyet'?`<p class="hint">First fee due on ${fmtDate(dueDate(curSt.f))}.</p>`:'';
-
-  return bar(sel)+`<div class="card"><div class="profile"><span class="av">${esc(initials(s.name))}</span><div class="grow"><div class="rowline"><b style="font-size:18px">${esc(s.name)}</b>${s.active?'':'<span class="pill">left</span>'}<button class="btn sm" style="margin-left:auto" data-act="student-edit" data-id="${esc(s.id)}">Edit</button></div>
-      <small>${esc(b?b.name:'No batch')}${b&&b.time?' · '+esc(b.time):''}</small><small>Joined ${fmtDate(s.joined)||'—'}${s.phone?' · 📞 '+esc(s.phone):''}</small>${s.notes?`<small>${esc(s.notes)}</small>`:''}</div></div></div>
-    <div class="stats"><div class="stat ok"><small>${monthLabel(m)}</small><b>${att} / ${att+miss}</b><small>classes attended</small></div>
-      <div class="stat"><small>Since joining</small><b>${oH?Math.round(oA/oH*100)+'%':'—'}</b><small>${oA} of ${oH} classes</small></div>
-</div>
-    <div class="card"><h2>Attendance — ${monthLabel(m)}</h2>
-      <div class="cal">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(x=>`<div class="h">${x}</div>`).join('')}${cells.join('')}</div>
-      <div class="legend"><span class="la">Attended (${att})${cells.some(c=>c.includes('<i>M</i>'))?' · M = make-up':''}</span><span class="lm">Missed (${miss})</span>${hol?`<span class="lh">No class (${hol})</span>`:''}${nm?`<span class="ln">Class day, not marked (${nm})</span>`:''}</div></div>
-    <div class="card"><h2>Fees</h2>${fNote}${fees.length?'<div class="list">'+fees.join('')+'</div>':(Number(s.fee)>0&&curSt.k!=='notyet'?'<p class="hint">All fees paid up to date.</p>':'')}
-      ${pays.length?`<h3>Recent payments</h3><div class="list">${pays.map(p=>`<div class="item compact"><span class="grow"><b>${monthLabel(p.month)}</b><small class="okt">${rupee(p.amount)} received ${fmtDate(p.date)} · ${esc(p.mode)}</small></span>${waNumber(s.phone)?`<button class="btn sm ghost" data-act="receipt" data-id="${esc(p.id)}">Receipt</button>`:''}<span class="chip ok">Paid</span></div>`).join('')}</div>`:''}</div>`;
-}
-
-/* ---------- Students ---------- */
-function viewStudents(){
-  let h=`<div class="bar"><input class="grow" id="s-search" type="search" value="${esc(ui.search)}" placeholder="🔍  Search students" aria-label="Search students" style="flex:1 1 180px">
-    <button class="btn primary" data-act="student-new">+ Add student</button></div>`;
-  const cur=state.students.filter(s=>s.active);
+/* ---------- Members ---------- */
+function viewMembers(){
+  let h=`<div class="bar"><input class="grow" id="s-search" type="search" value="${esc(ui.search)}" placeholder="Search members…" aria-label="Search members" style="flex:1 1 180px">
+    <button class="btn primary" data-act="member-new">+ Add member</button></div>`;
+  const cur=state.members.filter(m=>m.active);
   if(cur.length){
-    const per=state.batches.map(b=>[b.name,cur.filter(s=>s.batchId===b.id).length]).filter(x=>x[1]);
-    h+=`<p class="sub" style="margin:2px 2px 10px"><b style="color:var(--ink)">${cur.length} student${cur.length===1?'':'s'}</b>${per.length>1?' · '+per.map(([n,c])=>`${esc(n)} ${c}`).join(' · '):''}</p>`;
+    const per=state.plans.map(p=>[p.name,cur.filter(m=>planOf(m).id===p.id).length]).filter(x=>x[1]);
+    h+=`<p class="sub" style="margin:2px 2px 10px"><b style="color:var(--ink)">${plural(cur.length,'member')}</b>${per.length>1?', '+per.map(([n,c])=>`${esc(n)} ${c}`).join(', '):''}</p>`;
+    const c=statusCounts(cur,today);
+    h+=`<div class="chips" role="group" aria-label="Show members by status">${STATUS_FILTERS.map(k=>`<button type="button" class="fchip" data-act="status" data-id="${k}" aria-pressed="${ui.status===k}">${CHIP_LABEL[k]} <span class="n">${c[k]}</span></button>`).join('')}</div>`;
   }
-  return h+`<div id="s-list">${studentListHtml()}</div>`;
+  return h+`<div id="s-list">${memberListHtml()}</div>`;
 }
-function studentListHtml(){
-  const q=ui.search.toLowerCase().trim(), arch=state.students.filter(s=>!s.active).length;
-  const list=state.students.filter(s=>(ui.showArchived||s.active)&&(!q||s.name.toLowerCase().includes(q)||(s.phone||'').includes(q))).sort(byName);
+function memberListHtml(){
+  const q=ui.search.toLowerCase().trim(), arch=state.members.filter(m=>!m.active).length;
+  const found=state.members.filter(m=>(ui.showArchived||m.active)&&(!q||m.name.toLowerCase().includes(q)||(m.phone||'').includes(q)));
+  // a status chip shows current members only, in the order that chip needs (see filterByStatus)
+  const list=ui.status==='all'?found.sort(byName):filterByStatus(found.filter(m=>m.active),ui.status,today);
   let h='';
-  if(!list.length)h+=empty(q?'No matches':'No students yet',q?'':'Add your students and choose their batch.','');
-  else h+='<div class="list">'+list.map(s=>{const b=batchById(s.batchId),o=s.active?overdueMonths(s,thisMonth).length:0;return `<button class="item" data-act="open-student" data-id="${esc(s.id)}"><span class="av">${esc(initials(s.name))}</span><span class="grow"><b>${esc(s.name)}</b>${s.active?'':' <span class="pill">left</span>'}<small>${esc(b?b.name:'No batch')}${s.phone?' · '+esc(s.phone):''}</small></span>${o?`<span class="chip due">Fee due</span>`:''}<span class="chev">›</span></button>`}).join('')+'</div>';
-  if(arch)h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past students (${arch})</button></p>`;
+  if(!list.length&&ui.status!=='all'&&!q)h+=empty('No one here',EMPTY_STATUS[ui.status],'<button class="btn" data-act="status" data-id="all">Show all members</button>');
+  else if(!list.length)h+=empty(q?'No matches':'No members yet',q?`No member name or phone contains “${esc(q)}”.`:'Add your members and choose their plan.',q?'<button class="btn" data-act="search-clear">Clear search</button>':demoLink());
+  else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${esc(planOf(m).name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}</span>${m.active?statusChip(m):''}<span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
+  if(arch&&ui.status==='all')h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past members (${arch})</button></p>`;
   return h;
 }
-
-/* ---------- Fees ---------- */
-function viewFees(){
-  const m=ui.month, prev=addMonth(m,-1);
-  const rows=state.students.filter(s=>paymentFor(s.id,m)||billable(s,m)||(s.active&&s.joined&&s.joined.slice(0,7)===m))
-    .map(s=>({s,st:feeStatus(s,m),earlier:overdueMonths(s,prev).length})).sort((a,b)=>byName(a.s,b.s));
-  const due=rows.filter(r=>r.st.k==='overdue'||r.st.k==='upcoming').sort((a,b)=>(a.st.k==='overdue'?0:1)-(b.st.k==='overdue'?0:1)||byName(a.s,b.s));
-  const paidR=rows.filter(r=>r.st.k==='paid'), later=rows.filter(r=>r.st.k==='notyet');
-  const paid=paidR.reduce((t,r)=>t+(Number(r.st.p.amount)||0),0), owed=due.reduce((t,r)=>t+Number(r.s.fee),0);
-  let h=`<div class="bar">${monthInput('f-month')}</div>
-    <p class="sub" style="margin-top:-2px">Due on <b>${fmtDate(dueDate(m))}</b></p>
-    <div class="stats"><div class="stat ok"><small>Paid for ${shortMonth(m)}</small><b>${rupee(paid)}</b></div>
-    <div class="stat ${due.some(r=>r.st.k==='overdue')?'due':'up'}"><small>To collect · ${due.length}</small><b>${rupee(owed)}</b></div></div>
-    <p class="hint" style="margin:-4px 2px 10px"><button class="link u" data-act="tab" data-id="reports">Money received in ${shortMonth(m)}: ${rupee(received(m).total)} ›</button></p>`;
-  if(!rows.length)return h+empty('No fees for this month','','');
-  const row=({s,st,earlier})=>{
-    const isDue=st.k==='overdue'||st.k==='upcoming';
-    const right=isDue?`${st.k==='overdue'?feeChip(st):''}${waNumber(s.phone)?`<button class="btn sm" data-act="remind" data-id="${esc(s.id)}" data-m="${m}">Remind</button>`:''}<button class="btn primary sm" data-act="pay" data-id="${esc(s.id)}" data-m="${m}">Mark paid</button>`:feeChip(st);
-    const sub=st.p?`<small class="okt">${rupee(st.p.amount)} · ${esc(st.p.mode)} · ${dayMonth(st.p.date)} ${waNumber(s.phone)?` · <button class="link u" data-act="receipt" data-id="${esc(st.p.id)}">receipt</button>`:''} · <button class="link u" data-act="pay-undo" data-id="${esc(st.p.id)}">undo</button></small>`
-      :st.k==='notyet'?`<small>Joined ${fmtDate(s.joined)}</small>`:`<small>${rupee(s.fee)}</small>`;
-    return `<div class="item${isDue?'':' compact'}"><span class="av">${esc(initials(s.name))}</span><span class="grow"><button class="link" data-act="open-student" data-id="${esc(s.id)}">${esc(s.name)}</button>${sub}${earlier?`<button class="link u" data-act="open-student" data-id="${esc(s.id)}">+ ${earlier} earlier month${earlier>1?'s':''} unpaid</button>`:''}</span><span class="actions">${right}</span></div>`;
-  };
-  const sect=(t,a)=>a.length?`<div class="sect">${t} (${a.length})</div><div class="list">${a.map(row).join('')}</div>`:'';
-  return h+(due.length?'':'<p class="hint" style="text-align:center">🎉 Everyone has paid for this month.</p>')+sect('To collect',due)+sect('Paid',paidR)+sect('First fee next month',later);
+function viewMember(){
+  const m=memberById(ui.member);
+  if(!m){tab='members';return viewMembers()}
+  const p=planOf(m), ph=waNumber(m.phone);
+  const pays=paysOf(m.id).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.kind==='plan')-(a.kind==='plan'));
+  const payRow=x=>{const pl=planById(x.planId);
+    return `<div class="item compact"><span class="grow"><b>${x.kind==='join'?'Joining fee':esc(pl?pl.name:'Membership')}</b><small class="okt">${rupee(x.amount)} received ${fmtDate(x.date)} by ${esc(x.mode)}</small>${x.kind==='plan'?`<small>Covers ${fmtDate(x.coverStart)} – ${fmtDate(x.coverEnd)}</small>`:''}</span>
+      <span class="actions">${x.kind==='plan'&&ph?`<button class="btn sm ghost" data-act="receipt" data-id="${esc(x.id)}">Receipt</button>`:''}${canUndo(state.payments,x.id)?`<button class="btn sm ghost" data-act="pay-undo" data-id="${esc(x.id)}">Undo</button>`:''}</span></div>`};
+  return `<button class="link back" data-act="tab" data-id="members">Back to members</button>
+    <div class="card"><div class="profile"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><div class="grow"><div class="rowline"><h2 class="pname">${esc(m.name)}</h2>${m.active?statusChip(m):'<span class="pill">left</span>'}<button class="btn sm" style="margin-left:auto" data-act="member-edit" data-id="${esc(m.id)}">Edit</button></div>
+      <small>${esc(p.name)}, ${rupee(p.price)} for ${p.days} days</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div></div>
+    <div class="stats"><div class="stat ${{expired:'due',soon:'up',today:'up',active:'ok',new:''}[statusOf(m.paidUntil,today)]}"><small>Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b><small>${statusText(m)}</small></div></div>
+    <div class="row" style="margin-bottom:16px"><button class="btn primary" data-act="pay" data-id="${esc(m.id)}">Take payment</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}</div>
+    <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':'<p class="hint">No payments yet.</p>'}</div>`;
 }
 
 /* ---------- Reports ---------- */
-function monthData(m){
-  const keys=Object.keys(state.attendance).filter(k=>k.slice(0,7)===m);
-  const held={};keys.forEach(k=>{const b=k.split('|')[1];held[b]=(held[b]||0)+1});
-  const rows=state.students.filter(s=>s.active||paymentFor(s.id,m)||keys.some(k=>state.attendance[k].includes(s.id))).sort(byName).map(s=>{
-    const att=keys.filter(k=>state.attendance[k].includes(s.id)).length;
-    const h=keys.filter(k=>{const [d,b]=k.split('|');return state.attendance[k].includes(s.id)||(b===batchOn(s,d)&&(!s.joined||d>=s.joined)&&(s.active||!s.left||d<s.left))}).length;
-    return {s,att,h,pct:h?Math.round(att/h*100):null,st:feeStatus(s,m)};
-  });
-  return {held,rows};
-}
-// money actually received (by payment date), not fees 'for' a month
-const received=mon=>{const ps=state.payments.filter(p=>(p.date||'').slice(0,7)===mon),by={};let total=0;ps.forEach(p=>{const a=Number(p.amount)||0;total+=a;by[p.mode||'Other']=(by[p.mode||'Other']||0)+a});return{total,by,n:ps.length}};
+// money actually received (by payment date)
+const received=mon=>{const ps=state.payments.filter(p=>(p.date||'').slice(0,7)===mon),by={};let total=0,join=0;ps.forEach(p=>{const a=Number(p.amount)||0;total+=a;if(p.kind==='join')join+=a;by[p.mode||'Other']=(by[p.mode||'Other']||0)+a});return{total,join,by,n:ps.length}};
 const fyStart=m=>{const y=+m.slice(0,4),mo=+m.slice(5,7);return (mo>=4?y:y-1)+'-04'};
-const statusText={paid:'Paid',free:'No fee',na:'',notyet:'Not yet due',overdue:'Overdue',upcoming:'Due'};
 function viewReports(){
-  const m=ui.month,{held,rows}=monthData(m);
-  const inc=received(m), fs=fyStart(m), fe=addMonth(fs,11);
+  const m=ui.month, inc=received(m), fs=fyStart(m), fe=addMonth(fs,11);
   const fyTotal=state.payments.reduce((t,p)=>{const pm=(p.date||'').slice(0,7);return pm>=fs&&pm<=fe?t+(Number(p.amount)||0):t},0);
   const last12=[...Array(12)].map((_,i)=>addMonth(m,i-11)).map(x=>[x,received(x).total]), mx=Math.max(1,...last12.map(x=>x[1]));
-  let h=`<button class="link back" data-act="tab" data-id="settings">‹ Back to Settings</button>
+  return `<button class="link back" data-act="tab" data-id="settings">Back to settings</button>
     <div class="bar">${monthInput('r-month')}</div>
     <div class="card"><h2>Money received</h2>
-      <div class="stats" style="margin-bottom:6px"><div class="stat ok"><small>${monthLabel(m)}</small><b>${rupee(inc.total)}</b><small>${inc.n} payment${inc.n===1?'':'s'}${Object.keys(inc.by).length?' · '+Object.entries(inc.by).map(([k,v])=>`${esc(k)} ${rupee(v)}`).join(' · '):''}</small></div>
+      <div class="stats" style="margin-bottom:6px"><div class="stat ok"><small>${monthLabel(m)}</small><b>${rupee(inc.total)}</b><small>${plural(inc.n,'payment')}${inc.join?', joining fees '+rupee(inc.join):''}${Object.keys(inc.by).length?', '+Object.entries(inc.by).map(([k,v])=>`${esc(k)} ${rupee(v)}`).join(', '):''}</small></div>
       <div class="stat"><small>Financial year ${fs.slice(0,4)}–${String(+fs.slice(0,4)+1).slice(2)}</small><b>${rupee(fyTotal)}</b><small>Apr – Mar</small></div></div>
-      <div class="bars">${last12.map(([x,v])=>`<div class="barc${x===m?' cur':''}" title="${monthLabel(x)}: ${rupee(v)}"><span class="bv">${v?Math.round(v/1000)+'k':''}</span><div class="ibar" style="--h:${(v/mx).toFixed(3)}"></div><small>${shortMonth(x).slice(0,3)}</small></div>`).join('')}</div>
-      <p class="hint" style="margin:8px 0 0">Counted by the date money was received.</p></div>`;
-  if(state.batches.length)h+=`<div class="stats">${state.batches.map(b=>`<div class="stat"><small>${esc(b.name)}</small><b>${held[b.id]||0}</b><small>classes held</small></div>`).join('')}</div>`;
-  if(!rows.length)h+=empty('Nothing to report yet','','');
-  else h+='<div class="list">'+rows.map(r=>`<button class="item compact" data-act="open-student" data-id="${esc(r.s.id)}"><span class="grow"><b>${esc(r.s.name)}</b><small>${esc((batchById(r.s.batchId)||{}).name||'')} · attended ${r.att} of ${r.h}</small>${r.pct==null?'':`<div class="pct" style="max-width:220px"><i style="width:${r.pct}%"></i></div>`}</span><span class="actions" style="width:auto">${r.pct==null?'':`<b>${r.pct}%</b>`}${feeChip(r.st)}</span></button>`).join('')+'</div>';
-  return h+`<div class="card" style="margin-top:16px"><h2>Download for Excel</h2><div class="row"><button class="btn" data-act="csv-month">This month (CSV)</button><button class="btn ghost" data-act="csv-all">Full attendance register (CSV)</button><button class="btn ghost" data-act="csv-pay">All payments (CSV)</button></div></div>`;
+      <h3 class="chart-t">Received per month, last 12 months</h3>
+      <div class="bars" aria-hidden="true">${last12.map(([x,v])=>`<div class="barc${x===m?' cur':''}" title="${monthLabel(x)}: ${rupee(v)}"><span class="bv">${x===m&&v?rupee(v):''}</span><div class="ibar" style="--h:${(v/mx).toFixed(3)}"></div><small>${shortMonth(x).slice(0,3)}</small></div>`).join('')}</div>
+      <table class="sr"><caption>Received per month</caption><tr><th scope="col">Month</th><th scope="col">Received</th></tr>${last12.map(([x,v])=>`<tr><td>${monthLabel(x)}</td><td>${rupee(v)}</td></tr>`).join('')}</table>
+      <p class="hint" style="margin:8px 0 0">Counted by the date money was received.</p></div>
+    <div class="card"><h2>Download for Excel</h2><div class="row"><button class="btn" data-act="csv-pay">All payments (CSV)</button><button class="btn ghost" data-act="csv-members">Members (CSV)</button></div></div>`;
 }
 
 /* ---------- Settings ---------- */
 function viewSettings(){
-  const sample=state.students.find(s=>s.active)||{name:'Ananya',fee:state.defaultFee};
-  const lb=state.lastBackup;
-  return `<div class="card"><h2>Batches</h2><div class="list">${state.batches.map(b=>`<button class="item compact" data-act="batch-edit" data-id="${esc(b.id)}"><span class="grow"><b>${esc(b.name)}</b><small>${WEEK.filter(d=>b.days.includes(d)).map(d=>DAYS[d]).join(', ')||'No days set'}${b.time?' · '+esc(b.time):''} · ${studentsIn(b.id).length} students</small></span><span class="chev">›</span></button>`).join('')||'<p class="hint">No batches yet.</p>'}</div>
-    <div style="margin-top:12px"><button class="btn primary" data-act="batch-new">+ Add batch</button></div></div>
-  <div class="card"><h2>Fees</h2>
-    <div class="bar"><label class="field"><span>Monthly fee (₹)</span><input id="set-fee" type="number" min="0" step="50" inputmode="numeric" value="${state.defaultFee}"></label>
-    <label class="field"><span>Due on day</span><input id="set-due" type="number" min="1" max="28" inputmode="numeric" value="${state.dueDay}"></label></div>
-    <p class="hint">Used for new students. A student who joins after the due day starts paying next month.</p>
-    <button class="btn sm" data-act="apply-fee">Change all current students to ${rupee(state.defaultFee)}</button></div>
+  const s=sampleMember(), lb=state.lastBackup;
+  return `<div class="card"><h2>Plans</h2><div class="list">${state.plans.map(p=>`<button class="item compact" data-act="plan-edit" data-id="${esc(p.id)}"><span class="grow"><b>${esc(p.name)}</b><small>${rupee(p.price)} for ${p.days} days</small><small>${Number(p.joinFee)>0?'Joining fee '+rupee(p.joinFee):'No joining fee'}</small></span><span class="chev" aria-hidden="true">›</span></button>`).join('')}</div>
+    <p class="hint" style="margin-top:10px">The joining fee is added to a member's first payment only.</p>
+    <button class="btn primary" data-act="plan-new">+ Add plan</button></div>
   <div class="card"><h2>WhatsApp messages</h2>
-    <h3 style="margin-top:0">Fee reminder</h3>
+    <label class="field" for="set-msg"><span>Renewal reminder</span></label>
     <textarea id="set-msg" rows="3">${esc(state.waTemplate)}</textarea>
-    <div class="preview" id="msg-preview">${esc(fillMsg(sample,thisMonth))}</div>
-    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{month}</code> <code>{due}</code> — they fill in automatically. <button class="link u" data-act="reset-msg">Reset</button></p>
-    <h3>Payment receipt</h3>
+    <div class="preview" id="msg-preview">${esc(fillMsg(s))}</div>
+    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-msg">Reset</button></p>
+    <label class="field" for="set-receipt"><span>Payment receipt</span></label>
     <textarea id="set-receipt" rows="3">${esc(state.receiptTemplate)}</textarea>
-    <div class="preview" id="receipt-preview">${esc(fillReceipt(sample,{amount:sample.fee,month:thisMonth,date:today,mode:'UPI'}))}</div>
-    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{month}</code> <code>{date}</code> — they fill in automatically. <button class="link u" data-act="reset-receipt">Reset</button></p></div>
-  <button class="item" data-act="tab" data-id="reports" style="margin-bottom:16px"><span class="grow"><b>Reports &amp; income</b><small>Money received, attendance %, Excel downloads</small></span><span class="chev">›</span></button>
+    <div class="preview" id="receipt-preview">${esc(fillReceipt(s,{amount:planOf(s).price,date:today,mode:'UPI',coverEnd:s.paidUntil,planId:planOf(s).id}))}</div>
+    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{date}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-receipt">Reset</button></p></div>
+  <button class="item" data-act="join-qr" style="margin-bottom:12px"><span class="grow"><b>Join QR code</b><small>New members scan it to send their details</small></span><span class="chev" aria-hidden="true">›</span></button>
+  <button class="item" data-act="tab" data-id="reports" style="margin-bottom:16px"><span class="grow"><b>Reports &amp; income</b><small>Money received, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
   <div class="card"><h2>Backup</h2><p class="hint">Your data is safe in your account and on all your devices. A backup file is an extra copy, so download one now and then.</p>
     <div class="rowline"><button class="btn" data-act="backup">Download backup</button><span class="hint" style="margin:0">Last: ${lb?fmtDate(lb):'never'}</span></div></div>
   <div class="card"><h2>Account</h2><div class="rowline"><span class="grow" style="min-width:0;overflow-wrap:anywhere">${esc(user&&user.email||'')}${IS_PROD?'':` <span class="pill">${esc(ENV.name)}</span>`}</span><button class="btn sm" data-act="signout">Sign out</button></div>
-    <p class="hint" style="margin:10px 0 0">${navigator.onLine?'✓ Online — changes sync to all your devices.':'Offline — changes are saved and will sync when you reconnect.'}</p>
+    <p class="hint" style="margin:10px 0 0">${navigator.onLine?'Online. Changes sync to all your devices.':'Offline. Changes are saved and will sync when you reconnect.'}</p>
     <details class="adv"><summary>Advanced</summary>
-      <p class="hint">${state.students.length} students · ${Object.keys(state.attendance).length} classes · ${state.payments.length} payments</p>
-      <div class="row"><label class="btn sm">Restore from backup<input type="file" id="import-file" accept=".json,application/json" hidden></label>${state.students.length||IS_PROD?'':'<button class="btn sm" data-act="demo">Load sample data</button>'}<button class="btn sm danger" data-act="wipe">Erase all data</button></div>
+      <p class="hint">${plural(state.members.length,'member')}, ${plural(state.payments.length,'payment')}</p>
+      <div class="row"><label class="btn sm">Restore from backup<input type="file" id="import-file" accept=".json,application/json" hidden></label>${state.members.length||IS_PROD?'':'<button class="btn sm" data-act="demo">Load sample data</button>'}<button class="btn sm danger" data-act="wipe">Erase all data</button></div>
       <p class="hint" style="margin-top:8px">Restoring a backup replaces everything on all devices.</p></details></div>`;
 }
 
@@ -447,7 +361,7 @@ function placePill(animate){
       {transform:`translateX(${l+span*.06}px) scaleY(.86)`,width:span*.88+'px',offset:.42},
       {transform:`translateX(${to.x}px) scaleY(1.04)`,width:to.w+'px',offset:.78},
       {transform:`translateX(${to.x}px) scaleY(1)`,width:to.w+'px'}],
-      {duration:520,easing:'cubic-bezier(.33,1.1,.5,1)'});
+      {duration:280,easing:'cubic-bezier(.33,1.1,.5,1)'});
   }
   setPill(to.x,to.w);pillPos=to;
 }
@@ -474,11 +388,12 @@ const endDrag=e=>{
 navEl.addEventListener('pointerup',endDrag);navEl.addEventListener('pointercancel',endDrag);
 navEl.addEventListener('click',e=>{if(eatClick){e.stopPropagation();e.preventDefault();eatClick=false}},true);
 window.addEventListener('resize',()=>placePill(false));
-const VIEWS={today:viewToday,history:viewHistory,students:viewStudents,fees:viewFees,reports:viewReports,settings:viewSettings};
+const VIEWS={collect:viewCollect,members:viewMembers,member:viewMember,reports:viewReports,settings:viewSettings};
+const NAV_OF={member:'members',reports:'settings'};
 function gate(){
-  const card=(t,p,a)=>`<div class="gate"><img src="icon-192.png" alt=""><h2>${t}</h2>${p?`<p>${p}</p>`:''}${a||''}</div>`;
+  const card=(t,p,a)=>`<div class="gate"><img src="icon-192.png" alt="" width="72" height="72"><h2>${t}</h2>${p?`<p>${p}</p>`:''}${a||''}</div>`;
   if(phase==='noconfig')return card('Not configured','This copy of the app has no Firebase settings (config.js).');
-  if(phase==='signedout')return card('Welcome to ClassHQ','Sign in to see your classes, students and fees.','<button class="btn primary" data-act="signin">Sign in with Google</button>');
+  if(phase==='signedout')return card(`Welcome to ${esc(GYM)}`,'Sign in to see your members and renewals.','<button class="btn primary" data-act="signin">Sign in with Google</button>');
   if(phase==='denied')return card('No access',`<b>${esc(user&&user.email||'This account')}</b> isn't allowed to use this app. Sign in with the account that was given access.`,'<button class="btn primary" data-act="signout">Use a different account</button>');
   if(phase==='loading'&&!navigator.onLine)return card("You're offline",'Connect to the internet once so your data can load on this device. After that, the app works offline too.');
   return card(phase==='loading'?'Loading your data…':'Starting…','');
@@ -487,240 +402,260 @@ function render(){
   const ready=phase==='ready';
   document.querySelector('nav').hidden=!ready;
   if(!ready){document.getElementById('main').innerHTML=gate();return}
-  const navTab=tab==='reports'?'settings':tab;
-  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.id===navTab));
+  const navTab=NAV_OF[tab]||tab;
+  document.querySelectorAll('nav button').forEach(b=>{const on=b.dataset.id===navTab;b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   placePill(pillTab!==null&&pillTab!==navTab);pillTab=navTab;
-  document.getElementById('main').innerHTML=migrateBanner()+VIEWS[tab]();
+  const cb=document.querySelector('nav [data-id=collect]'), n=joinReqs.length;let nb=cb.querySelector('.nbadge');
+  if(n){if(!nb){nb=document.createElement('span');nb.className='nbadge';cb.append(nb)}nb.innerHTML=`<span aria-hidden="true">${n>99?'99+':n}</span><span class="sr">, ${plural(n,'join request')}</span>`}
+  else if(nb)nb.remove();
+  document.getElementById('main').innerHTML=VIEWS[tab]();
 }
 
 /* ---------- dialogs ---------- */
 const dlg=document.getElementById('dlg');
 let dlgSubmit=null;
-function openDlg(html,onSubmit){dlg.innerHTML=`<form>${html}</form>`;dlgSubmit=onSubmit;dlg.showModal()}
-dlg.addEventListener('close',()=>{if(pendingRender){pendingRender=false;render()}});
+function openDlg(html,onSubmit){dlg.innerHTML=`<form>${html}</form>`;dlgSubmit=onSubmit;if(!dlg.open)dlg.showModal()}
+dlg.addEventListener('close',()=>{queue=null;if(pendingRender){pendingRender=false;render()}});
 dlg.addEventListener('submit',e=>{e.preventDefault();if(dlgSubmit&&dlgSubmit(new FormData(e.target))!==false){dlg.close();save();render()}});
 const cancelBtns=label=>`<button type="button" class="btn ghost" data-act="dlg-close">Cancel</button><button class="btn primary">${label}</button>`;
+const planOptions=sel=>state.plans.map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)}, ${rupee(p.price)}, ${p.days} days</option>`).join('');
 
-function batchForm(b){
-  const isNew=!b; b=b||{name:'',time:'',days:[]};
-  openDlg(`<h2>${isNew?'New batch':'Edit batch'}</h2>
-    <label class="field"><span>Batch name</span><input name="name" required value="${esc(b.name)}" placeholder="e.g. Beginners" autocomplete="off"></label>
-    <div class="field"><span>Class days</span><div class="days">${WEEK.map(d=>`<label><input type="checkbox" name="days" value="${d}"${b.days.includes(d)?' checked':''}><span>${DAYS[d]}</span></label>`).join('')}</div></div>
-    <label class="field"><span>Time (optional)</span><input name="time" value="${esc(b.time)}" placeholder="e.g. 5:00 – 6:30 pm"></label>
-    <div class="dlg-actions">${isNew?'':`<span class="left"><button type="button" class="btn danger sm" data-act="batch-delete" data-id="${esc(b.id)}">Delete</button></span>`}${cancelBtns(isNew?'Create':'Save')}</div>`,
-  fd=>{const d={name:fd.get('name').trim(),time:fd.get('time').trim(),days:fd.getAll('days').map(Number)};
-    if(!d.name)return false;
-    if(isNew){state.batches.push({id:uid(),...d});ui.batch=defaultBatch(ui.date)}else Object.assign(batchById(b.id)||b,d);});
+function memberForm(m){
+  const isNew=!m; m=m||{name:'',phone:'',joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true};
+  const canSetPaid=isNew||!hasPlanPayment(m.id);
+  openDlg(`<h2>${isNew?'Add member':'Edit member'}</h2>
+    <label class="field"><span>Name</span><input name="name" required maxlength="100" value="${esc(m.name)}" autocomplete="off"></label>
+    <label class="field"><span>Phone, for WhatsApp reminders</span><input name="phone" type="tel" maxlength="20" value="${esc(m.phone)}" placeholder="98765 43210"></label>
+    <div class="bar" style="margin:0"><label class="field grow"><span>Plan</span><select name="planId">${planOptions(m.planId)}</select></label>
+    <label class="field grow"><span>Joined on</span><input name="joined" type="date" required value="${esc(m.joined||'')}"></label></div>
+    ${canSetPaid?`<label class="field"><span>Already paid until (optional)</span><input name="paidUntil" type="date" value="${esc(m.paidUntil||'')}"></label>
+    <p class="hint" style="margin:-6px 0 0">Only for members who paid before you started using the app. Leave empty for a new member.</p>`:''}
+    <label class="field"><span>Notes (optional)</span><textarea name="notes" rows="2" maxlength="500">${esc(m.notes)}</textarea></label>
+    <div class="dlg-actions">${isNew?'':`<span class="left"><button type="button" class="btn sm" data-act="member-archive" data-id="${esc(m.id)}">${m.active?'Mark as left':'Re-join'}</button><button type="button" class="btn danger sm" data-act="member-delete" data-id="${esc(m.id)}">Delete</button></span>`}${cancelBtns(isNew?'Add':'Save')}</div>`,
+  fd=>{const d={name:fd.get('name').trim(),phone:fd.get('phone').trim(),planId:fd.get('planId'),joined:fd.get('joined'),notes:fd.get('notes').trim()};
+    if(!d.name||!isRealDate(d.joined))return false;
+    if(canSetPaid){const pu=fd.get('paidUntil')||'';if(pu&&!isRealDate(pu)){toast('Check the paid-until date');return false}d.paidUntil=pu||null}
+    if(isNew){state.members.push({id:uid(),active:true,...d});toast(d.name+' added')}
+    else Object.assign(memberById(m.id)||m,d)});
 }
 
-const firstDueText=j=>j?`First fee due on ${fmtDate(dueDate(firstMonth({joined:j})))}`:'';
-function studentForm(s){
-  if(!state.batches.length){toast('Create a batch first');tab='settings';render();return}
-  const isNew=!s; s=s||{name:'',phone:'',batchId:ui.batch||state.batches[0].id,joined:today,fee:state.defaultFee,notes:'',active:true};
-  openDlg(`<h2>${isNew?'Add student':'Edit student'}</h2>
-    <label class="field"><span>Name</span><input name="name" required value="${esc(s.name)}" autocomplete="off"></label>
-    <label class="field"><span>Phone (student or parent) — for WhatsApp reminders</span><input name="phone" type="tel" value="${esc(s.phone)}" placeholder="98765 43210"></label>
-    <label class="field"><span>Batch</span><select name="batchId">${state.batches.map(b=>`<option value="${esc(b.id)}"${b.id===s.batchId?' selected':''}>${esc(b.name)}</option>`).join('')}</select></label>
-    <div class="bar" style="margin:0"><label class="field grow"><span>Monthly fee (₹)</span><input name="fee" type="number" min="0" step="50" inputmode="numeric" value="${s.fee}"></label>
-    <label class="field grow"><span>Joined on</span><input name="joined" type="date" required value="${s.joined||''}"></label></div>
-    <p class="hint" id="first-due" style="margin:-6px 0 0">${firstDueText(s.joined)}</p>
-    <label class="field"><span>Notes (optional)</span><textarea name="notes" rows="2">${esc(s.notes)}</textarea></label>
-    <div class="dlg-actions">${isNew?'':`<span class="left"><button type="button" class="btn sm" data-act="student-archive" data-id="${esc(s.id)}">${s.active?'Mark as left':'Re-join'}</button><button type="button" class="btn danger sm" data-act="student-delete" data-id="${esc(s.id)}">Delete</button></span>`}${cancelBtns(isNew?'Add':'Save')}</div>`,
-  fd=>{const d={name:fd.get('name').trim(),phone:fd.get('phone').trim(),batchId:fd.get('batchId'),fee:Number(fd.get('fee')||0),joined:fd.get('joined'),notes:fd.get('notes').trim()};
-    if(!d.name)return false;
-    if(isNew){state.students.push({id:uid(),active:true,...d});toast(d.name+' added')}
-    else{const cur=studentById(s.id)||s;
-      // moving batch after attending classes: remember the old batch so past history stays correct
-      if(cur.batchId!==d.batchId&&Object.values(state.attendance).some(a=>a.includes(cur.id)))cur.prevBatches=[...(cur.prevBatches||[]),{batchId:cur.batchId,until:today}];
-      Object.assign(cur,d)}});
+function planForm(p){
+  const isNew=!p; p=p||{name:'',price:'',days:30,joinFee:0};
+  const used=!isNew&&state.members.some(m=>m.planId===p.id);
+  openDlg(`<h2>${isNew?'New plan':'Edit plan'}</h2>
+    <label class="field"><span>Plan name</span><input name="name" required maxlength="50" value="${esc(p.name)}" placeholder="e.g. Half-yearly" autocomplete="off"></label>
+    <div class="bar" style="margin:0"><label class="field grow"><span>Price (₹)</span><input name="price" type="number" min="0" step="50" inputmode="numeric" required value="${esc(p.price)}"></label>
+    <label class="field grow"><span>Days covered</span><input name="days" type="number" min="1" max="3650" inputmode="numeric" required value="${esc(p.days)}"></label></div>
+    <label class="field"><span>Joining fee (₹), charged on the first payment</span><input name="joinFee" type="number" min="0" step="50" inputmode="numeric" value="${esc(p.joinFee)}"></label>
+    <div class="dlg-actions">${isNew||used||state.plans.length<2?'':`<span class="left"><button type="button" class="btn danger sm" data-act="plan-delete" data-id="${esc(p.id)}">Delete</button></span>`}${cancelBtns(isNew?'Add plan':'Save')}</div>`,
+  fd=>{const d={name:fd.get('name').trim(),price:Math.max(0,Number(fd.get('price'))||0),days:Math.round(Number(fd.get('days'))),joinFee:Math.max(0,Number(fd.get('joinFee'))||0)};
+    if(!d.name||!(d.days>=1&&d.days<=3650))return false;
+    if(isNew)state.plans=[...state.plans,{id:uid(),...d}];
+    else state.plans=state.plans.map(x=>x.id===p.id?{...x,...d}:x);
+    toast('Plan saved')});
 }
 
-function payForm(sid,m){
-  const s=studentById(sid);
-  openDlg(`<h2>Fee received</h2><p class="hint">${esc(s.name)} · ${monthLabel(m)}</p>
-    <label class="field"><span>Amount (₹)</span><input name="amount" type="number" min="0" inputmode="numeric" required value="${s.fee}"></label>
-    <label class="field"><span>Received on</span><input name="date" type="date" required value="${today}"></label>
-    <label class="field"><span>Mode</span><select name="mode">${['UPI','Cash','Bank transfer','Other'].map(x=>`<option${x===ui.lastMode?' selected':''}>${x}</option>`).join('')}</select></label>
-    ${waNumber(s.phone)?`<label class="check"><input type="checkbox" name="receipt"> Send receipt on WhatsApp</label>`:''}
+// Payment dialog: amount and joining fee come from the plan and stay editable; the new paid-until
+// date is shown before saving.
+// the member the open payment dialog is for, so live updates know who it is
+let payMember=null;
+const dlgMember=()=>payMember;
+function payForm(mid){
+  const m=memberById(mid);if(!m)return;
+  payMember=mid;
+  const plan=planOf(m), first=!hasPlanPayment(m.id);
+  openDlg(`<h2>Take payment</h2><p class="hint" style="margin:-6px 0 0">${esc(m.name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):', first payment'}</p>
+    <label class="field"><span>Plan</span><select name="planId" id="pay-plan">${planOptions(plan.id)}</select></label>
+    <div class="bar" style="margin:0"><label class="field grow"><span>Membership (₹)</span><input name="amount" id="pay-amount" type="number" min="0" inputmode="numeric" required value="${plan.price}"></label>
+    ${first?`<label class="field grow"><span>Joining fee (₹)</span><input name="joinFee" id="pay-join" type="number" min="0" inputmode="numeric" value="${plan.joinFee}"></label>`:''}</div>
+    <div class="bar" style="margin:0"><label class="field grow"><span>Received on</span><input name="date" id="pay-date" type="date" required value="${today}" max="${addDays(today,31)}"></label>
+    <label class="field grow"><span>Mode</span><select name="mode">${MODES.map(x=>`<option${x===ui.lastMode?' selected':''}>${x}</option>`).join('')}</select></label></div>
+    <div class="paybox" id="pay-summary" aria-live="polite"></div>
+    ${waNumber(m.phone)?`<label class="check"><input type="checkbox" name="receipt"> Send receipt on WhatsApp</label>`:''}
     <div class="dlg-actions">${cancelBtns('Save payment')}</div>`,
-  fd=>{ui.lastMode=fd.get('mode');const p={id:uid(),studentId:sid,month:m,amount:Number(fd.get('amount')),date:fd.get('date'),mode:fd.get('mode')};state.payments.push(p);toast('Payment saved');
-    if(fd.get('receipt'))sendReceipt(s,p)});
+  fd=>{const pl=planById(fd.get('planId'))||plan, date=fd.get('date');
+    if(!isRealDate(date)){toast('Check the date');return false}
+    const amt=Math.max(0,Number(fd.get('amount'))||0);
+    // catch a typo like 10000 for 1000, or a payment saved with no amount
+    if((amt===0||amt>pl.price*5)&&!confirm(`Save a payment of ${rupee(amt)}? The ${pl.name} plan is ${rupee(pl.price)}.`))return false;
+    ui.lastMode=fd.get('mode');
+    const recs=paymentRecords({member:m,plan:pl,payments:state.payments,date,amount:amt,joinFee:first?Math.max(0,Number(fd.get('joinFee'))||0):0,mode:fd.get('mode'),newId:uid});
+    state.payments.push(...recs);
+    const last=recs[recs.length-1];m.paidUntil=last.coverEnd;m.planId=pl.id;
+    toast('Payment saved. Paid until '+fmtDate(last.coverEnd));
+    if(fd.get('receipt'))sendReceipt(m,{...last,amount:recs.reduce((t,r)=>t+r.amount,0)})});
+  paySummary(m);
+}
+function paySummary(m){
+  const box=document.getElementById('pay-summary');if(!box)return;
+  const pl=planById(document.getElementById('pay-plan').value)||planOf(m), date=document.getElementById('pay-date').value;
+  const amt=Math.max(0,Number(document.getElementById('pay-amount').value)||0), jf=document.getElementById('pay-join');
+  const join=jf?Math.max(0,Number(jf.value)||0):0;
+  if(!isRealDate(date)){box.textContent='Pick the date the money was received.';return}
+  const c=coverFor(m.paidUntil||null,date,pl.days);
+  box.innerHTML=`<span>New paid-until date</span><b id="pay-until">${fmtDate(c.coverEnd)}</b><small>Covers ${fmtDate(c.coverStart)} – ${fmtDate(c.coverEnd)} (${pl.days} days)${join?`. Total ${rupee(amt+join)} incl. joining fee`:''}</small>`;
+}
+
+/* ---------- reminder queue: one WhatsApp chat at a time ---------- */
+let queue=null;
+function showQueue(){
+  const q=queue;
+  if(q.i>=q.ids.length){
+    openDlg(`<h2>Reminders done</h2><p>${plural(q.opened,'chat')} opened${q.skipped?`, ${q.skipped} skipped`:''}.</p><div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Close</button></div>`,()=>{});
+    dlg.querySelector('.btn.primary').focus();
+    return;
+  }
+  const m=memberById(q.ids[q.i]), ph=waNumber(m.phone);
+  openDlg(`<h2>Send reminders</h2><p class="hint" style="margin:-6px 0 0" id="q-pos">${q.i+1} of ${q.ids.length}</p>
+    <div class="rowline"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b id="q-name">${esc(m.name)}</b><small style="display:block;color:var(--muted)">${statusText(m)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small></span></div>
+    ${ph?`<div class="preview" id="q-msg">${esc(fillMsg(m))}</div>
+      <p class="hint" style="margin:0">${q.sent?'Tap send in WhatsApp, then come back here for the next one.':'Opens WhatsApp with the message filled in.'}</p>`
+      :'<p class="warn" id="q-nophone">No valid phone number. This member will be skipped.</p>'}
+    <div class="dlg-actions"><span class="left"><button type="button" class="btn ghost" data-act="dlg-close">Stop</button></span>
+      ${ph&&!q.sent?`<button type="button" class="btn" data-act="q-next">Skip</button><button type="button" class="btn primary" data-act="q-open">Open WhatsApp</button>`
+        :`<button type="button" class="btn primary" data-act="q-next">${q.i+1<q.ids.length?'Next':'Finish'}</button>`}</div>`,()=>false);
+  // the dialog content was replaced, so put keyboard focus back on the next step's main button
+  dlg.querySelector('.btn.primary').focus();
 }
 
 /* ---------- files ---------- */
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
-const csv=rows=>'﻿'+rows.map(r=>r.map(v=>{v=String(v??'');return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
+const csv=rows=>'﻿'+rows.map(r=>r.map(v=>{v=String(v??'');if(/^[=+\-@\t\r]/.test(v))v="'"+v;// stop Excel running a cell as a formula
+    return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
+const EMPTY_STATUS={expired:'No current member has expired.',today:'Nobody’s plan ends today.',soon:'Nobody’s plan ends in the next 3 days.',active:'Nobody has more than 3 days left.',new:'Everyone has paid at least once.'};
+const CHIP_LABEL={all:'All',expired:'Expired',today:'Expires today',soon:'Expires soon',active:'Active',new:'Not paid yet'};
+const STATUS_LABEL={new:'Not paid yet',active:'Active',soon:'Expires soon',today:'Expires today',expired:'Expired'};
 
-/* ---------- sample data ---------- */
+/* ---------- sample data (test environment only) ---------- */
 function loadDemo(){
-  const b1={id:uid(),name:'Beginners',days:[1,4],time:'5:00 – 6:00 pm'}, b2={id:uid(),name:'Seniors',days:[3,6],time:'6:00 – 7:30 pm'};
-  const start=addMonth(thisMonth,-3)+'-01';
-  const mk=(name,b,phone,joined)=>({id:uid(),name,phone,batchId:b.id,fee:1000,joined:joined||start,notes:'',active:true});
-  const st=[mk('Ananya Rao',b1,'9876500001'),mk('Diya Menon',b1,'9876500002'),mk('Ishita Reddy',b1,''),mk('Kavya Nair',b1,'9876500004'),mk('Meera Pillai',b1,'9876500005'),
-    mk('Sneha Varma',b2,'9876500006'),mk('Lakshmi Iyer',b2,'9876500007'),mk('Priya Krishnan',b2,''),mk('Tara Joshi',b2,'9876500009',thisMonth+'-'+pad(Math.min(20,parse(today).getDate())))];
-  state.batches=[b1,b2];state.students=st;state.attendance={};state.off={};state.makeup={};state.payments=[];
-  let skipped=false;
-  const days=[];for(let d=parse(addMonth(thisMonth,-2)+'-01');ymd(d)<=today;d.setDate(d.getDate()+1))days.push(new Date(d));
-  days.reverse().forEach(d=>{const s=ymd(d);[b1,b2].forEach(b=>{if(!b.days.includes(d.getDay()))return;
-    if(b===b2&&!skipped&&s<today){skipped=true;return}
-    state.attendance[s+'|'+b.id]=st.filter(x=>x.batchId===b.id&&x.joined<=s&&Math.random()<.85).map(x=>x.id)})});
-  st.forEach((s,i)=>{for(let m=firstMonth(s);m<=thisMonth;m=addMonth(m,1)){
-    if(i===3&&m>=addMonth(thisMonth,-1))continue;
-    if(m===thisMonth&&i%3===0)continue;
-    state.payments.push({id:uid(),studentId:s.id,month:m,amount:s.fee,date:m+'-'+pad(5+i%8),mode:i%2?'Cash':'UPI'})}});
-  ui.batch=null;ui.hStudent=null;save();render();toast('Sample data loaded');
+  const mon=state.plans.find(p=>p.id==='monthly')||state.plans[0], qtr=state.plans.find(p=>p.id==='quarterly')||state.plans[0];
+  // [name, phone, plan, days left on the paid-until date (null = never paid)]
+  const people=[['Arjun Shetty','9876500001',mon,20],['Vikram Rao','9876500002',mon,2],['Neha Kulkarni','9876500003',qtr,3],['Rahul Menon','9876500004',mon,0],
+    ['Sana Qureshi','9876500005',mon,-1],['Karan Gill','',mon,-12],['Pooja Iyer','9876500007',qtr,60],['Imran Khan','9876500008',mon,null],['Divya Nair','9876500009',mon,1]];
+  state.members=[];state.payments=[];
+  people.forEach(([name,phone,plan,left],i)=>{
+    const m={id:uid(),name,phone,joined:addDays(today,-120),planId:plan.id,paidUntil:null,notes:'',active:true};
+    state.members.push(m);
+    if(left===null)return;
+    const last=addDays(today,left-plan.days+1), dates=i%2?[last]:[addDays(last,-plan.days),last];
+    dates.forEach(d=>{const recs=paymentRecords({member:m,plan,payments:state.payments,date:d,amount:plan.price,joinFee:plan.joinFee,mode:i%3?'Cash':'UPI',newId:uid});
+      state.payments.push(...recs);m.paidUntil=recs[recs.length-1].coverEnd});
+  });
+  ui.member=null;save();render();toast('Sample data loaded');
 }
 
 /* ---------- actions ---------- */
-function guardExtraClass(b){
-  const days=WEEK.filter(d=>b.days.includes(d)).map(d=>DAYS[d]).join(', ')||'any fixed day';
-  return confirm(`${b.name} doesn't usually meet on ${parse(ui.date).toLocaleDateString('en-IN',{weekday:'long'})}s (usual: ${days}).\n\nIf just one student came on a different day, mark her on her usual class day instead and use ⋯ → "Attended another day".\n\nIs this an extra class for the whole batch?`);
-}
 const ACT={
   tab:id=>{tab=id;render();window.scrollTo(0,0)},
   signin:()=>signIn(),
-  signout:()=>{if(phase==='ready'&&!confirm('Sign out of ClassHQ on this device?'))return;doSignOut()},
-  migrate:()=>{if(!confirm(`Upload ${legacy.students.length} students and their attendance and fees to your account?`))return;
-    state=Object.assign(fresh(),clean(legacy));delete state.studio;state.version=fresh().version;ui.batch=null;ui.hStudent=null;
-    lsSet('classhq-migrated','1');save();render();toast('Data uploaded')},
-  'migrate-skip':()=>{lsSet('classhq-migrated','1');render()},
+  signout:()=>{if(phase==='ready'&&!confirm(`Sign out of ${GYM} on this device?`))return;doSignOut()},
   'dlg-close':()=>dlg.close(),
-  'go-today':()=>{ui.date=today;ui.batch=defaultBatch(today);render()},
-  hist:id=>{ui.hist=id;render()},
   'toggle-arch':()=>{ui.showArchived=!ui.showArchived;render()},
-  'open-class':d=>{ui.date=d;ui.batch=ui.hBatch;tab='today';render();window.scrollTo(0,0)},
-  'open-student':id=>{ui.hist='student';ui.hStudent=id;tab='history';render();window.scrollTo(0,0)},
-  'batch-new':()=>batchForm(),
-  'batch-edit':id=>batchForm(batchById(id)),
-  'batch-delete':id=>{
-    if(studentsIn(id,true).length){toast('Move or delete this batch’s students first');return}
-    if(!confirm('Delete this batch?'))return;
-    state.batches=state.batches.filter(b=>b.id!==id);
-    Object.keys(state.attendance).forEach(k=>{if(k.endsWith('|'+id))delete state.attendance[k]});Object.keys(state.off).forEach(k=>{if(k.endsWith('|'+id))delete state.off[k]});Object.keys(state.makeup).forEach(k=>{if(k.endsWith('|'+id))delete state.makeup[k]});
-    ui.batch=null;ui.hBatch=null;dlg.close();save();render();
-  },
-  'student-new':()=>studentForm(),
-  'student-edit':id=>studentForm(studentById(id)),
-  'student-archive':id=>{const s=studentById(id);s.active=!s.active;if(s.active)delete s.left;else s.left=today;dlg.close();save();render();toast(s.name+(s.active?' is back in the class':' marked as left — history kept'))},
-  'student-delete':id=>{
-    const s=studentById(id);
-    if(!confirm(`Delete ${s.name} permanently?\n\nTheir attendance and payment history will be removed too. Use “Mark as left” instead if they have just stopped coming.`))return;
-    state.students=state.students.filter(x=>x.id!==id);
-    for(const k in state.attendance)state.attendance[k]=state.attendance[k].filter(x=>x!==id);
-    for(const k in state.makeup)delete state.makeup[k][id];
-    state.payments=state.payments.filter(p=>p.studentId!==id);
-    if(ui.hStudent===id){ui.hStudent=null;if(tab==='history')tab='students'}
+  'open-member':id=>{ui.member=id;tab='member';render();window.scrollTo(0,0)},
+  'member-new':()=>memberForm(),
+  'member-edit':id=>memberForm(memberById(id)),
+  'member-archive':id=>{const m=memberById(id);m.active=!m.active;if(m.active)delete m.left;else m.left=today;dlg.close();save();render();toast(m.name+(m.active?' is back':' marked as left, history kept'))},
+  'member-delete':id=>{
+    const m=memberById(id);
+    if(!confirm(`Delete ${m.name} permanently?\n\nTheir payment history will be removed too. Use “Mark as left” instead if they have just stopped coming.`))return;
+    state.members=state.members.filter(x=>x.id!==id);
+    state.payments=state.payments.filter(p=>p.memberId!==id);
+    if(ui.member===id){ui.member=null;if(tab==='member')tab='members'}
     dlg.close();save();render();
   },
-  toggle:id=>{
-    const k=ui.date+'|'+ui.batch, b=batchById(ui.batch), scheduled=b.days.includes(parse(ui.date).getDay());
-    if(!state.attendance[k]&&!scheduled&&!guardExtraClass(b))return;
-    const a=state.attendance[k]||[], i=a.indexOf(id);delete state.off[k];
-    if(i>=0){a.splice(i,1);if(state.makeup[k])delete state.makeup[k][id]}else a.push(id);
-    state.attendance[k]=a;
-    // untapping the last student on a day the batch doesn't meet: the class was a mistake, remove it
-    if(!a.length&&!scheduled){delete state.attendance[k];delete state.makeup[k]}
-    save();render();
+  'plan-new':()=>planForm(),
+  'plan-edit':id=>planForm(planById(id)),
+  'plan-delete':id=>{if(state.members.some(m=>m.planId===id)||state.plans.length<2)return;if(!confirm('Delete this plan?'))return;state.plans=state.plans.filter(p=>p.id!==id);dlg.close();save();render()},
+  pay:id=>payForm(id),
+  receipt:id=>{const p=state.payments.find(x=>x.id===id),m=p&&memberById(p.memberId);if(m)sendReceipt(m,p)},
+  'pay-undo':id=>{
+    const p=state.payments.find(x=>x.id===id);if(!p||!canUndo(state.payments,id))return;
+    if(!confirm(p.kind==='join'?'Remove this joining fee?':'Remove this payment? The paid-until date goes back to what it was before.'))return;
+    const r=undoPayment(state.payments,id);state.payments=r.payments;
+    if(r.paidUntil!==undefined){const m=memberById(p.memberId);if(m)m.paidUntil=r.paidUntil}
+    save();render();toast('Payment removed');
   },
-  'tile-menu':id=>{
-    const s=studentById(id), k=ui.date+'|'+ui.batch, mk=mkOf(k,id), yest=ymd(new Date(parse(ui.date).getTime()-864e5));
-    openDlg(`<h2 tabindex="-1" autofocus style="outline:none">${esc(s.name)}</h2><p class="hint">${parse(ui.date).toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long'})} · ${esc(batchById(ui.batch).name)}</p>
-      <h3 style="margin:4px 0 0">Attended another day (make-up)</h3>
-      <p class="hint" style="margin:0">Missed this class but came on a different day? She'll count as present here. Nobody else is affected.</p>
-      <label class="field"><span>Day she actually came</span><input type="date" name="on" required value="${esc(mk?mk.on:yest)}" max="${today}"></label>
-      <label class="field"><span>Note (optional)</span><input name="note" value="${esc(mk?mk.note:'')}" placeholder="e.g. came with the Friday batch"></label>
-      <div class="dlg-actions">${mk?'<span class="left"><button type="button" class="btn danger sm" data-act="makeup-remove" data-id="'+id+'">Remove make-up</button></span>':''}${cancelBtns(mk?'Save':'Mark make-up')}</div>`,
-    fd=>{const on=fd.get('on');if(!on)return false;
-      const a=state.attendance[k]||[];if(!a.includes(id))a.push(id);state.attendance[k]=a;delete state.off[k];
-      state.makeup[k]={...(state.makeup[k]||{}),[id]:{on,note:(fd.get('note')||'').trim()}};toast('Marked as make-up')});
+  remind:id=>{const m=memberById(id);if(!waNumber(m.phone)){toast('No valid phone number for '+m.name);return}window.open(waLink(m,fillMsg(m)),'_blank')},
+  'join-qr':()=>qrDialog(),
+  'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state.joinKey=randomKey(24);save();qrDialog();toast('New code made')},
+  'qr-copy':()=>{const url=joinUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const i=document.getElementById('qr-link');if(i){i.focus();i.select()}toast('Copy the selected link')})},
+  'qr-print':()=>{const url=joinUrl(),pq=document.getElementById('print-qr');
+    pq.innerHTML=`<img src="logo.svg" alt="" width="96" height="96"><h1>Join Kratos Gym</h1><p>Scan with your phone camera and send your name and number.</p><div class="qr">${qrSvg(url,10)}</div><p class="url">${esc(url)}</p>`;
+    document.body.classList.add('print-qr');addEventListener('afterprint',()=>document.body.classList.remove('print-qr'),{once:true});window.print()},
+  'jr-approve':id=>{
+    const r=joinReqs.find(x=>x.id===id);if(!r||handledReqs.has(id))return;
+    handledReqs.add(id);joinReqs=joinReqs.filter(x=>x.id!==id);
+    const m={id:uid(),name:r.name||'New member',phone:fmtPhone(r.phone),joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true};
+    state.members.push(m);
+    save([doc(db,...BASE,'joinRequests',id)]);render();toast(m.name+' added');payForm(m.id);
   },
-  'makeup-remove':id=>{const k=ui.date+'|'+ui.batch;if(state.makeup[k])delete state.makeup[k][id];dlg.close();save();render();toast('Make-up removed — still marked present')},
-  'all-present':()=>{const b=batchById(ui.batch);if(!state.attendance[ui.date+'|'+ui.batch]&&!b.days.includes(parse(ui.date).getDay())&&!guardExtraClass(b))return;delete state.off[ui.date+'|'+ui.batch];state.attendance[ui.date+'|'+ui.batch]=rosterOn(ui.batch,ui.date).map(s=>s.id);save();render()},
-  'clear-day':()=>{if(!confirm('Remove this class?\n\nEveryone goes back to "not marked" for this day. Use this if the class was logged by mistake.'))return;delete state.attendance[ui.date+'|'+ui.batch];delete state.makeup[ui.date+'|'+ui.batch];save();render();toast('Class removed')},
-  'no-class':()=>{
-    const wd=parse(ui.date).getDay(), others=state.batches.filter(b=>b.id!==ui.batch&&b.days.includes(wd)&&!state.attendance[ui.date+'|'+b.id]);
-    openDlg(`<h2>No class</h2><p class="hint">${parse(ui.date).toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long'})} · ${esc(batchById(ui.batch).name)}</p>
-      <label class="field"><span>Reason</span><select name="reason">${['Holiday','Teacher unavailable','Cancelled','Other'].map(x=>`<option>${x}</option>`).join('')}</select></label>
-      ${others.length?`<label class="check"><input type="checkbox" name="all" checked> Also for ${others.map(b=>esc(b.name)).join(', ')} today</label>`:''}
-      <p class="hint">Nobody will be marked absent for this day.</p>
-      <div class="dlg-actions">${cancelBtns('Save')}</div>`,
-    fd=>{const r=fd.get('reason');state.off[ui.date+'|'+ui.batch]=r;delete state.attendance[ui.date+'|'+ui.batch];
-      if(fd.get('all'))others.forEach(b=>{state.off[ui.date+'|'+b.id]=r});toast('Marked as no class')});
+  'jr-delete':id=>{
+    const r=joinReqs.find(x=>x.id===id);if(!r)return;
+    if(!confirm(`Delete the join request from ${r.name||'this person'}?`))return;
+    handledReqs.add(id);joinReqs=joinReqs.filter(x=>x.id!==id);
+    const b=writeBatch(db);b.delete(doc(db,...BASE,'joinRequests',id));b.commit().catch(e=>console.error(e));
+    render();toast('Request deleted');
   },
-  'class-on':()=>{delete state.off[ui.date+'|'+ui.batch];save();render()},
-  pay:(id,el)=>payForm(id,el.dataset.m||ui.month),
-  receipt:id=>{const p=state.payments.find(x=>x.id===id),s=p&&studentById(p.studentId);if(s)sendReceipt(s,p)},
-  'pay-undo':id=>{if(!confirm('Remove this payment?'))return;state.payments=state.payments.filter(p=>p.id!==id);save();render()},
-  remind:(id,el)=>{
-    const s=studentById(id),n=waNumber(s.phone);if(!n){toast('No valid phone number for '+s.name);return}
-    window.open('https://wa.me/'+n+'?text='+encodeURIComponent(fillMsg(s,el.dataset.m||ui.month)),'_blank');
-  },
-  'apply-fee':()=>{
-    const act=state.students.filter(s=>s.active);
-    if(!act.length){toast('No active students');return}
-    if(!confirm(`Set the monthly fee to ${rupee(state.defaultFee)} for all ${act.length} active students?\n\nPayments already recorded are not changed.`))return;
-    act.forEach(s=>s.fee=state.defaultFee);save();render();toast('Fee updated for '+act.length+' students');
-  },
+  status:k=>{if(!STATUS_FILTERS.includes(k))return;ui.status=k;render();document.querySelector(`[data-act=status][data-id=${k}]`)?.focus()},
+  'search-clear':()=>{ui.search='';render();document.getElementById('s-search')?.focus()},
+  'remind-all':()=>{const L=collectLists();queue={ids:[...L.today,...L.soon,...L.expired].filter(m=>waNumber(m.phone)).map(m=>m.id),i:0,opened:0,skipped:0,sent:false};if(queue.ids.length)showQueue()},
+  'q-open':()=>{if(!queue)return;const m=memberById(queue.ids[queue.i]);window.open(waLink(m,fillMsg(m)),'_blank');queue.opened++;queue.sent=true;showQueue()},
+  'q-next':()=>{if(!queue)return;if(!queue.sent)queue.skipped++;queue.i++;queue.sent=false;showQueue()},
   'reset-msg':()=>{state.waTemplate=DEFAULT_MSG;save();render();toast('Message reset')},
   'reset-receipt':()=>{state.receiptTemplate=DEFAULT_RECEIPT;save();render();toast('Receipt reset')},
-  'csv-month':()=>{
-    const m=ui.month,{rows}=monthData(m);
-    download(`classhq-${m}.csv`,csv([['Student','Phone','Batch','Classes held','Attended','Attendance %','Monthly fee','Fee status','Paid amount','Paid on','Mode'],
-      ...rows.map(r=>[r.s.name,r.s.phone,(batchById(r.s.batchId)||{}).name,r.h,r.att,r.pct??'',r.s.fee,statusText[r.st.k],r.st.p?r.st.p.amount:'',r.st.p?r.st.p.date:'',r.st.p?r.st.p.mode:''])]),'text/csv');
-  },
-  'csv-all':()=>{
-    const out=[['Date','Batch','Student','Status']];
-    Object.keys(state.attendance).sort().forEach(k=>{const [d,bid]=k.split('|'),b=batchById(bid),p=new Set(state.attendance[k]);
-      const roster=rosterOn(bid,d);state.attendance[k].forEach(id=>{if(!roster.some(s=>s.id===id)){const s=studentById(id);if(s)roster.push(s)}});
-      roster.sort(byName).forEach(s=>{const mk=mkOf(k,s.id);out.push([d,b?b.name:'',s.name,mk?`Present (make-up, came ${mk.on}${mk.note?' — '+mk.note:''})`:p.has(s.id)?'Present':'Absent'])})});
-    download('classhq-attendance-register.csv',csv(out),'text/csv');
-  },
   'csv-pay':()=>{
-    const out=[['Received on','Student','For month','Amount','Mode']];
-    [...state.payments].sort((a,b)=>(a.date||'').localeCompare(b.date||'')).forEach(p=>{const s=studentById(p.studentId);out.push([p.date,s?s.name:'(deleted)',p.month,p.amount,p.mode])});
-    download('classhq-payments.csv',csv(out),'text/csv');
+    const out=[['Received on','Member','Type','Plan','Covers from','Covers to','Amount','Mode']];
+    [...state.payments].sort((a,b)=>(a.date||'').localeCompare(b.date||'')).forEach(p=>{const m=memberById(p.memberId);
+      out.push([p.date,m?m.name:'(deleted)',p.kind==='join'?'Joining fee':'Membership',(planById(p.planId)||{}).name||'',p.coverStart||'',p.coverEnd||'',p.amount,p.mode])});
+    download('kratos-payments.csv',csv(out),'text/csv');
   },
-  backup:()=>{state.lastBackup=new Date().toISOString();save();download(`classhq-backup-${today}.json`,JSON.stringify(state,null,1),'application/json');render();toast('Backup downloaded — move it to OneDrive')},
-  demo:()=>{if(IS_PROD)return;if(state.students.length&&!confirm('Replace current data with sample data?'))return;loadDemo()},
-  wipe:()=>{if(!confirm('Erase ALL students, attendance and payments from your account (on every device)?'))return;if(prompt('Type ERASE to confirm')!=='ERASE')return;state=fresh();ui.batch=null;save();render();toast('All data erased')},
+  'csv-members':()=>{
+    const out=[['Name','Phone','Plan','Joined','Paid until','Status','Current member']];
+    [...state.members].sort(byName).forEach(m=>out.push([m.name,m.phone,planOf(m).name,m.joined,m.paidUntil||'',STATUS_LABEL[statusOf(m.paidUntil,today)],m.active?'Yes':'No']));
+    download('kratos-members.csv',csv(out),'text/csv');
+  },
+  backup:()=>{state.lastBackup=new Date().toISOString();save();const {joinKey,...file}=state;download(`kratos-backup-${today}.json`,JSON.stringify(file,null,1),'application/json');render();toast('Backup downloaded. Keep it somewhere safe.')},
+  demo:()=>{if(IS_PROD)return;if(state.members.length&&!confirm('Replace current data with sample data?'))return;loadDemo()},
+  wipe:()=>{if(!confirm('Erase ALL members and payments from your account (on every device)?'))return;if(prompt('Type ERASE to confirm')!=='ERASE')return;state={...fresh(),joinKey:state.joinKey};ui.member=null;save();render();toast('All data erased')},
 };
 
 document.addEventListener('keydown',e=>{const t=e.target;if((e.key==='Enter'||e.key===' ')&&t.matches&&t.matches('[role=button][data-act]')){e.preventDefault();t.click()}});
 document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;if(t.tagName==='A')e.preventDefault();const f=ACT[t.dataset.act];if(f)f(t.dataset.id,t)});
+const previewMember=()=>sampleMember();
 document.addEventListener('change',e=>{
   const t=e.target;
-  if(t.id==='t-date'&&t.value){ui.date=t.value;ui.batch=defaultBatch(t.value);render()}
-  else if(t.id==='t-batch'){ui.batch=t.value;render()}
-  else if(['f-month','r-month','h-month'].includes(t.id)&&t.value){ui.month=t.value;render()}
-  else if(t.id==='h-batch'){ui.hBatch=t.value;render()}
-  else if(t.id==='h-student'){ui.hStudent=t.value;render()}
-  else if(t.id==='s-arch'){ui.showArchived=t.checked;render()}
-  else if(t.id==='set-fee'){state.defaultFee=Math.max(0,Number(t.value)||0);save();render();toast('Default fee saved')}
-  else if(t.id==='set-due'){state.dueDay=Math.min(28,Math.max(1,Math.round(Number(t.value)||15)));save();render();toast('Due day saved')}
-  else if(t.id==='set-msg'){state.waTemplate=t.value.trim()||DEFAULT_MSG;save();toast('Message saved')}
-  else if(t.id==='set-receipt'){state.receiptTemplate=t.value.trim()||DEFAULT_RECEIPT;save();toast('Receipt message saved')}
+  if(t.id==='r-month'&&t.value){ui.month=t.value;render()}
+  else if(t.id==='set-msg'){state.waTemplate=t.value.trim().slice(0,1000)||DEFAULT_MSG;save();toast('Message saved')}
+  else if(t.id==='set-receipt'){state.receiptTemplate=t.value.trim().slice(0,1000)||DEFAULT_RECEIPT;save();toast('Receipt message saved')}
+  else if(t.id==='pay-plan'){const pl=planById(t.value);if(pl){document.getElementById('pay-amount').value=pl.price;const j=document.getElementById('pay-join');if(j)j.value=pl.joinFee}paySummary(memberById(dlgMember()))}
   else if(t.id==='import-file'&&t.files[0]){
     const r=new FileReader();
     r.onload=()=>{try{const d=sanitizeBackup(JSON.parse(r.result),fresh());
-      if(!confirm(`Restore backup with ${d.students.length} students? This replaces ALL current data on every device.`))return;
-      state=d;ui.batch=null;ui.hStudent=null;save();render();toast('Backup restored')}catch(_){toast('That file is not a valid backup')}};
+      if(!confirm(`Restore backup with ${plural(d.members.length,'member')}? This replaces ALL current data on every device.`))return;
+      d.joinKey=state.joinKey;state=d;ui.member=null;save();render();toast('Backup restored')}catch(_){toast('That file is not a valid backup')}};
     r.readAsText(t.files[0]);t.value='';
   }
 });
 document.addEventListener('input',e=>{
   const t=e.target;
-  if(t.id==='s-search'){ui.search=t.value;const el=document.getElementById('s-list');if(el)el.innerHTML=studentListHtml()}
-  else if(t.id==='set-msg'){const s=state.students.find(x=>x.active)||{name:'Ananya',fee:state.defaultFee};const keep=state.waTemplate;state.waTemplate=t.value||DEFAULT_MSG;document.getElementById('msg-preview').textContent=fillMsg(s,thisMonth);state.waTemplate=keep}
-  else if(t.id==='set-receipt'){const s=state.students.find(x=>x.active)||{name:'Ananya',fee:state.defaultFee};const keep=state.receiptTemplate;state.receiptTemplate=t.value||DEFAULT_RECEIPT;document.getElementById('receipt-preview').textContent=fillReceipt(s,{amount:s.fee,month:thisMonth,date:today,mode:'UPI'});state.receiptTemplate=keep}
-  else if(t.name==='joined'&&t.form&&t.form.closest('dialog')){const el=document.getElementById('first-due');if(el)el.textContent=firstDueText(t.value)}
+  if(t.id==='s-search'){ui.search=t.value;const el=document.getElementById('s-list');if(el)el.innerHTML=memberListHtml()}
+  else if(t.id==='set-msg'){const keep=state.waTemplate;state.waTemplate=t.value||DEFAULT_MSG;document.getElementById('msg-preview').textContent=fillMsg(previewMember());state.waTemplate=keep}
+  else if(t.id==='set-receipt'){const s=previewMember(),keep=state.receiptTemplate;state.receiptTemplate=t.value||DEFAULT_RECEIPT;document.getElementById('receipt-preview').textContent=fillReceipt(s,{amount:planOf(s).price,date:today,mode:'UPI',coverEnd:s.paidUntil,planId:planOf(s).id});state.receiptTemplate=keep}
+  else if(['pay-amount','pay-join','pay-date'].includes(t.id))paySummary(memberById(dlgMember()));
 });
 
 /* ---------- start ---------- */
+function applyTheme(){
+  const r=document.documentElement.style;
+  [['--accent',THEME.accent],['--accent-dark',THEME.accentDark],['--accent-text',THEME.accentText]].forEach(([k,v])=>{if(/^#[0-9a-f]{6}$/i.test(v||''))r.setProperty(k,v)});
+  if(/^#[0-9a-f]{6}$/i.test(THEME.accent||''))document.querySelector('meta[name=theme-color]').setAttribute('content',THEME.accent);
+  document.getElementById('brand').textContent=THEME.logoText||GYM;
+  document.title=GYM+(ENV&&!IS_PROD?' ('+ENV.name+')':'');
+}
 function refreshDay(){
   const t=ymd(new Date());if(t===today)return;
-  const wasToday=ui.date===today, wasMonth=ui.month===thisMonth;
+  const wasMonth=ui.month===thisMonth;
   today=t;thisMonth=t.slice(0,7);
-  if(wasToday){ui.date=today;ui.batch=defaultBatch(today)}
   if(wasMonth)ui.month=thisMonth;
   if(phase==='ready')softRender();
 }
@@ -730,7 +665,8 @@ setInterval(refreshDay,60000);
 window.addEventListener('online',()=>{if(retryT)scheduleResync(true);if(phase!=='ready')render();else if(tab==='settings')softRender()});
 window.addEventListener('offline',()=>{if(phase!=='ready')render();else if(tab==='settings')softRender()});
 (async()=>{
-  if(ENV&&!IS_PROD){document.getElementById('envtag').innerHTML=`<span class="envtag">${esc(ENV.name.toUpperCase())}</span>`;document.title='ClassHQ ('+ENV.name+')'}
+  applyTheme();
+  if(ENV&&!IS_PROD)document.getElementById('envtag').innerHTML=`<span class="envtag">${esc(ENV.name.toUpperCase())}</span>`;
   if(!ENV||!ENV.firebase||!ENV.firebase.apiKey||ENV.firebase.apiKey.startsWith('REPLACE')){phase='noconfig';render();return}
   const cfg={...ENV.firebase};
   // Sign in through this site's own /__/auth handler (Firebase Hosting) so redirects work in Safari/iOS PWAs
@@ -738,7 +674,6 @@ window.addEventListener('offline',()=>{if(phase!=='ready')render();else if(tab==
   const app=initializeApp(cfg);
   auth=getAuth(app);
   db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
-  legacy=await loadLegacy();
   render();
   getRedirectResult(auth).catch(e=>toast('Sign-in failed: '+(e.code||e.message)));
   onAuthStateChanged(auth,u=>{

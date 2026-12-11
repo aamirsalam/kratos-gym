@@ -1,12 +1,12 @@
 name: Deploy
 
-# dev  -> TEST environment (ClassHQ's own Firebase test project)
-# main -> PROD environment (ClassHQ's own Firebase project)
+# dev  -> TEST environment (Kratos Gym's own Firebase test project)
+# main -> PROD environment (Kratos Gym's own Firebase project)
 on:
   push:
     branches: [dev, main]
   pull_request:
-    branches: [main]
+    branches: [dev, main]
   workflow_dispatch:
 
 concurrency:
@@ -31,12 +31,18 @@ jobs:
       - name: Syntax check
         run: |
           python -c "import json; json.load(open('firebase.json')); json.load(open('public/manifest.json'))"
-          for f in public/app.js public/backup.js; do cp "$f" "/tmp/$(basename "$f" .js).mjs"; node --check "/tmp/$(basename "$f" .js).mjs"; done
+          for f in public/app.js public/backup.js public/billing.js; do cp "$f" "/tmp/$(basename "$f" .js).mjs"; node --check "/tmp/$(basename "$f" .js).mjs"; done
           node --check public/boot.js && node --check public/sw.js
-      - name: Backup restore tests
-        run: node --test tests/backup.test.mjs
+      - name: Unit tests (billing, backup restore, branding)
+        run: node --test tests/*.test.mjs
       - name: End-to-end tests
         run: python tests/e2e.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Firestore rules tests (local emulator, no real project)
+        run: npx --yes firebase-tools@13 emulators:exec --only firestore --project demo-kratos "node --test tests/rules.emu.mjs"
 
   deploy:
     needs: test
@@ -54,7 +60,7 @@ jobs:
         env:
           SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
-          PROJECT=$(node -e "globalThis.window={};require('./env/'+process.env.TARGET+'.js');process.stdout.write(window.CLASSHQ_ENV.firebase.projectId)")
+          PROJECT=$(node -e "globalThis.window={};require('./env/'+process.env.TARGET+'.js');process.stdout.write(window.KRATOS_ENV.firebase.projectId)")
           if [ -z "$SA" ] || [ "$PROJECT" = "REPLACE_ME" ]; then
             echo "::warning::$TARGET is not set up yet (missing FIREBASE_SERVICE_ACCOUNT secret or env/$TARGET.js config) — skipping deploy"
             echo "ready=false" >> "$GITHUB_OUTPUT"; exit 0

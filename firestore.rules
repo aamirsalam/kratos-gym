@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Access control for ClassHQ.
+// Access control for Kratos Gym.
 // Who can use the app is NOT hard-coded here. It is the `emails` array in the document
 //   access/allowlist
 // which you edit in the Firebase console (Firestore → access → allowlist). Each environment
@@ -21,10 +21,52 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    function str(d, k, max) {
+      return !(k in d) || (d[k] is string && d[k].size() <= max);
+    }
+    function dateOrNull(d, k) {
+      return !(k in d) || d[k] == null || (d[k] is string && d[k].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'));
+    }
+    // Same fields and limits as sanitizeBackup in public/backup.js, so a buggy client cannot store junk.
+    function validMember(d) {
+      return d.keys().hasOnly(['name', 'phone', 'joined', 'planId', 'paidUntil', 'active', 'notes', 'left'])
+        && d.name is string && d.name.size() <= 100
+        && str(d, 'phone', 20) && str(d, 'notes', 500) && str(d, 'planId', 40)
+        && dateOrNull(d, 'joined') && dateOrNull(d, 'paidUntil') && dateOrNull(d, 'left')
+        && (!('active' in d) || d.active is bool);
+    }
+    function validPayment(d) {
+      return d.keys().hasOnly(['memberId', 'kind', 'planId', 'amount', 'date', 'mode', 'coverStart', 'coverEnd', 'prevPaidUntil'])
+        && d.memberId is string && d.kind in ['join', 'plan']
+        && d.amount is number && d.amount >= 0 && d.amount <= 10000000
+        && dateOrNull(d, 'date') && d.date != null
+        && str(d, 'planId', 40) && str(d, 'mode', 30)
+        && dateOrNull(d, 'coverStart') && dateOrNull(d, 'coverEnd') && dateOrNull(d, 'prevPaidUntil');
+    }
+
     match /studios/{studio} {
       allow read, write: if allowed();
-      match /{document=**} {
-        allow read, write: if allowed();
+      match /members/{id} {
+        allow read, delete: if allowed();
+        allow create, update: if allowed() && validMember(request.resource.data);
+      }
+      match /payments/{id} {
+        allow read, delete: if allowed();
+        allow create, update: if allowed() && validPayment(request.resource.data);
+      }
+      // Public join page (join.html): anyone holding the current QR key may add a request, nobody but
+      // the owner may read or delete one, and nobody may change one. "Make a new code" in the app
+      // replaces joinKey, so an old printed QR code stops working.
+      match /joinRequests/{id} {
+        allow read, delete: if allowed();
+        allow create: if request.resource.data.keys().hasOnly(['name', 'phone', 'consent', 'key', 'createdAt'])
+          && request.resource.data.keys().hasAll(['name', 'phone', 'consent', 'key', 'createdAt'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 100
+          && request.resource.data.phone is string && request.resource.data.phone.size() <= 20
+          && request.resource.data.consent == true
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.key is string && request.resource.data.key.size() == 24
+          && request.resource.data.key == get(/databases/$(database)/documents/studios/$(studio)).data.joinKey;
       }
     }
   }

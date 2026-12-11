@@ -1,8 +1,8 @@
-// ClassHQ service worker — makes the app open offline.
+// Kratos Gym service worker — makes the app open offline.
 // __BUILD__ is replaced with the commit SHA by the deploy workflow, so every deploy gets a fresh cache.
-const CACHE = 'classhq-__BUILD__';
+const CACHE = 'kratos-__BUILD__';
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
-const FILES = ['./', './index.html', './app.js', './backup.js', './boot.js', './config.js', './manifest.json', './icon-192.png', './icon-512.png'];
+const FILES = ['./', './index.html', './app.js', './backup.js', './billing.js', './boot.js', './config.js', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './logo.svg', './qr.js'];
 const SDK_FILES = ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js'].map(f => SDK + f);
 
 self.addEventListener('install', e => {
@@ -25,6 +25,7 @@ self.addEventListener('fetch', e => {
 
   if (url.origin === location.origin) {
     if (url.pathname.startsWith('/__/')) return;           // Firebase Hosting reserved URLs (sign-in handler)
+    if (/\/join\.(html|js)$/.test(url.pathname)) return;   // public join page: always from the network, never cached
     // App files: network-first so updates arrive; cache fallback when offline.
     e.respondWith(
       fetch(req).then(res => {

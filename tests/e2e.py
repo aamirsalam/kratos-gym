@@ -1,17 +1,22 @@
-"""End-to-end tests for ClassHQ against a fake Firebase (no network, no real project).
+"""End-to-end tests for Kratos Gym against a fake Firebase (no network, no real project).
 
 Run:  pip install playwright && python -m playwright install chromium && python tests/e2e.py
 Exits non-zero if any check fails. Used by .github/workflows/deploy.yml before every deploy.
 """
-import asyncio, functools, json, os, shutil, sys, tempfile, threading, re
+import asyncio, datetime as dt, functools, json, os, shutil, sys, tempfile, threading
+from urllib.parse import unquote
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from playwright.async_api import async_playwright
+sys.stdout.reconfigure(encoding='utf-8')  # names and ₹ in failure output
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SITE = tempfile.mkdtemp(prefix='classhq-site-')
+SITE = tempfile.mkdtemp(prefix='kratos-site-')
 shutil.copytree(os.path.join(ROOT, 'public'), SITE, dirs_exist_ok=True)
+# A theme accent different from the default CSS proves the theme is read from the env config.
+TEST_ACCENT = '#C81D35'
 with open(os.path.join(SITE, 'config.js'), 'w') as f:
-    f.write("window.CLASSHQ_ENV={name:'test',firebase:{apiKey:'fake',authDomain:'fake',projectId:'fake',appId:'fake'}};")
+    f.write("window.KRATOS_ENV={name:'test',firebase:{apiKey:'fake',authDomain:'fake',projectId:'fake',appId:'fake'},"
+            f"theme:{{name:'Kratos Gym',accent:'{TEST_ACCENT}',accentDark:'#A61B2E',accentText:'#FF6B7D',logoText:'KRATOS'}}}};")
 FAKE = {n: open(os.path.join(ROOT, 'tests', 'fake', n)).read() for n in os.listdir(os.path.join(ROOT, 'tests', 'fake'))}
 
 _HDR = {h['key']: h['value'] for r in json.load(open(os.path.join(ROOT, 'firebase.json')))['hosting']['headers']
@@ -21,7 +26,7 @@ class Quiet(SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
     def end_headers(self):
         # same Content-Security-Policy as production, so a blocked script fails the tests
-        if self.path.split('?')[0] in ('/', '/index.html') and 'Content-Security-Policy' in _HDR:
+        if self.path.split('?')[0] in ('/', '/index.html', '/join.html') and 'Content-Security-Policy' in _HDR:
             self.send_header('Content-Security-Policy', _HDR['Content-Security-Policy'])
         super().end_headers()
 srv = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=SITE))
@@ -39,7 +44,7 @@ def check(name, cond, extra=''):
 
 async def new_page(b, sw=False, mobile=False, **kw):
     ctx = await b.new_context(viewport={'width': 412 if mobile else 1100, 'height': 900},
-                              service_workers='allow' if sw else 'block', **kw)
+                              service_workers='allow' if sw else 'block', accept_downloads=True, **kw)
     await ctx.route('https://www.gstatic.com/firebasejs/**', fake_sdk)
     pg = await ctx.new_page()
     pg.dialogs = []
@@ -52,68 +57,81 @@ async def new_page(b, sw=False, mobile=False, **kw):
     pg.on('console', lambda m: pg.errors.append(m.text) if m.type == 'error' and 'Content Security Policy' in m.text else None)
     return ctx, pg
 
-async def signed_in_with_sample(pg):
+async def sign_in(pg):
     await pg.goto(URL); await pg.wait_for_timeout(300)
     await pg.click('text=Sign in with Google'); await pg.wait_for_timeout(400)
+    await pg.evaluate("window.__opened=[];window.open=u=>{window.__opened.push(u)};0")
+
+async def signed_in_with_sample(pg):
+    await sign_in(pg)
     await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
-    await pg.evaluate("window.__opened=[];window.open=u=>{window.__opened.push(u)}")
 
 fs = lambda pg: pg.evaluate('JSON.parse(localStorage.fakefs||"{}")')
+members = lambda d: {k.split('/')[-1]: v for k, v in d.items() if '/members/' in k}
+payments = lambda d: {k.split('/')[-1]: v for k, v in d.items() if '/payments/' in k}
+def member_named(d, name):
+    return next((i, v) for i, v in members(d).items() if v['name'] == name)
+opened = lambda pg: pg.evaluate('window.__opened')
 
 async def core(b):
     ctx, pg = await new_page(b)
     await pg.goto(URL); await pg.wait_for_timeout(300)
     check('signed-out gate shown', await pg.locator('text=Sign in with Google').count() == 1)
+    check('gate says Kratos Gym', await pg.locator('text=Welcome to Kratos Gym').count() == 1)
     check('nav hidden before sign-in', not await pg.locator('nav').is_visible())
     check('TEST tag in header', (await pg.inner_text('#envtag')) == 'TEST')
+    check('title from theme', await pg.title() == 'Kratos Gym (test)', await pg.title())
+    acc = await pg.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()")
+    check('theme accent applied as CSS custom property', acc.lower() == TEST_ACCENT.lower(), acc)
+    meta = await pg.evaluate("document.querySelector('meta[name=theme-color]').content")
+    check('theme accent applied to meta theme-color', meta.lower() == TEST_ACCENT.lower(), meta)
+    check('logo text from theme', (await pg.inner_text('#brand')) == 'KRATOS')
     await pg.click('text=Sign in with Google'); await pg.wait_for_timeout(400)
-    check('empty account -> create batch', await pg.locator('text=Start by creating a batch').count() == 1)
+    check('empty account -> add first member', await pg.locator('text=Add your first member').count() == 1)
+    check('no attendance or batch screens', await pg.locator('nav button').count() == 3
+          and await pg.locator('nav >> text=Today').count() == 0 and await pg.locator('text=batch').count() == 0)
     await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
     d = await fs(pg)
-    check('sample data written to cloud', sum('/students/' in k for k in d) == 9 and 'studios/classhq' in d)
+    check('sample data written to studios/kratos', len(members(d)) == 9 and 'studios/kratos' in d)
+    check('settings hold the seeded plans', [(p['id'], p['price'], p['days'], p['joinFee']) for p in d['studios/kratos']['plans']]
+          == [('monthly', 1000, 30, 1000), ('quarterly', 3000, 90, 0)])
+    check('paidUntil stored on member documents', sum(bool(v.get('paidUntil')) for v in members(d).values()) == 8)
     ops0 = await pg.evaluate('window.__ops')
-    await pg.locator('.tile').first.click(); await pg.wait_for_timeout(200)
-    # layout guard: the filter bar must span the page (a CSS clash once squashed it)
-    w = await pg.evaluate("document.querySelector('main .bar').getBoundingClientRect().width")
-    check('layout: top bar spans the page', w > 600, f'width={w}')
-    check('one toggle = exactly 1 write', await pg.evaluate('window.__ops') - ops0 == 1)
-    await pg.click('nav >> text=Fees'); await pg.wait_for_timeout(200)
+    await pg.click('nav >> text=Members'); await pg.locator('#s-list .item').first.click()
+    await pg.click('[data-act=member-edit]'); await pg.fill('textarea[name=notes]', 'morning batch'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    check('one edit = exactly 1 write', await pg.evaluate('window.__ops') - ops0 == 1, await pg.evaluate('window.__ops') - ops0)
+    await pg.click('nav >> text=To collect'); await pg.click('nav >> text=Settings'); await pg.wait_for_timeout(200)
     check('no write loop after snapshots', await pg.evaluate('window.__ops') - ops0 == 1)
-    await pg.reload(); await pg.wait_for_timeout(500); await pg.click('nav >> text=Students')
+    w = await pg.evaluate("document.querySelector('main .card').getBoundingClientRect().width")
+    check('layout: settings card spans the page', w > 600, f'width={w}')
+    await pg.reload(); await pg.wait_for_timeout(500); await pg.click('nav >> text=Members')
     check('data persists after reload', await pg.locator('#s-list .item').count() == 9)
-    bid = next(v['batchId'] for k, v in (await fs(pg)).items() if '/students/' in k)
-    await pg.evaluate(f"window.__fakeRemote('studios/classhq/students/zzremote',{{name:'Remote Riya',phone:'',batchId:'{bid}',fee:1000,joined:'2026-01-01',notes:'',active:true}})")
+    check('wording: members, not the old word', await pg.locator('text=9 members').count() == 1)
+    await pg.evaluate("window.__fakeRemote('studios/kratos/members/zzremote',{name:'Remote Riya',phone:'',joined:'2026-01-01',planId:'monthly',paidUntil:null,notes:'',active:true})")
     await pg.wait_for_timeout(200)
     check('remote change appears live', await pg.locator('text=Remote Riya').count() == 1)
-    # search keeps the same input element (Android keyboards) and filters
     inp = await pg.evaluate_handle("document.getElementById('s-search')")
     await pg.type('#s-search', 'Rem', delay=30)
-    same = await pg.evaluate("i=>i===document.getElementById('s-search')", inp)
-    check('search: input not rebuilt while typing', same)
+    check('search: input not rebuilt while typing', await pg.evaluate("i=>i===document.getElementById('s-search')", inp))
     check('search: filters list', await pg.locator('#s-list .item').count() == 1)
-    await pg.fill('#s-search', '')
-    await pg.dispatch_event('#s-search', 'input')
-    # edit while a remote update arrives
-    await pg.locator('#s-list .item').first.click(); await pg.click('[data-act=student-edit]'); await pg.wait_for_timeout(100)
-    await pg.evaluate(f"window.__fakeRemote('studios/classhq/students/zzremote2',{{name:'Another',phone:'',batchId:'{bid}',fee:1000,joined:'2026-01-01',notes:'',active:true}})")
+    await pg.fill('#s-search', ''); await pg.dispatch_event('#s-search', 'input')
+    await pg.locator('#s-list .item').first.click(); await pg.click('[data-act=member-edit]'); await pg.wait_for_timeout(100)
+    await pg.evaluate("window.__fakeRemote('studios/kratos/members/zzremote2',{name:'Another',phone:'',joined:'2026-01-01',planId:'monthly',paidUntil:null,notes:'',active:true})")
     await pg.fill('textarea[name=notes]', 'edited during sync'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
-    check('edit during remote update saved', any(v.get('notes') == 'edited during sync' for k, v in (await fs(pg)).items() if '/students/' in k))
-    # delete prompt wording
-    await pg.click('[data-act=student-edit]'); pg.dialogs.clear()
+    check('edit during remote update saved', any(v.get('notes') == 'edited during sync' for v in members(await fs(pg)).values()))
+    await pg.click('[data-act=member-edit]')
     await pg.evaluate("window.__realConfirm=window.confirm;window.confirm=m=>{window.__lastConfirm=m;return false}")
-    await pg.click('[data-act=student-delete]')
+    await pg.click('[data-act=member-delete]')
     check('delete prompt says "Mark as left"', 'Mark as left' in (await pg.evaluate('window.__lastConfirm||""')))
     await pg.keyboard.press('Escape')
     await pg.evaluate("window.confirm=window.__realConfirm")
-    # settings
     await pg.click('nav >> text=Settings')
-    await pg.fill('#set-msg', 'Hi {name} {amount}'); await pg.dispatch_event('#set-msg', 'change'); await pg.wait_for_timeout(100)
-    check('reminder template synced', (await fs(pg))['studios/classhq'].get('waTemplate') == 'Hi {name} {amount}')
-    await pg.fill('#set-receipt', 'Got {amount} for {month}'); await pg.dispatch_event('#set-receipt', 'change'); await pg.wait_for_timeout(100)
-    check('receipt template synced', (await fs(pg))['studios/classhq'].get('receiptTemplate') == 'Got {amount} for {month}')
-    # erase
+    await pg.fill('#set-msg', 'Hi {name}, {amount} due, ends {expiry}'); await pg.dispatch_event('#set-msg', 'change'); await pg.wait_for_timeout(100)
+    check('reminder template synced', (await fs(pg))['studios/kratos'].get('waTemplate') == 'Hi {name}, {amount} due, ends {expiry}')
+    await pg.fill('#set-receipt', 'Got {amount}, until {expiry}'); await pg.dispatch_event('#set-receipt', 'change'); await pg.wait_for_timeout(100)
+    check('receipt template synced', (await fs(pg))['studios/kratos'].get('receiptTemplate') == 'Got {amount}, until {expiry}')
     await pg.click('text=Advanced'); await pg.click('text=Erase all data'); await pg.wait_for_timeout(300)
-    check('erase deletes cloud docs', not any('/students/' in k for k in await fs(pg)))
+    check('erase deletes cloud docs', not members(await fs(pg)))
     await pg.click('nav >> text=Settings'); await pg.click('text=Sign out'); await pg.wait_for_timeout(500)
     check('sign out -> gate', await pg.locator('text=Sign in with Google').count() == 1)
     await pg.evaluate("localStorage.setItem('fake-deny','1');localStorage.setItem('fake-email','stranger@gmail.com')")
@@ -122,99 +140,155 @@ async def core(b):
     check('no JS errors (core)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
-async def features(b):
+async def collect(b):
+    # Sample data is built relative to today: Divya +1, Vikram +2, Neha +3 days left, Rahul ends today,
+    # Sana 1 day and Karan (no phone) 12 days overdue, Imran never paid, Arjun and Pooja active.
     ctx, pg = await new_page(b)
+    await pg.clock.install(time='2026-01-30T10:00:00')
     await signed_in_with_sample(pg)
-    # --- no class day
-    await pg.click('nav >> text=Today')
-    if await pg.locator('[data-act=clear-day]').count():
-        await pg.click('[data-act=clear-day]'); await pg.wait_for_timeout(150)
-    await pg.click('[data-act=no-class]'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
-    check('no class: Today shows it', await pg.locator('text=No class — Holiday').count() == 1)
-    d = await fs(pg)
-    check('no class: stored as off day', any(v.get('off') for k, v in d.items() if '/attendance/' in k))
-    await pg.click('nav >> text=History'); await pg.wait_for_timeout(150)
-    check('no class: History shows chip', await pg.locator('.chip >> text=No class').count() >= 1)
-    await pg.click('nav >> text=Today'); await pg.click('[data-act=class-on]'); await pg.wait_for_timeout(150)
-    check('no class: undo restores tiles', await pg.locator('.tile').count() > 0)
-    # --- receipt after Mark paid, phone with leading 0
-    d = await fs(pg)
-    sid = next(k.split('/')[-1] for k, v in d.items() if '/students/' in k and v.get('phone'))
-    await pg.evaluate(f"""(()=>{{const k='studios/classhq/students/{sid}';const v=JSON.parse(localStorage.fakefs)[k];v.phone='09876500001';window.__fakeRemote(k,v)}})()""")
-    await pg.wait_for_timeout(200)
-    await pg.click('nav >> text=Fees'); await pg.wait_for_timeout(150)
-    nm = d[f'studios/classhq/students/{sid}']['name']
-    row = pg.locator('.item', has=pg.locator(f'text={nm}')).first
-    if await row.locator('[data-act=pay]').count() == 0:   # make sure this student owes this month
-        p = next((k for k, v in d.items() if '/payments/' in k and v['studentId'] == sid and v['month'] == await pg.evaluate("document.getElementById('f-month').value")), None)
-        if p: await pg.evaluate(f"window.__fakeRemote('{p}',null)"); await pg.wait_for_timeout(200)
-    await row.locator('[data-act=remind]').click(); await pg.wait_for_timeout(100)
-    opened = await pg.evaluate('window.__opened')
-    check('remind: 0-prefixed phone -> +91 number', bool(opened) and 'wa.me/919876500001' in opened[-1], opened[-1:] )
-    await row.locator('[data-act=pay]').click(); await pg.wait_for_timeout(100)
-    check('receipt checkbox offered, unticked by default', await pg.locator('dialog input[name=receipt]').count() == 1 and not await pg.locator('dialog input[name=receipt]').is_checked())
+    names = lambda sel: pg.locator(f'{sel} + .list .item .link').all_inner_texts()
+    check('Expiring in 3 days list', await names('#l-soon') == ['Divya Nair', 'Vikram Rao', 'Neha Kulkarni'], await names('#l-soon'))
+    check('Expires today list', await names('#l-today') == ['Rahul Menon'], await names('#l-today'))
+    check('Expired list', await names('#l-expired') == ['Sana Qureshi', 'Karan Gill'], await names('#l-expired'))
+    check('Not paid yet list', await names('#l-new') == ['Imran Khan'], await names('#l-new'))
+    check('active members are not listed', await pg.locator('main .link', has_text='Arjun Shetty').count() == 0)
+    check('expired rows show days overdue', await pg.locator('text=12 days overdue').count() == 1 and await pg.locator('text=1 day overdue').count() == 1)
+    check('expiring rows show days left', await pg.locator('text=3 days left').count() == 1)
+    check('sample paidUntil matches the spec maths', member_named(await fs(pg), 'Rahul Menon')[1]['paidUntil'] == '2026-01-30')
+    # reminder queue: one chat at a time
+    check('reminder count leaves out members without a phone', 'Send reminders (5)' in await pg.inner_text('[data-act=remind-all]') and await pg.locator('main >> text=1 member without a phone number').count() == 1)
+    await pg.click('[data-act=remind-all]'); await pg.wait_for_timeout(100)
+    check('queue: starts at 1 of 5 with the most urgent', (await pg.inner_text('#q-pos')) == '1 of 5' and (await pg.inner_text('#q-name')) == 'Rahul Menon')
+    check('queue: nothing opened before tapping', await opened(pg) == [])
+    await pg.click('[data-act=q-open]'); await pg.wait_for_timeout(100)
+    o = await opened(pg); msg = unquote(o[-1]) if o else ''
+    check('queue: opens exactly one WhatsApp chat', len(o) == 1 and o[0].startswith('https://wa.me/919876500004?text='), o)
+    check('queue: template variables filled', 'Hi Rahul Menon' in msg and '₹1,000' in msg and '30 Jan 2026' in msg and '{' not in msg, msg)
+    await pg.click('[data-act=q-next]'); await pg.wait_for_timeout(100)
+    check('queue: Next moves on without opening', (await pg.inner_text('#q-name')) == 'Divya Nair' and len(await opened(pg)) == 1)
+    await pg.click('[data-act=q-next]')                      # Skip Divya
+    for _ in range(3):                                     # Vikram, Neha, Sana
+        await pg.click('[data-act=q-open]'); await pg.click('[data-act=q-next]'); await pg.wait_for_timeout(50)
+    await pg.wait_for_timeout(100)
+    check('queue: summary at the end', await pg.locator('dialog >> text=4 chats opened, 1 skipped').count() == 1)
+    check('queue: 4 chats opened in total', len(await opened(pg)) == 4)
+    await pg.click('dialog [data-act=dlg-close]')
+    # date rollover while the app stays open: Rahul moves from "today" to "expired", Divya to "today"
+    await pg.clock.set_system_time('2026-01-31T09:00:00')
+    await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await pg.wait_for_timeout(200)
+    check('date rollover moves members between lists', await names('#l-expired') == ['Rahul Menon', 'Sana Qureshi', 'Karan Gill'] and await names('#l-today') == ['Divya Nair'])
+    check('no JS errors (collect)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
+async def billing(b):
+    ctx, pg = await new_page(b)
+    await pg.clock.install(time='2026-01-01T10:00:00')
+    await sign_in(pg)
+    await pg.click('main [data-act=member-new]'); await pg.fill('input[name=name]', 'Test Member'); await pg.fill('input[name=phone]', '98765 11111')
+    await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    mid, m = member_named(await fs(pg), 'Test Member')
+    check('new member saved with plan and no paidUntil', m['planId'] == 'monthly' and m['paidUntil'] is None and m['joined'] == '2026-01-01')
+    await pg.click('nav >> text=Members'); await pg.click(f"[data-act=open-member][data-id='{mid}']"); await pg.click('main [data-act=pay]')
+    check('payment: amount and joining fee prefilled', await pg.input_value('#pay-amount') == '1000' and await pg.input_value('#pay-join') == '1000')
+    check('payment: shows new paid-until before saving', (await pg.inner_text('#pay-until')) == '30 Jan 2026')
+    check('receipt checkbox offered, unticked', not await pg.locator('dialog input[name=receipt]').is_checked())
+    await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    d = await fs(pg); ps = [p for p in payments(d).values() if p['memberId'] == mid]
+    check('Monthly first payment -> two records (1000 + 1000)', sorted((p['kind'], p['amount']) for p in ps) == [('join', 1000), ('plan', 1000)], ps)
+    check('paidUntil 2026-01-30 on the member', members(d)[mid]['paidUntil'] == '2026-01-30')
+    # early renewal on 2026-01-25
+    await pg.clock.set_system_time('2026-01-25T10:00:00')
+    await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await pg.wait_for_timeout(200)
+    await pg.click('main [data-act=pay]')
+    check('second payment: no joining fee field', await pg.locator('#pay-join').count() == 0)
+    check('early renewal preview -> 1 Mar 2026', (await pg.inner_text('#pay-until')) == '1 Mar 2026')
+    # late payment date restarts at the payment date
+    await pg.fill('#pay-date', '2026-04-10'); await pg.dispatch_event('#pay-date', 'input')
+    check('late renewal preview restarts at payment date', (await pg.inner_text('#pay-until')) == '9 May 2026' and '10 Apr 2026' in await pg.inner_text('#pay-summary'))
+    await pg.fill('#pay-date', '2026-01-25'); await pg.dispatch_event('#pay-date', 'input')
+    await pg.select_option('#pay-plan', 'quarterly')
+    check('switching plan refills the amount', await pg.input_value('#pay-amount') == '3000')
+    check('Quarterly preview -> 90 days', (await pg.inner_text('#pay-until')) == '30 Apr 2026')
+    await pg.select_option('#pay-plan', 'monthly')
     await pg.check('dialog input[name=receipt]')
     await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
-    opened = await pg.evaluate('window.__opened')
-    check('receipt opens WhatsApp with message', bool(opened) and 'Received' in __import__('urllib.parse').parse.unquote(opened[-1]))
-    check('resend receipt link shown', await pg.locator('[data-act=receipt]').count() >= 1)
-    # --- income
-    await pg.click('text=Money received in'); await pg.wait_for_timeout(150)
-    check('income card shown', await pg.locator('text=Money received').count() >= 1 and await pg.locator('text=Financial year').count() == 1)
-    check('income: 12 month bars', await pg.locator('.barc').count() == 12)
-    # bar heights must match the amounts (the tallest bars were once all squashed to the same height)
-    bars = await pg.evaluate("[...document.querySelectorAll('.barc')].map(b=>[+b.title.split('₹')[1].replace(/,/g,''),b.querySelector('.ibar').getBoundingClientRect().height])")
-    top = max(bars)
-    check('income: bar heights match amounts', len({v for v, _ in bars if v}) > 1 and all(abs(h / top[1] - v / top[0]) < .03 for v, h in bars if v), bars)
-    w = await pg.evaluate("document.querySelector('main .bar').getBoundingClientRect().width")
-    check('layout: reports month bar not squashed', w > 300, f'width={w}')
-    async with pg.expect_download() as dl: await pg.click('[data-act=csv-pay]')
-    check('payments CSV downloads', (await dl.value).suggested_filename == 'classhq-payments.csv')
-    # --- batch move keeps history
+    d = await fs(pg); ps = [p for p in payments(d).values() if p['memberId'] == mid]
+    check('second payment -> one record', len(ps) == 3 and members(d)[mid]['paidUntil'] == '2026-03-01')
+    o = await opened(pg)
+    check('receipt opens WhatsApp with paid-until', bool(o) and 'Received' in unquote(o[-1]) and '1 Mar 2026' in unquote(o[-1]), o[-1:])
+    check('only the latest payment and the joining fee can be undone', await pg.locator('[data-act=pay-undo]').count() == 2)
+    await pg.locator('[data-act=pay-undo]').first.click(); await pg.wait_for_timeout(200)
     d = await fs(pg)
-    batches = {k.split('/')[-1]: v['name'] for k, v in d.items() if '/batches/' in k}
-    att = {k.split('/')[-1]: v for k, v in d.items() if '/attendance/' in k and not v.get('off')}
-    mover = None
-    for k, v in sorted(att.items()):
-        if v['present'] and k.split('|')[0] < await pg.evaluate('new Date().toISOString().slice(0,10)'):
-            mover, past_date, old_b = v['present'][0], k.split('|')[0], k.split('|')[1]; break
-    new_b = next(b for b in batches if b != old_b)
-    await pg.click('nav >> text=Students'); await pg.click(f"[data-act=open-student][data-id='{mover}']"); await pg.click('[data-act=student-edit]')
-    await pg.select_option('select[name=batchId]', new_b); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
-    mv = (await fs(pg))[f'studios/classhq/students/{mover}']
-    check('batch move recorded', mv['batchId'] == new_b and mv.get('prevBatches', [{}])[0].get('batchId') == old_b)
-    await pg.click('nav >> text=Today'); await pg.fill('#t-date', past_date); await pg.dispatch_event('#t-date', 'change')
-    await pg.select_option('#t-batch', old_b); await pg.wait_for_timeout(150)
-    mname = mv['name']
-    in_old = await pg.locator(f'.tile .nm >> text={mname}').count()
-    await pg.select_option('#t-batch', new_b); await pg.wait_for_timeout(150)
-    in_new = await pg.locator(f'.tile .nm >> text={mname}').count()
-    check('batch move: past class keeps old batch', in_old == 1 and in_new == 0, f'old={in_old} new={in_new}')
-    # --- safe sign-out while offline
-    await ctx.set_offline(True)
-    await pg.click('nav >> text=Settings'); pg.dialogs.clear(); await pg.click('text=Sign out'); await pg.wait_for_timeout(300)
-    check('offline sign-out blocked', any('offline' in m for m in pg.dialogs) and await pg.locator('nav').is_visible())
-    await ctx.set_offline(False)
-    check('no JS errors (features)', not pg.errors, pg.errors[:2])
+    check('undo restores the previous paidUntil', members(d)[mid]['paidUntil'] == '2026-01-30' and len([p for p in payments(d).values() if p['memberId'] == mid]) == 2)
+    # Quarterly member: no joining fee record
+    await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.fill('input[name=name]', 'Quarter Q')
+    await pg.select_option('select[name=planId]', 'quarterly'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    qid, _ = member_named(await fs(pg), 'Quarter Q')
+    await pg.click(f"[data-act=open-member][data-id='{qid}']"); await pg.click('main [data-act=pay]')
+    check('Quarterly: joining fee prefilled as 0', await pg.input_value('#pay-join') == '0')
+    await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    d = await fs(pg); qp = [p for p in payments(d).values() if p['memberId'] == qid]
+    check('Quarterly -> one record, 90 days', len(qp) == 1 and qp[0]['kind'] == 'plan' and members(d)[qid]['paidUntil'] == '2026-04-24', qp)
+    # existing member who paid before the app
+    await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.fill('input[name=name]', 'Old Timer')
+    await pg.fill('input[name=paidUntil]', '2026-02-05'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    check('typed-in paid-until saved', member_named(await fs(pg), 'Old Timer')[1]['paidUntil'] == '2026-02-05')
+    # plan edited in settings -> new price used in the payment dialog
+    await pg.click('nav >> text=Settings'); await pg.click("[data-act=plan-edit][data-id='monthly']")
+    await pg.fill('input[name=price]', '1200'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    check('plan edit synced to settings', (await fs(pg))['studios/kratos']['plans'][0]['price'] == 1200)
+    await pg.click('nav >> text=Members'); await pg.click(f"[data-act=open-member][data-id='{mid}']"); await pg.click('main [data-act=pay]')
+    check('payment dialog uses the edited price', await pg.input_value('#pay-amount') == '1200')
+    await pg.keyboard.press('Escape')
+    # member whose plan no longer exists falls back to the first plan
+    v = members(await fs(pg))[mid]; v['planId'] = 'gone'
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos/members/{mid}',{json.dumps(v)})"); await pg.wait_for_timeout(200)
+    await pg.click('main [data-act=pay]')
+    check('missing plan falls back to the first plan', await pg.evaluate("document.getElementById('pay-plan').value") == 'monthly')
+    await pg.keyboard.press('Escape')
+    # a ₹0 payment asks first (tests accept every dialog, so it still saves)
+    await pg.click('main [data-act=pay]'); await pg.fill('#pay-amount', '0'); n0 = len(pg.dialogs)
+    await pg.click('dialog >> text=Save payment'); await pg.wait_for_timeout(150)
+    check('a zero payment asks before saving', any('Save a payment of ₹0' in m for m in pg.dialogs[n0:]), pg.dialogs[n0:])
+    # two devices offline both extended from the same paidUntil: the app moves the second cover period
+    pays = [(k, v) for k, v in payments(await fs(pg)).items() if v['memberId'] == mid and v['kind'] == 'plan']
+    k, last = max(pays, key=lambda kv: kv[1]['coverEnd'])
+    dup = dict(last); await pg.evaluate(f"window.__fakeRemote('studios/kratos/payments/zzdup',{json.dumps(dup)})"); await pg.wait_for_timeout(300)
+    span = (dt.date.fromisoformat(last['coverEnd']) - dt.date.fromisoformat(last['coverStart'])).days + 1
+    want = (dt.date.fromisoformat(last['coverEnd']) + dt.timedelta(days=span)).isoformat()
+    after = members(await fs(pg))[mid]['paidUntil']
+    check('offline double payment: both months count after sync', after == want, f'{after} != {want}')
+    await pg.click('nav >> text=Settings'); await pg.click('text=Reports & income')
+    async with pg.expect_download() as dl: await pg.click('[data-act=csv-pay]')
+    check('payments CSV downloads', (await dl.value).suggested_filename == 'kratos-payments.csv')
+    async with pg.expect_download() as dl: await pg.click('[data-act=csv-members]')
+    check('members CSV downloads', (await dl.value).suggested_filename == 'kratos-members.csv')
+    # names typed as formulas must not run in Excel; emoji names keep readable initials
+    for i, nm in (('evil', '=1+1'), ('emo', '🏋️ Ravi')):
+        await pg.evaluate(f"window.__fakeRemote('studios/kratos/members/{i}',{json.dumps({'name': nm, 'phone': '', 'joined': '2026-01-01', 'planId': 'monthly', 'paidUntil': None, 'notes': '', 'active': True})})")
+    await pg.wait_for_timeout(200)
+    async with pg.expect_download() as dl: await pg.click('[data-act=csv-members]')
+    text = open(await (await dl.value).path(), encoding='utf-8-sig').read()
+    check('CSV escapes a name that looks like a formula', "\n'=1+1," in text and '\n=1+1' not in text)
+    await pg.click('nav >> text=Members')
+    check('emoji name gets letter initials', 'R' == (await pg.locator('main .item', has_text='Ravi').locator('.av').inner_text()))
+    n_all = await pg.locator('main .item').count()
+    await pg.fill('#s-search', 'zzzz'); await pg.wait_for_timeout(100)
+    await pg.click('main [data-act=search-clear]'); await pg.wait_for_timeout(100)
+    sv, ni = await pg.input_value('#s-search'), await pg.locator('main .item').count()
+    check('Clear search brings the list back', sv == '' and ni == n_all > 0, (sv, ni, n_all))
+    await pg.click('nav >> text=Settings'); await pg.click('text=Reports & income')
+    check('income: 12 month bars', await pg.locator('.barc').count() == 12)
+    check('no JS errors (billing)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
 async def resilience(b):
-    # date rollover while the app stays open
-    ctx, pg = await new_page(b, mobile=True)
-    await pg.clock.install(time='2026-11-12T10:00:00')
-    await signed_in_with_sample(pg)
-    before = await pg.input_value('#t-date')
-    await pg.clock.set_system_time('2026-11-13T09:00:00')
-    await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await pg.wait_for_timeout(200)
-    after = await pg.input_value('#t-date')
-    check('date rolls over when app reopens', before == '2026-11-12' and after == '2026-11-13', f'{before}->{after}')
-    await ctx.close()
     # first open offline with empty cache must not look like an empty account
     ctx, pg = await new_page(b)
     await pg.goto(URL)
-    await pg.evaluate("localStorage.setItem('fakefs',JSON.stringify({'studios/classhq/students/x':{name:'X',batchId:'b',active:true}}));localStorage.setItem('fake-user',JSON.stringify({email:'a@b.c'}));localStorage.setItem('fake-offline','1');localStorage.setItem('fake-empty-cache','1')")
+    await pg.evaluate("localStorage.setItem('fakefs',JSON.stringify({'studios/kratos/members/x':{name:'X',planId:'monthly',active:true}}));localStorage.setItem('fake-user',JSON.stringify({email:'a@b.c'}));localStorage.setItem('fake-offline','1');localStorage.setItem('fake-empty-cache','1')")
     await pg.reload(); await pg.wait_for_timeout(500)
-    check('offline + empty cache: no fake empty app', await pg.locator('text=Start by creating a batch').count() == 0 and await pg.locator('text=Loading your data').count() == 1)
+    check('offline + empty cache: no fake empty app', await pg.locator('text=Add your first member').count() == 0 and await pg.locator('text=Loading your data').count() == 1)
     await ctx.set_offline(True); await pg.wait_for_timeout(200)
     check("offline + empty cache: says you're offline", await pg.locator("text=You're offline").count() == 1)
     await ctx.close()
@@ -223,102 +297,206 @@ async def resilience(b):
     await pg.goto(URL)
     await pg.evaluate("localStorage.setItem('fake-user',JSON.stringify({email:'a@b.c'}));localStorage.setItem('fake-fail-once','1')")
     await pg.reload(); await pg.wait_for_timeout(6500)
-    check('sync retries after an error', await pg.locator('text=Start by creating a batch').count() == 1)
+    check('sync retries after an error', await pg.locator('text=Add your first member').count() == 1)
+    await ctx.close()
+    # safe sign-out while offline
+    ctx, pg = await new_page(b)
+    await signed_in_with_sample(pg)
+    await ctx.set_offline(True)
+    await pg.click('nav >> text=Settings'); pg.dialogs.clear(); await pg.click('text=Sign out'); await pg.wait_for_timeout(300)
+    check('offline sign-out blocked', any('offline' in m for m in pg.dialogs) and await pg.locator('nav').is_visible())
     await ctx.close()
 
 async def offline_sw(b):
     ctx, pg = await new_page(b, sw=True, mobile=True)
-    await pg.goto(URL); await pg.wait_for_timeout(300)
-    await pg.click('text=Sign in with Google'); await pg.wait_for_timeout(300)
-    await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
+    await signed_in_with_sample(pg)
     await pg.evaluate('navigator.serviceWorker.ready'); await pg.wait_for_timeout(800)
     await ctx.set_offline(True); await pg.reload(); await pg.wait_for_timeout(800)
-    check('opens offline with data (service worker)', await pg.locator('.tile').count() > 0)
+    check('opens offline with data (service worker)', await pg.locator('main .list .item').count() > 0)
     await ctx.close()
 
 async def tabbar(b):
     ctx, pg = await new_page(b, mobile=True, has_touch=False)
     await signed_in_with_sample(pg)
-    await pg.click('nav >> text=Fees'); await pg.wait_for_timeout(700)
+    await pg.click('nav >> text=Settings'); await pg.wait_for_timeout(700)
     off = await pg.evaluate("(()=>{const p=document.querySelector('.navpill').getBoundingClientRect(),b=document.querySelector('nav button.on').getBoundingClientRect();return Math.abs(p.left-b.left)+Math.abs(p.width-b.width)})()")
     check('tab bar: highlight lines up with active tab', off < 3, f'offset={off}')
-    # drag from Fees to Today along the bar
-    fb = await pg.locator('nav button[data-id=fees]').bounding_box(); tb = await pg.locator('nav button[data-id=today]').bounding_box()
+    check('tab bar: active tab marked for screen readers', await pg.evaluate("document.querySelector('nav button[aria-current=page]').dataset.id") == 'settings')
+    fb = await pg.locator('nav button[data-id=settings]').bounding_box(); tb = await pg.locator('nav button[data-id=collect]').bounding_box()
     y = fb['y'] + fb['height'] / 2
     await pg.mouse.move(fb['x'] + fb['width'] / 2, y); await pg.mouse.down()
     for i in range(1, 11):
         await pg.mouse.move(fb['x'] + fb['width'] / 2 + (tb['x'] - fb['x']) * i / 10, y); await pg.wait_for_timeout(16)
     await pg.mouse.up(); await pg.wait_for_timeout(700)
     on = await pg.evaluate("document.querySelector('nav button.on').dataset.id")
-    check('tab bar: drag to scrub switches tab', on == 'today', on)
-    check('tab bar: Today content shown after drag', await pg.locator('#t-date').count() == 1)
+    check('tab bar: drag to scrub switches tab', on == 'collect', on)
+    check('tab bar: To collect content shown after drag', await pg.locator('[data-act=remind-all]').count() == 1)
     await pg.wait_for_timeout(2600); await pg.evaluate("document.querySelector('#toast').classList.add('show')"); await pg.wait_for_timeout(350)
     gap = await pg.evaluate("document.querySelector('nav').getBoundingClientRect().top-document.querySelector('#toast').getBoundingClientRect().bottom")
     check('toast sits above the tab bar', gap > 0, f'gap={gap}')
     check('no JS errors (tab bar)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
-async def makeup(b):
-    ctx, pg = await new_page(b, mobile=True)
-    await signed_in_with_sample(pg)
-    # open the most recent marked class from History
-    await pg.click('nav >> text=History'); await pg.wait_for_timeout(150)
-    item = pg.locator('[data-act=open-class]', has=pg.locator('text=present')).first
-    await item.click(); await pg.wait_for_timeout(200)
-    date = await pg.input_value('#t-date'); bid = await pg.evaluate("document.getElementById('t-batch').value")
-    key = f'studios/classhq/attendance/{date}|{bid}'
-    # pick someone not present (or untap one), then mark as make-up
-    off = pg.locator('.tile:not(.on)')
-    if await off.count() == 0:
-        await pg.locator('.tile.on').first.click(); await pg.wait_for_timeout(150)
-    tile = pg.locator('.tile:not(.on)').first
-    sid = await tile.get_attribute('data-id')
-    await tile.locator('.tmenu').click(); await pg.wait_for_timeout(100)
-    await pg.fill('dialog input[name=note]', 'came with the other batch'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
-    doc = (await fs(pg)).get(key, {})
-    check('make-up: counted present on the missed class', sid in doc.get('present', []))
-    check('make-up: date + note stored', bool(doc.get('makeup', {}).get(sid, {}).get('on')) and doc['makeup'][sid].get('note') == 'came with the other batch')
-    check('make-up: tile shows label', 'Make-up' in await pg.locator(f'.tile[data-id="{sid}"] .st').inner_text())
-    await pg.click('nav >> text=History'); await pg.wait_for_timeout(150)
-    check('make-up: History lists it', await pg.locator('text=Make-up:').count() >= 1)
-    # untapping removes the make-up too
-    await pg.locator('[data-act=open-class]').first.click() if False else None
-    # Remove class deletes the record
-    await pg.click('nav >> text=Today'); await pg.fill('#t-date', date); await pg.dispatch_event('#t-date', 'change'); await pg.select_option('#t-batch', bid); await pg.wait_for_timeout(150)
-    await pg.click('[data-act=clear-day]'); await pg.wait_for_timeout(200)
-    check('Remove class deletes the record', key not in await fs(pg))
-    # unusual day: guard prompt, and untapping the only student removes the phantom class
-    d = await fs(pg)
-    days = d[f'studios/classhq/batches/{bid}']['days']
-    import datetime as dt
-    day = dt.date.fromisoformat(date)
-    while (day.isoweekday() % 7) in days or f'studios/classhq/attendance/{day}|{bid}' in d: day -= dt.timedelta(days=1)
-    await pg.fill('#t-date', day.isoformat()); await pg.dispatch_event('#t-date', 'change'); await pg.select_option('#t-batch', bid); await pg.wait_for_timeout(150)
-    pg.dialogs.clear(); await pg.locator('.tile').first.click(); await pg.wait_for_timeout(200)
-    check('unusual day: asks before creating a class', any("doesn't usually meet" in m for m in pg.dialogs))
-    await pg.locator('.tile').first.click(); await pg.wait_for_timeout(200)
-    check('unusual day: untapping last student removes the class', f'studios/classhq/attendance/{day}|{bid}' not in await fs(pg))
-    check('no JS errors (make-up)', not pg.errors, pg.errors[:2])
-    await ctx.close()
-
 async def restore_safety(b):
     ctx, pg = await new_page(b)
     await signed_in_with_sample(pg)
-    await pg.click('text=Settings'); await pg.wait_for_timeout(200)
-    bad = {'batches': [{'id': 'b1', 'name': 'B', 'days': [1], 'time': ''}],
-           'students': [{'id': '"><img src=x onerror=window.__pwned=1>', 'name': 'X', 'batchId': 'b1', 'fee': 1, 'joined': '2026-06-01', 'active': True}]}
+    await pg.click('nav >> text=Settings'); await pg.wait_for_timeout(200)
+    before = await fs(pg)
+    async with pg.expect_download() as dl: await pg.click('text=Download backup')
+    path = await (await dl.value).path()
+    backup = json.load(open(path, encoding='utf-8'))
+    check('backup filename', (await dl.value).suggested_filename.startswith('kratos-backup-'))
+    check('backup holds members, payments and plans', len(backup['members']) == 9 and backup['plans'][0]['id'] == 'monthly' and any(p.get('coverEnd') for p in backup['payments']))
+    await pg.click('text=Advanced')
+    await pg.click('text=Erase all data'); await pg.wait_for_timeout(300)
+    await pg.click('nav >> text=Settings'); await pg.click('text=Advanced')
+    await pg.set_input_files('#import-file', files=[{'name': 'b.json', 'mimeType': 'application/json', 'buffer': json.dumps(backup).encode()}])
+    await pg.wait_for_timeout(400)
+    after = await fs(pg)
+    check('restore brings back members with paidUntil', {k: v['paidUntil'] for k, v in members(after).items()} == {k: v['paidUntil'] for k, v in members(before).items()})
+    check('restore brings back payments with cover dates', {k: v.get('coverEnd') for k, v in payments(after).items()} == {k: v.get('coverEnd') for k, v in payments(before).items()})
+    bad = {'members': [{'id': '"><img src=x onerror=window.__pwned=1>', 'name': 'X', 'planId': 'monthly', 'joined': '2026-06-01', 'active': True}]}
+    pg.dialogs.clear()
+    await pg.click('nav >> text=Settings'); await pg.click('text=Advanced')
     await pg.set_input_files('#import-file', files=[{'name': 'bad.json', 'mimeType': 'application/json', 'buffer': json.dumps(bad).encode()}])
     await pg.wait_for_timeout(400)
     check('restore: file with a malicious id is refused', await pg.locator('text=not a valid backup').count() >= 1)
     check('restore: no dialog asked, data untouched', not any('Restore backup' in d for d in pg.dialogs))
     check('restore: nothing executed', not await pg.evaluate('!!window.__pwned'))
+    baddate = json.loads(json.dumps(backup)); baddate['members'][0]['paidUntil'] = '2026-02-30'
+    await pg.set_input_files('#import-file', files=[{'name': 'bd.json', 'mimeType': 'application/json', 'buffer': json.dumps(baddate).encode()}])
+    await pg.wait_for_timeout(400)
+    check('restore: impossible paid-until date refused', not any('Restore backup' in d for d in pg.dialogs))
     check('page runs under the production CSP without violations', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
+KEY = 'K' * 24
+async def join(b):
+    # public join page: no sign-in, writes a join request only when the key matches settings.joinKey
+    ctx, pg = await new_page(b, mobile=True)
+    await pg.goto(URL + 'join.html?k=' + KEY); await pg.wait_for_timeout(200)
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos',{{joinKey:'{KEY}'}})")
+    reqs = lambda d: {k: v for k, v in d.items() if '/joinRequests/' in k}
+    await pg.fill('#j-name', 'Meera Iyer'); await pg.fill('#j-phone', '98765 11111')
+    await pg.click('text=Send request'); await pg.wait_for_timeout(200)
+    under = await pg.evaluate("document.getElementById('j-err').previousElementSibling.contains(document.getElementById('j-consent'))")
+    check('join error sits under its field', under is True, under)
+    check('missing consent blocks submit', not reqs(await fs(pg)) and await pg.locator('text=Show this screen at the desk').count() == 0)
+    await pg.check('#j-consent'); await pg.click('text=Send request'); await pg.wait_for_timeout(300)
+    r = list(reqs(await fs(pg)).values())
+    check('join page submits a request', await pg.locator('text=Show this screen at the desk').count() == 1 and len(r) == 1
+          and sorted(r[0]) == ['consent', 'createdAt', 'key', 'name', 'phone'] and r[0]['name'] == 'Meera Iyer' and r[0]['consent'] is True, r)
+    await pg.goto(URL + 'join.html?k=' + 'X' * 24); await pg.wait_for_timeout(200)
+    await pg.fill('#j-name', 'Old Code'); await pg.fill('#j-phone', '98765 22222'); await pg.check('#j-consent')
+    await pg.click('text=Send request'); await pg.wait_for_timeout(300)
+    check('wrong key shows out-of-date message', await pg.locator('text=This code is out of date').count() == 1 and len(reqs(await fs(pg))) == 1
+          and await pg.input_value('#j-name') == 'Old Code')
+    await pg.goto(URL + 'join.html?k=' + KEY); await pg.wait_for_timeout(200)
+    await pg.fill('#j-name', 'Bot'); await pg.fill('#j-phone', '98765 33333'); await pg.check('#j-consent')
+    await pg.evaluate("document.getElementById('j-web').value='http://spam'")
+    await pg.click('text=Send request'); await pg.wait_for_timeout(300)
+    check('honeypot writes nothing', len(reqs(await fs(pg))) == 1 and await pg.locator('text=Show this screen at the desk').count() == 1)
+    check('no JS errors (join)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
+async def joinapp(b):
+    # owner side: QR card in Settings, join requests in To collect
+    ctx, pg = await new_page(b)
+    await signed_in_with_sample(pg)
+    settings = lambda d: d['studios/kratos']
+    await pg.click('nav >> text=Settings'); await pg.click('[data-act=join-qr]'); await pg.wait_for_timeout(200)
+    key = settings(await fs(pg)).get('joinKey') or ''
+    link = await pg.input_value('#qr-link')
+    check('QR card focuses Done', await pg.evaluate("document.activeElement.dataset.act") == 'dlg-close')
+    await pg.evaluate("window.print=()=>{window.__printed=document.body.classList.contains('print-qr')}")
+    await pg.click('[data-act=qr-print]')
+    printed = await pg.evaluate('window.__printed')
+    await pg.evaluate("dispatchEvent(new Event('afterprint'))")
+    check('QR print scopes the print sheet', printed is True and not await pg.evaluate("document.body.classList.contains('print-qr')"), printed)
+    check('QR card renders svg and link', await pg.locator('dialog .qr svg path').count() == 1 and len(key) == 24
+          and link.endswith('/join.html?k=' + key), link)
+    await pg.click('[data-act=qr-new]'); await pg.wait_for_timeout(200)
+    key2 = settings(await fs(pg)).get('joinKey') or ''
+    check('make a new code changes key', len(key2) == 24 and key2 != key and (await pg.input_value('#qr-link')).endswith(key2))
+    await pg.click('[data-act=dlg-close]')
+    await pg.locator('[data-act=plan-edit]').first.click(); await pg.fill('input[name=price]', '1100'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    d = await fs(pg)
+    check('plan edit keeps joinKey', settings(d)['plans'][0]['price'] == 1100 and settings(d).get('joinKey') == key2)
+    async with pg.expect_download() as dl: await pg.click('text=Download backup')
+    backup = json.load(open(await (await dl.value).path(), encoding='utf-8'))
+    await pg.click('text=Advanced')
+    await pg.set_input_files('#import-file', files=[{'name': 'b.json', 'mimeType': 'application/json', 'buffer': json.dumps({**backup, 'joinKey': 'Z' * 24}).encode()}])
+    await pg.wait_for_timeout(400)
+    check('restore keeps joinKey', 'joinKey' not in backup and settings(await fs(pg)).get('joinKey') == key2)
+    await pg.click('text=Advanced'); await pg.click('text=Erase all data'); await pg.wait_for_timeout(300)
+    check('erase keeps joinKey', settings(await fs(pg)).get('joinKey') == key2)
+    await pg.click('nav >> text=Settings'); await pg.click('text=Advanced')
+    await pg.set_input_files('#import-file', files=[{'name': 'b.json', 'mimeType': 'application/json', 'buffer': json.dumps(backup).encode()}])
+    await pg.wait_for_timeout(400)
+    mid, mem = next((i, v) for i, v in members(await fs(pg)).items() if v.get('phone'))
+    req = lambda rid, name, phone: pg.evaluate(f"window.__fakeRemote('studios/kratos/joinRequests/{rid}',{json.dumps({'name': name, 'phone': phone, 'consent': True, 'key': key2, 'createdAt': {}})})")
+    await req('r1', 'Meera Iyer', mem['phone']); await req('r2', '<img src=x onerror=window.__pwned=1>', '98765 44444')
+    await pg.click('nav >> text=To collect'); await pg.wait_for_timeout(200)
+    check('request shows in To collect with same-phone hint', await pg.locator('#l-join').count() == 1
+          and await pg.locator('text=Same phone as ' + mem['name']).count() == 1
+          and (await pg.inner_text('nav [data-id=collect] .nbadge')).startswith('2'))
+    check('hostile name is escaped', not await pg.evaluate('!!window.__pwned') and await pg.locator('text=<img src=x onerror=window.__pwned=1>').count() == 1)
+    check('request buttons name the person', await pg.get_attribute('[data-act=jr-approve][data-id=r1]', 'aria-label') == 'Approve Meera Iyer'
+          and await pg.get_attribute('[data-act=jr-delete][data-id=r1]', 'aria-label') == 'Delete request from Meera Iyer')
+    n0 = len(members(await fs(pg)))
+    await pg.evaluate("const b=document.querySelector('[data-act=jr-approve][data-id=r1]');b.click();b.click()"); await pg.wait_for_timeout(300)
+    d = await fs(pg)
+    new = [v for v in members(d).values() if v['name'] == 'Meera Iyer']
+    check('approve creates member and opens Take payment', len(new) == 1 and new[0]['paidUntil'] is None and new[0]['phone'].replace(' ', '') == mem['phone'].replace(' ', '')
+          and 'studios/kratos/joinRequests/r1' not in d and await pg.locator('dialog #pay-amount').count() == 1)
+    await pg.keyboard.press('Escape'); await req('r1', 'Meera Iyer', mem['phone']); await pg.wait_for_timeout(300)
+    check('second approve does nothing', len(members(await fs(pg))) == n0 + 1 and await pg.locator('[data-act=jr-approve][data-id=r1]').count() == 0)
+    await req('r3', 'Typed Plain', '9876512345'); await pg.wait_for_timeout(200)
+    await pg.click('[data-act=jr-approve][data-id=r3]'); await pg.wait_for_timeout(300); await pg.keyboard.press('Escape')
+    typed = [v for v in members(await fs(pg)).values() if v['name'] == 'Typed Plain']
+    check('approve formats the phone', len(typed) == 1 and typed[0]['phone'] == '98765 12345', typed)
+    await pg.click('[data-act=jr-delete][data-id=r2]'); await pg.wait_for_timeout(300)
+    check('delete removes request', 'studios/kratos/joinRequests/r2' not in await fs(pg) and await pg.locator('#l-join').count() == 0
+          and await pg.locator('nav [data-id=collect] .nbadge').count() == 0)
+    check('no JS errors (join requests)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
+async def statuschips(b):
+    ctx, pg = await new_page(b, mobile=True)
+    await signed_in_with_sample(pg)
+    await pg.click('nav >> text=Members'); await pg.wait_for_timeout(100)
+    first = lambda: pg.eval_on_selector_all('#s-list .item b', 'e=>e.map(x=>x.textContent.split(" ")[0])')
+    await pg.click('[data-act=status][data-id=expired]'); exp = await first()
+    pressed = await pg.get_attribute('[data-act=status][data-id=expired]', 'aria-pressed')
+    focused = await pg.evaluate("document.activeElement.dataset.id")
+    await pg.click('[data-act=status][data-id=soon]'); soon = await first()
+    label = await pg.inner_text('[data-act=status][data-id=soon]')
+    check('status chips filter and order members', exp == ['Sana', 'Karan'] and soon == ['Divya', 'Vikram', 'Neha']
+          and pressed == 'true' and await pg.get_attribute('[data-act=status][data-id=expired]', 'aria-pressed') == 'false'
+          and '3' in label and focused == 'expired', (exp, soon, pressed, label, focused))
+    await pg.fill('#s-search', 'zzz'); await pg.dispatch_event('#s-search', 'input')
+    check('search applies inside a status chip', await pg.locator('#s-list .item').count() == 0)
+    await pg.fill('#s-search', ''); await pg.dispatch_event('#s-search', 'input')
+    await pg.click('[data-act=status][data-id=all]')
+    check('All chip shows every current member by name', len(await first()) == 9)
+    pill = await pg.evaluate("(()=>{const p=document.querySelector('#s-list .item .chip');return p?p.getBoundingClientRect().height:99})()")
+    check('row status pills stay small', pill < 30, pill)
+    pills = await pg.eval_on_selector_all('#s-list .item', "e=>Object.fromEntries(e.map(x=>[x.querySelector('b').textContent.split(' ')[0],(x.querySelector('.chip')||{}).textContent]))")
+    check('row pills use the chip names', pills.get('Rahul') == 'Expires today' and pills.get('Imran') == 'Not paid yet', pills)
+    out = await pg.evaluate("[...document.querySelectorAll('[data-act=status]')].filter(c=>c.getBoundingClientRect().right>innerWidth).length")
+    check('every status chip is on screen at 412px', out == 0, out)
+    await pg.click('[data-act=status][data-id=expired]')
+    check('past-members link hidden inside a status chip', await pg.locator('[data-act=toggle-arch]').count() == 0)
+    await pg.click('[data-act=status][data-id=all]')
+    sw = await pg.evaluate('document.documentElement.scrollWidth')
+    check('chips do not widen the page at 412px', sw <= 412, sw)
+    check('no JS errors (chips)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        for suite in (core, features, resilience, tabbar, makeup, offline_sw, restore_safety):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, joinapp, statuschips):
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])
         await b.close()
