@@ -1,0 +1,138 @@
+// Firestore security rules, run against the local Firestore emulator (no real project is touched).
+//   npx --yes firebase-tools@13 emulators:exec --only firestore --project demo-kratos "node --test tests/rules.emu.mjs"
+// Needs Java 11+. Talks to the emulator's REST API with plain fetch, so there is nothing to npm install.
+// Signed-in users are simulated with unsigned tokens, which only the emulator accepts.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+// emulators:exec sets FIRESTORE_EMULATOR_HOST. Without it the tests skip; with it they must reach the emulator.
+const HOST = process.env.FIRESTORE_EMULATOR_HOST;
+const PROJECT = 'demo-kratos';
+const DOCS = `http://${HOST}/v1/projects/${PROJECT}/databases/(default)/documents`;
+const KEY = 'K'.repeat(24);
+const OWNER = 'owner@kratos.test';
+
+const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+const token = claims => `${b64({ alg: 'none', typ: 'JWT' })}.${b64({
+  iss: `https://securetoken.google.com/${PROJECT}`, aud: PROJECT, iat: 1, exp: 9999999999,
+  auth_time: 1, sub: claims.email || 'anon', user_id: claims.email || 'anon', ...claims })}.`;
+const AS = {
+  admin: 'owner',                                   // emulator admin bypasses the rules (used for setup)
+  owner: token({ email: 'Owner@Kratos.test', email_verified: true }),   // mixed case: rules lower-case it
+  unverified: token({ email: OWNER, email_verified: false }),
+  stranger: token({ email: 'someone@else.test', email_verified: true }),
+  public: null,
+};
+
+const val = v => v === null ? { nullValue: null } : typeof v === 'boolean' ? { booleanValue: v }
+  : typeof v === 'number' ? (Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v })
+  : Array.isArray(v) ? { arrayValue: { values: v.map(val) } }
+  : typeof v === 'object' ? { mapValue: { fields: fields(v) } } : { stringValue: String(v) };
+const fields = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, val(v)]));
+
+async function call(who, method, path, body) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (AS[who]) headers.Authorization = 'Bearer ' + AS[who];
+  const r = await fetch(path.startsWith('http') ? path : `${DOCS}/${path}`, { method, headers, body: body && JSON.stringify(body) });
+  return r.status;
+}
+const ok = s => s === 200;
+const read = (who, path) => call(who, 'GET', path);
+const list = (who, path) => call(who, 'GET', path);
+const write = (who, path, data) => call(who, 'PATCH', path, { fields: fields(data) });
+const del = (who, path) => call(who, 'DELETE', path);
+// A write with createdAt set by the server, as serverTimestamp() does in the join page.
+const writeServerTime = (who, path, data) => call(who, 'POST', `${DOCS}:commit`, { writes: [{
+  update: { name: `projects/${PROJECT}/databases/(default)/documents/${path}`, fields: fields(data) },
+  updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }] }] });
+
+const member = { name: 'Meera Iyer', phone: '98765 43210', joined: '2026-12-01', planId: 'monthly', paidUntil: '2026-12-31', notes: '', active: true };
+const payment = { memberId: 'm1', kind: 'plan', planId: 'monthly', amount: 1000, date: '2026-12-01', mode: 'UPI', coverStart: '2026-12-01', coverEnd: '2026-12-30', prevPaidUntil: null };
+const request = { name: 'Asha Rao', phone: '98765 11111', consent: true, key: KEY };
+
+const reachable = !!HOST;
+test.before(async () => {
+  if (!reachable) return;
+  await fetch(`http://${HOST}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
+  assert.ok(ok(await write('admin', 'access/allowlist', { emails: [OWNER] })));
+  assert.ok(ok(await write('admin', 'studios/kratos', { plans: [], joinKey: KEY })));
+  assert.ok(ok(await write('admin', 'studios/nokey', { plans: [] })));
+  assert.ok(ok(await write('admin', 'studios/kratos/members/m1', member)));
+  assert.ok(ok(await write('admin', 'studios/kratos/joinRequests/r1', { ...request, createdAt: '2026-12-11' })));
+});
+const t = (name, fn) => test(name, async c => { if (!reachable) return c.skip('FIRESTORE_EMULATOR_HOST not set: run through firebase emulators:exec'); await fn(); });
+
+t('owner can read and write the gym', async () => {
+  assert.ok(ok(await read('owner', 'studios/kratos')));
+  assert.ok(ok(await write('owner', 'studios/kratos', { plans: [], joinKey: KEY, waTemplate: 'Hi' })));
+  assert.ok(ok(await read('owner', 'studios/kratos/members/m1')));
+  assert.ok(ok(await list('owner', 'studios/kratos/members')));
+  assert.ok(ok(await write('owner', 'studios/kratos/members/m2', member)));
+  assert.ok(ok(await write('owner', 'studios/kratos/payments/p1', payment)));
+  assert.ok(ok(await del('owner', 'studios/kratos/payments/p1')));
+});
+
+t('nobody else can read or write the gym', async () => {
+  for (const who of ['public', 'stranger', 'unverified']) {
+    assert.ok(!ok(await read(who, 'studios/kratos')), who + ' read settings');
+    assert.ok(!ok(await list(who, 'studios/kratos/members')), who + ' listed members');
+    assert.ok(!ok(await read(who, 'studios/kratos/members/m1')), who + ' read a member');
+    assert.ok(!ok(await write(who, 'studios/kratos/members/m3', member)), who + ' wrote a member');
+    assert.ok(!ok(await write(who, 'studios/kratos', { joinKey: 'X'.repeat(24) })), who + ' changed the join key');
+  }
+});
+
+t('the allowlist cannot be read or changed from the app', async () => {
+  assert.ok(!ok(await read('owner', 'access/allowlist')));
+  assert.ok(!ok(await write('owner', 'access/allowlist', { emails: [OWNER, 'friend@x.test'] })));
+  assert.ok(!ok(await write('stranger', 'access/allowlist', { emails: ['someone@else.test'] })));
+});
+
+t('member and payment fields are checked', async () => {
+  const bad = [
+    { ...member, extra: 1 }, { ...member, name: 'x'.repeat(101) }, { ...member, paidUntil: '31/12/2026' },
+    { ...member, active: 'yes' }, { ...member, phone: '9'.repeat(21) }, { phone: '1' },
+  ];
+  for (const d of bad) assert.ok(!ok(await write('owner', 'studios/kratos/members/bad', d)), JSON.stringify(d));
+  const badPay = [
+    { ...payment, amount: -1 }, { ...payment, amount: '1000' }, { ...payment, kind: 'gift' },
+    { ...payment, date: null }, { ...payment, extra: true }, { ...payment, memberId: 5 },
+  ];
+  for (const d of badPay) assert.ok(!ok(await write('owner', 'studios/kratos/payments/bad', d)), JSON.stringify(d));
+});
+
+t('anyone with the current QR key can send a join request', async () => {
+  assert.ok(ok(await writeServerTime('public', 'studios/kratos/joinRequests/new1', request)));
+  assert.ok(ok(await writeServerTime('stranger', 'studios/kratos/joinRequests/new2', request)));
+});
+
+t('join requests with a wrong key or bad fields are refused', async () => {
+  const bad = [
+    { ...request, key: 'X'.repeat(24) }, { ...request, key: 'short' }, { ...request, consent: false },
+    { name: request.name, phone: request.phone, key: KEY }, { ...request, name: '' }, { ...request, name: 'x'.repeat(101) },
+    { ...request, phone: '9'.repeat(21) }, { ...request, extra: 'x' },
+  ];
+  for (const d of bad) assert.ok(!ok(await writeServerTime('public', 'studios/kratos/joinRequests/bad', d)), JSON.stringify(d));
+  assert.ok(!ok(await write('public', 'studios/kratos/joinRequests/bad', { ...request, createdAt: '2026-12-11' })), 'client-chosen time');
+  assert.ok(!ok(await writeServerTime('public', 'studios/nokey/joinRequests/bad', request)), 'gym with no QR code yet');
+  assert.ok(!ok(await writeServerTime('public', 'studios/missing/joinRequests/bad', request)), 'gym that does not exist');
+});
+
+t('only the owner can see or delete join requests, and nobody can edit one', async () => {
+  for (const who of ['public', 'stranger', 'unverified']) {
+    assert.ok(!ok(await list(who, 'studios/kratos/joinRequests')), who + ' listed requests');
+    assert.ok(!ok(await read(who, 'studios/kratos/joinRequests/r1')), who + ' read a request');
+    assert.ok(!ok(await del(who, 'studios/kratos/joinRequests/r1')), who + ' deleted a request');
+  }
+  assert.ok(!ok(await writeServerTime('public', 'studios/kratos/joinRequests/r1', { ...request, name: 'Changed' })), 'public edited a request');
+  assert.ok(!ok(await write('owner', 'studios/kratos/joinRequests/r1', { ...request, name: 'Changed', createdAt: 'x' })), 'owner edited a request');
+  assert.ok(ok(await list('owner', 'studios/kratos/joinRequests')));
+  assert.ok(ok(await del('owner', 'studios/kratos/joinRequests/r1')));
+});
+
+t('a new QR code stops the old one working', async () => {
+  const NEW = 'N'.repeat(24);
+  assert.ok(ok(await write('owner', 'studios/kratos', { plans: [], joinKey: NEW })));
+  assert.ok(!ok(await writeServerTime('public', 'studios/kratos/joinRequests/old', request)));
+  assert.ok(ok(await writeServerTime('public', 'studios/kratos/joinRequests/fresh', { ...request, key: NEW })));
+});

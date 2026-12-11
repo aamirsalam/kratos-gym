@@ -1,12 +1,12 @@
 {
-  "name": "ClassHQ",
-  "short_name": "ClassHQ",
-  "description": "Attendance, students and monthly fees for your class",
+  "name": "Kratos Gym",
+  "short_name": "Kratos",
+  "description": "Members and rolling membership fees for Kratos Gym",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#fbf6ef",
-  "theme_color": "#7a1f2b",
+  "background_color": "#121212",
+  "theme_color": "#D7263D",
   "icons": [
     {
       "src": "icon-192.png",
@@ -18,7 +18,13 @@
       "src": "icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
