@@ -352,7 +352,13 @@ async def tabbar(b):
     await dctx.close()
     check('QR button opens the join code without changing tab', await pg.locator('dialog .qr svg').count() == 1
           and await pg.evaluate("document.querySelector('nav [aria-current=page]').dataset.id") == cur)
+    anim = await pg.evaluate("(()=>{const d=document.getElementById('dlg'),cs=getComputedStyle(d);return [d.classList.contains('pop'),Math.max(...cs.animationDuration.split(',').map(s=>parseFloat(s)*1000)),cs.animationName]})()")
+    check('QR dialog pops open slower with a spring', anim[0] and anim[1] >= 350 and 'pop' in anim[2], anim)
     await pg.click('[data-act=dlg-close]')
+    await pg.click('nav >> text=Settings'); await pg.click('[data-act=plan-new]'); await pg.wait_for_timeout(50)
+    anim2 = await pg.evaluate("(()=>{const d=document.getElementById('dlg');return [d.classList.contains('pop'),getComputedStyle(d).animationName]})()")
+    check('other dialogs keep the quick open', not anim2[0] and anim2[1] == 'dlg-in', anim2)
+    await pg.keyboard.press('Escape')
     t = dt.date.today().isoformat()
     for i, lm in (('e1', None), ('e2', None), ('e3', t)):
         await pg.evaluate(f"window.__fakeRemote('studios/kratos/enquiries/{i}',{json.dumps({'name': i, 'phone': '', 'planId': '', 'received': t, 'lastMessaged': lm, 'notes': ''})})")
@@ -582,6 +588,9 @@ async def enquiries(b):
     await pg.click('nav >> text=Enquiries'); await pg.click('[data-act=enq-delete][data-id=nophone]'); await pg.wait_for_timeout(300)
     check('Delete removes the enquiry after asking', 'nophone' not in enqs(await fs(pg)) and any('No Phone' in m for m in pg.dialogs))
     await pg.click('nav >> text=Settings')
+    room = await pg.evaluate("(()=>{const b=[...document.querySelectorAll('.tpl')],r=e=>e.getBoundingClientRect(),m=document.getElementById('set-mkt');return [b.length,b.length>1?r(b[1]).top-r(b[0]).bottom:0,b[0]?r(b[0].querySelector('.preview-label')).top-r(b[0].querySelector('textarea')).bottom:0,m.scrollHeight-m.clientHeight]})()")
+    check('message templates sit in separate roomy blocks', room[0] == 3 and room[1] >= 16 and room[2] >= 12, room)
+    check('enquiry message box shows all its text', room[3] <= 2, room)
     await pg.fill('#set-mkt', 'Offer for you'); await pg.wait_for_timeout(100)
     check('warns when the message has no {name}', await pg.is_visible('#mkt-warn'))
     await pg.fill('#set-mkt', 'Offer for {name}'); await pg.dispatch_event('#set-mkt', 'change'); await pg.wait_for_timeout(200)
