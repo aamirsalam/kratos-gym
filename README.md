@@ -6,12 +6,12 @@ WhatsApp, payment receipts and income reports. One gym per Firebase project. Van
 | | TEST | PROD |
 |---|---|---|
 | Branch | `dev` | `main` |
-| Firebase project | new project, config in `env/test.js` | new project, config in `env/prod.js` |
+| Firebase project | `kratos-gym-test`, config in `env/test.js`, live at https://kratos-gym-test.web.app | not created yet, config in `env/prod.js` |
 
-Push to `dev` deploys TEST; push to `main` deploys PROD; pull requests to `main` run the tests only.
+Push to `dev` deploys TEST; push to `main` deploys PROD; pull requests to `dev` or `main` run the tests only.
 Deploys are skipped while `env/*.js` still has `projectId: 'REPLACE_ME'` or the GitHub environment has
-no `FIREBASE_SERVICE_ACCOUNT` secret. This repo has no git remote yet; see `docs/SETUP.md` to set one
-up together with the two Firebase projects.
+no `FIREBASE_SERVICE_ACCOUNT` secret. The code is on GitHub at aamirsalam/kratos-gym. To set up a
+Firebase project (PROD next), follow `docs/SETUP.md`.
 
 ## How billing works
 

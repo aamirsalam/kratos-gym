@@ -1,26 +1,80 @@
 # Kratos Gym setup (TEST first, PROD later)
 
-Do this once per environment. Use a **new** Firebase project for each environment.
+Do this once per environment, with a **separate** Firebase project for each:
 
-1. console.firebase.google.com → Add project → e.g. `kratos-gym-test` (the ID can't change later).
-2. Build → Authentication → Get started → enable **Google**.
-3. Build → Firestore Database → Create (production mode, region near the gym, e.g. asia-south1).
-4. Firestore → Start collection `access`, document `allowlist`, field `emails` (array) with the
-   lowercase Google emails allowed to sign in.
-5. Project settings → Your apps → Web app (no Hosting) → copy the config into `env/test.js`
-   (or `env/prod.js`), replacing the `REPLACE_ME` values. Leave the `theme` block as it is.
-6. Google Cloud console → IAM → Service accounts → create one named `github-deploy` with 4 roles:
-   Firebase Hosting Admin, Firebase Rules Admin, API Keys Viewer, Service Usage Consumer → Keys →
-   Add key → JSON.
-7. Create a GitHub repository for this code and add it as the git remote (this repo has none yet).
-   GitHub → the repo → Settings → Environments → `test` (or `prod`) → secret
-   `FIREBASE_SERVICE_ACCOUNT` = the JSON. For `prod` add required reviewers.
-8. Push to `dev` (TEST) / merge to `main` (PROD). Add the deployed `*.web.app` domain to
-   Authentication → Settings → Authorized domains if sign-in is refused.
-9. Sign in, open Settings → Plans, and check the plan prices before adding members. For members who
-   paid before the app, type their "Already paid until" date when adding them.
-10. Join QR code: the deploy also publishes `firestore.rules`, which allow the public join page to
-    create join requests. Before printing the code, test it on TEST: open Settings → Join QR code,
-    scan it with a phone that is not signed in, send a request, and check it appears in To collect.
-    Then try the link with one character of the `k=` value changed: it must say the code is out of
-    date. `tests/rules.emu.mjs` checks the rules in the emulator; this step checks the real project.
+| Environment | Firebase project | Git branch | Site |
+|---|---|---|---|
+| TEST | `kratos-gym-test` (done) | `dev` | https://kratos-gym-test.web.app |
+| PROD | not created yet | `main` | `https://<prod-project-id>.web.app` |
+
+Both projects belong to the gym's Google account (kaladykratos). The developer works in them through
+their own Google account (step 0). Menu names below match the Firebase console as of December 2026;
+the console groups products under **Product categories** in the left sidebar.
+
+0. **Give the developer access (optional, do it whenever).** Signed in as the gym account: gear icon
+   next to **Project Overview** → **Users and permissions** → **Add member** → the developer's Gmail.
+   Role: **Owner** on TEST. On PROD, **Owner** if the developer does the PROD setup, otherwise
+   **Editor** (then the gym account must do step 6). The developer accepts the invite email, and the
+   project then shows in their own console. This is console access only; signing in to the app is
+   controlled by the allowlist in step 4.
+1. console.firebase.google.com → **Create a project** → e.g. `kratos-gym-test`. The project ID can't
+   change later. Google Analytics is not needed. The project stays on the free **Spark** plan.
+2. **Google sign-in:** sidebar → **Security → Authentication** → **Get started** → **Sign-in method**
+   → **Google** → **Enable**, pick a support email, **Save**.
+3. **Database:** sidebar → **Databases & Storage → Firestore Database** → **Create database**.
+   Edition **Standard**, database ID `(default)`, location `asia-south1 (Mumbai)` (can't change
+   later), **Start in production mode**. Production mode blocks everyone until the deploy publishes
+   our own `firestore.rules`.
+4. **Allowlist (who can sign in to the app):** Firestore → **Data** → **Start collection** →
+   collection ID `access` → document ID `allowlist` (type it; not Auto-ID) → field `emails`, type
+   **array**, one **string** per Google email, all lowercase. On TEST add the developer and the
+   owner; on PROD only the people who run the gym.
+5. **Web app config:** **Project Overview** → **+ Add app** → Web (`</>`) → nickname → leave
+   **Firebase Hosting** unticked → **Register app**. Copy the `firebaseConfig` values into
+   `env/test.js` (or `env/prod.js`), replacing `REPLACE_ME`, and update the expected project ID in
+   `tests/branding.test.mjs`. Leave the `theme` block alone. These values are public, so they can go
+   in git and in chat.
+6. **Deploy key:** console.cloud.google.com, same project selected at the top → **IAM & Admin →
+   Service accounts** → **Create service account** `github-deploy` with 4 roles: Firebase Hosting
+   Admin, Firebase Rules Admin, API Keys Viewer, Service Usage Consumer → **Done** → open it →
+   **Keys → Add key → Create new key → JSON**. This file is a real secret: never paste it in chat or
+   commit it.
+7. **GitHub secret:** github.com/aamirsalam/kratos-gym → **Settings → Environments** → `test` (or
+   `prod`) → **Environment secrets** → `FIREBASE_SERVICE_ACCOUNT` = the whole JSON file. For `prod`
+   also add **Required reviewers**. Then delete the downloaded JSON.
+8. **Deploy:** push to `dev` (TEST) or merge to `main` (PROD). The workflow skips the deploy while the
+   secret is missing or `projectId` is `REPLACE_ME`; after adding the secret, re-run the last run
+   (GitHub → Actions → the run → **Re-run all jobs**, or `gh run rerun <id>`). Success shows
+   "Deploy complete!" and the hosting URL in the deploy log.
+9. **Fix Google sign-in for the web.app domain (required).** The app signs in through its own domain
+   (`authDomain` = the site's host, see `public/app.js`, so sign-in works in Safari and the installed
+   iPhone app). Google only knows the `firebaseapp.com` address, so without this step sign-in fails
+   with **Error 400: redirect_uri_mismatch**. console.cloud.google.com, same project → **APIs &
+   Services → Credentials** → **OAuth 2.0 Client IDs** → **Web client (auto created by Google
+   Service)**:
+   - **Authorized JavaScript origins:** add `https://<project-id>.web.app`
+   - **Authorized redirect URIs:** add `https://<project-id>.web.app/__/auth/handler`
+
+   **Save**, wait about 5 minutes, then sign in from a fresh incognito window. If Firebase instead
+   says the domain is not authorized, add it under **Security → Authentication → Settings →
+   Authorized domains** (`web.app` and `firebaseapp.com` are usually there already). A custom domain
+   later needs the same entries for that domain.
+10. **First sign-in:** open the site, sign in with an allowlisted email, open **Settings → Plans** and
+    check the plan prices before adding members. For members who paid before the app, type their
+    "Already paid until" date when adding them.
+11. **Join QR code:** the deploy also publishes `firestore.rules`, which let the public join page
+    create join requests. Before printing the code, test it on TEST: open **Settings → Join QR code**,
+    scan it with a phone that is not signed in, send a request, and check it appears in **To
+    collect**. Then try the link with one character of the `k=` value changed: it must say the code
+    is out of date. `tests/rules.emu.mjs` checks the rules in the emulator; this step checks the
+    real project.
+
+## Gotchas we hit setting up TEST
+
+- **Can't find Authentication:** it moved under **Security** in the sidebar.
+- **Signed in to the console as the wrong account:** use an incognito window for the gym account, or
+  do step 0 so the developer can use their own account.
+- **Deploy "succeeded" but nothing published:** the secret was missing, so the job skipped. Check for
+  "skipping deploy" in the log, add the secret, re-run.
+- **`redirect_uri_mismatch` on sign-in:** step 9.
+- **`gh` not found in Git Bash on Windows:** run `export PATH="$PATH:/c/Program Files/GitHub CLI"`.
