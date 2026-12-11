@@ -38,8 +38,7 @@ test('no forbidden names in any tracked or new file, contents or paths', () => {
 });
 
 test('env files carry the Kratos theme and the right firebase project', () => {
-  // prod stays REPLACE_ME until the prod Firebase project exists; the deploy job skips it until then.
-  const projects = { test: 'kratos-gym-test', prod: 'REPLACE_ME' };
+  const projects = { test: 'kratos-gym-test', prod: 'kratos-gym-e5cf4' };
   for (const name of ['test', 'prod']) {
     const env = envOf(name);
     assert.equal(env.name, name);

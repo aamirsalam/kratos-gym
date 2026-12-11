@@ -5,7 +5,7 @@ Do this once per environment, with a **separate** Firebase project for each:
 | Environment | Firebase project | Git branch | Site |
 |---|---|---|---|
 | TEST | `kratos-gym-test` (done) | `dev` | https://kratos-gym-test.web.app |
-| PROD | not created yet | `main` | `https://<prod-project-id>.web.app` |
+| PROD | `kratos-gym-e5cf4` | `main` | https://kratos-gym-e5cf4.web.app |
 
 Both projects belong to the gym's Google account (kaladykratos). The developer works in them through
 their own Google account (step 0). Menu names below match the Firebase console as of December 2026;
