@@ -37,11 +37,14 @@ test('no forbidden names in any tracked or new file, contents or paths', () => {
   }
 });
 
-test('env files carry the Kratos theme and REPLACE_ME firebase config', () => {
+test('env files carry the Kratos theme and the right firebase project', () => {
+  // prod stays REPLACE_ME until the prod Firebase project exists; the deploy job skips it until then.
+  const projects = { test: 'kratos-gym-test', prod: 'REPLACE_ME' };
   for (const name of ['test', 'prod']) {
     const env = envOf(name);
     assert.equal(env.name, name);
-    assert.equal(env.firebase.projectId, 'REPLACE_ME');
+    assert.equal(env.firebase.projectId, projects[name]);
+    if (name === 'test') assert.ok(Object.values(env.firebase).every(v => !v.includes('REPLACE_ME')), 'test config fully filled');
     assert.deepEqual(Object.keys(env.theme).sort(), ['accent', 'accentDark', 'accentText', 'logoText', 'name']);
     assert.equal(env.theme.name, 'Kratos Gym');
   }
