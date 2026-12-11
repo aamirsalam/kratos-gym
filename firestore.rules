@@ -35,6 +35,12 @@ service cloud.firestore {
         && dateOrNull(d, 'joined') && dateOrNull(d, 'paidUntil') && dateOrNull(d, 'left')
         && (!('active' in d) || d.active is bool);
     }
+    function validEnquiry(d) {
+      return d.keys().hasOnly(['name', 'phone', 'planId', 'received', 'lastMessaged', 'notes'])
+        && d.name is string && d.name.size() <= 100
+        && str(d, 'phone', 20) && str(d, 'notes', 500) && str(d, 'planId', 40)
+        && dateOrNull(d, 'received') && d.received != null && dateOrNull(d, 'lastMessaged');
+    }
     function validPayment(d) {
       return d.keys().hasOnly(['memberId', 'kind', 'planId', 'amount', 'date', 'mode', 'coverStart', 'coverEnd', 'prevPaidUntil'])
         && d.memberId is string && d.kind in ['join', 'plan']
@@ -54,16 +60,27 @@ service cloud.firestore {
         allow read, delete: if allowed();
         allow create, update: if allowed() && validPayment(request.resource.data);
       }
+      match /enquiries/{id} {
+        allow read, delete: if allowed();
+        allow create, update: if allowed() && validEnquiry(request.resource.data);
+      }
+      // Plan names and prices for the public join page. Nothing else from the gym is public.
+      match /public/{docId} {
+        allow read: if true;
+        allow write: if allowed();
+      }
       // Public join page (join.html): anyone holding the current QR key may add a request, nobody but
       // the owner may read or delete one, and nobody may change one. "Make a new code" in the app
       // replaces joinKey, so an old printed QR code stops working.
       match /joinRequests/{id} {
         allow read, delete: if allowed();
-        allow create: if request.resource.data.keys().hasOnly(['name', 'phone', 'consent', 'key', 'createdAt'])
-          && request.resource.data.keys().hasAll(['name', 'phone', 'consent', 'key', 'createdAt'])
+        // consent: sent only by join pages cached before the plan choice replaced the tick box.
+        allow create: if request.resource.data.keys().hasOnly(['name', 'phone', 'planId', 'consent', 'key', 'createdAt'])
+          && request.resource.data.keys().hasAll(['name', 'phone', 'key', 'createdAt'])
+          && str(request.resource.data, 'planId', 40)
           && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 100
           && request.resource.data.phone is string && request.resource.data.phone.size() <= 20
-          && request.resource.data.consent == true
+          && (!('consent' in request.resource.data) || request.resource.data.consent == true)
           && request.resource.data.createdAt == request.time
           && request.resource.data.key is string && request.resource.data.key.size() == 24
           && request.resource.data.key == get(/databases/$(database)/documents/studios/$(studio)).data.joinKey;

@@ -49,6 +49,7 @@ const writeServerTime = (who, path, data) => call(who, 'POST', `${DOCS}:commit`,
 const member = { name: 'Meera Iyer', phone: '98765 43210', joined: '2026-12-01', planId: 'monthly', paidUntil: '2026-12-31', notes: '', active: true };
 const payment = { memberId: 'm1', kind: 'plan', planId: 'monthly', amount: 1000, date: '2026-12-01', mode: 'UPI', coverStart: '2026-12-01', coverEnd: '2026-12-30', prevPaidUntil: null };
 const request = { name: 'Asha Rao', phone: '98765 11111', consent: true, key: KEY };
+const enquiry = { name: 'Asha Rao', phone: '98765 11111', planId: 'half', received: '2026-12-12', lastMessaged: null, notes: '' };
 
 const reachable = !!HOST;
 test.before(async () => {
@@ -109,7 +110,7 @@ t('anyone with the current QR key can send a join request', async () => {
 t('join requests with a wrong key or bad fields are refused', async () => {
   const bad = [
     { ...request, key: 'X'.repeat(24) }, { ...request, key: 'short' }, { ...request, consent: false },
-    { name: request.name, phone: request.phone, key: KEY }, { ...request, name: '' }, { ...request, name: 'x'.repeat(101) },
+    { name: request.name, key: KEY }, { ...request, planId: 'p'.repeat(41) }, { ...request, planId: 5 }, { ...request, name: '' }, { ...request, name: 'x'.repeat(101) },
     { ...request, phone: '9'.repeat(21) }, { ...request, extra: 'x' },
   ];
   for (const d of bad) assert.ok(!ok(await writeServerTime('public', 'studios/kratos/joinRequests/bad', d)), JSON.stringify(d));
@@ -135,4 +136,35 @@ t('a new QR code stops the old one working', async () => {
   assert.ok(ok(await write('owner', 'studios/kratos', { plans: [], joinKey: NEW })));
   assert.ok(!ok(await writeServerTime('public', 'studios/kratos/joinRequests/old', request)));
   assert.ok(ok(await writeServerTime('public', 'studios/kratos/joinRequests/fresh', { ...request, key: NEW })));
+});
+
+t('join requests may carry a plan, and no longer need the consent tick', async () => {
+  const { consent, ...noConsent } = request;
+  assert.ok(ok(await writeServerTime('public', 'studios/kratos/joinRequests/p1', { ...noConsent, key: 'N'.repeat(24), planId: 'half' })), 'new join page');
+  assert.ok(ok(await writeServerTime('public', 'studios/kratos/joinRequests/p2', { ...noConsent, key: 'N'.repeat(24), planId: '' })), 'not sure yet');
+  assert.ok(ok(await writeServerTime('public', 'studios/kratos/joinRequests/p3', { ...request, key: 'N'.repeat(24) })), 'old cached join page');
+});
+
+t('enquiries are owner-only and their fields are checked', async () => {
+  assert.ok(ok(await write('owner', 'studios/kratos/enquiries/e1', enquiry)));
+  assert.ok(ok(await write('owner', 'studios/kratos/enquiries/e1', { ...enquiry, lastMessaged: '2026-12-13' })));
+  assert.ok(ok(await list('owner', 'studios/kratos/enquiries')));
+  const bad = [{ ...enquiry, received: 'bad' }, { ...enquiry, name: 'x'.repeat(101) }, { ...enquiry, extra: 1 },
+    { ...enquiry, planId: 'p'.repeat(41) }, { ...enquiry, notes: 'n'.repeat(501) }, { phone: '1' }];
+  for (const d of bad) assert.ok(!ok(await write('owner', 'studios/kratos/enquiries/bad', d)), JSON.stringify(d));
+  for (const who of ['public', 'stranger', 'unverified']) {
+    assert.ok(!ok(await list(who, 'studios/kratos/enquiries')), who + ' listed enquiries');
+    assert.ok(!ok(await write(who, 'studios/kratos/enquiries/e2', enquiry)), who + ' wrote an enquiry');
+  }
+  assert.ok(ok(await del('owner', 'studios/kratos/enquiries/e1')));
+});
+
+t('the public plan list is readable by anyone, writable only by the owner', async () => {
+  const plans = { plans: [{ id: 'half', name: '6 months', price: 5000, days: 180 }] };
+  assert.ok(ok(await write('owner', 'studios/kratos/public/plans', plans)));
+  for (const who of ['public', 'stranger', 'unverified']) {
+    assert.ok(ok(await read(who, 'studios/kratos/public/plans')), who + ' read plans');
+    assert.ok(!ok(await write(who, 'studios/kratos/public/plans', plans)), who + ' wrote plans');
+    assert.ok(!ok(await read(who, 'studios/kratos')), who + ' read settings');
+  }
 });
