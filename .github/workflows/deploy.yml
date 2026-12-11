@@ -66,7 +66,9 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          SITE=$(node -e "globalThis.window={};require('./env/'+process.env.TARGET+'.js');process.stdout.write(window.KRATOS_ENV.hostingSite||'')")
           echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+          echo "SITE=${SITE:-$PROJECT}" >> "$GITHUB_ENV"
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Build
@@ -85,9 +87,13 @@ jobs:
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
         run: |
+          # An extra Hosting site (env hostingSite) gets the same files as the project's default site.
+          if [ "$SITE" != "$PROJECT" ]; then
+            node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('firebase.json'));c.hosting=[{...c.hosting,site:process.env.SITE},{...c.hosting,site:process.env.PROJECT}];fs.writeFileSync('firebase.json',JSON.stringify(c,null,2))"
+          fi
           npx --yes firebase-tools@13 deploy --only hosting,firestore:rules \
             --project "$PROJECT" --non-interactive --message "${GITHUB_SHA::7} ${TARGET}"
-          echo "### Deployed to $TARGET: https://$PROJECT.web.app" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Deployed to $TARGET: https://$SITE.web.app" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up credentials
         if: always()

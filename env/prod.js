@@ -4,6 +4,9 @@
 // controlled by Google sign-in + firestore.rules (allowlist).
 window.KRATOS_ENV = {
   name: 'prod',
+  // Firebase Hosting site the app is served from: https://kratosgym.web.app. The project's default
+  // site (kratos-gym-e5cf4.web.app) gets the same deploy so old links keep working.
+  hostingSite: 'kratosgym',
   firebase: {
     apiKey: 'AIzaSyDe1tZSVOMc-VIEPxP1exCA2ijWM71760A',
     authDomain: 'kratos-gym-e5cf4.firebaseapp.com',

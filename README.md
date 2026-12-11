@@ -6,7 +6,7 @@ WhatsApp, payment receipts and income reports. One gym per Firebase project. Van
 | | TEST | PROD |
 |---|---|---|
 | Branch | `dev` | `main` |
-| Firebase project | `kratos-gym-test`, config in `env/test.js`, live at https://kratos-gym-test.web.app | not created yet, config in `env/prod.js` |
+| Firebase project | `kratos-gym-test`, config in `env/test.js`, live at https://kratos-gym-test.web.app | `kratos-gym-e5cf4`, config in `env/prod.js`, live at https://kratosgym.web.app |
 
 Push to `dev` deploys TEST; push to `main` deploys PROD; pull requests to `dev` or `main` run the tests only.
 Deploys are skipped while `env/*.js` still has `projectId: 'REPLACE_ME'` or the GitHub environment has

@@ -5,7 +5,7 @@ Do this once per environment, with a **separate** Firebase project for each:
 | Environment | Firebase project | Git branch | Site |
 |---|---|---|---|
 | TEST | `kratos-gym-test` (done) | `dev` | https://kratos-gym-test.web.app |
-| PROD | `kratos-gym-e5cf4` | `main` | https://kratos-gym-e5cf4.web.app |
+| PROD | `kratos-gym-e5cf4` | `main` | https://kratosgym.web.app (also kratos-gym-e5cf4.web.app) |
 
 Both projects belong to the gym's Google account (kaladykratos). The developer works in them through
 their own Google account (step 0). Menu names below match the Firebase console as of December 2026;
@@ -54,6 +54,10 @@ the console groups products under **Product categories** in the left sidebar.
    Service)**:
    - **Authorized JavaScript origins:** add `https://<project-id>.web.app`
    - **Authorized redirect URIs:** add `https://<project-id>.web.app/__/auth/handler`
+
+   PROD also has its own Hosting site, `kratosgym` (Hosting → **Add another site**, set as
+   `hostingSite` in `env/prod.js`). Add `https://kratosgym.web.app` and
+   `https://kratosgym.web.app/__/auth/handler` the same way.
 
    **Save**, wait about 5 minutes, then sign in from a fresh incognito window. If Firebase instead
    says the domain is not authorized, add it under **Security → Authentication → Settings →
