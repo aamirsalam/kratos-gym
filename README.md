@@ -20,7 +20,7 @@ Billing is rolling, not by calendar month. Each member has a `paidUntil` date (t
 - Taking a payment: `coverStart = max(paidUntil + 1 day, payment date)` and
   `paidUntil = coverStart + plan days - 1`. Early renewals continue; late ones restart on the payment date.
 - The joining fee (Monthly plan: ₹1,000) is charged on a member's first payment only, as its own record.
-- Status: **Active**, **Expires soon** (3 days or less left), **Expired**, **New** (never paid).
+- Status: **Active**, **Expires soon** (1 to 3 days left), **Expires today**, **Expired**, **Not paid yet** (never paid).
 - Plans are edited in Settings. Seeded with Monthly (₹1,000, 30 days, joining fee ₹1,000) and
   Quarterly (₹3,000, 90 days, no joining fee).
 - The To collect screen lists members expiring in 3 days, expiring today, and expired (with days

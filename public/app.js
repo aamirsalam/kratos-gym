@@ -1,6 +1,6 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
-import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts} from './billing.js';
+import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
@@ -57,9 +57,9 @@ function toDocs(){
   const byId=a=>new Map(a.map(x=>{const d=clean(x);delete d.id;return [x.id,d]}));
   return {members:byId(state.members),payments:byId(state.payments)};
 }
-function save(){
+function save(extraDeletes=[]){
   if(phase!=='ready'||!db)return;
-  const ops=[], docs=toDocs();
+  const ops=extraDeletes.map(ref=>({ref})), docs=toDocs();
   COLS.forEach(c=>{
     const cur=docs[c], sy=synced[c];
     cur.forEach((d,id)=>{const sig=stable(d);if(sy.get(id)!==sig){ops.push({ref:doc(db,...BASE,c,id),d});sy.set(id,sig)}});
@@ -165,14 +165,8 @@ const planById=id=>state.plans.find(p=>p.id===id);
 const planOf=m=>planById(m.planId)||state.plans[0];
 const paysOf=id=>state.payments.filter(p=>p.memberId===id);
 const hasPlanPayment=id=>state.payments.some(p=>p.memberId===id&&p.kind==='plan');
-const statusMeta={
-  new:{chip:'<span class="chip none">New</span>'},
-  active:{chip:'<span class="chip ok">Active</span>'},
-  soon:{chip:'<span class="chip up">Expires soon</span>'},
-  today:{chip:'<span class="chip up">Expires soon</span>'},
-  expired:{chip:'<span class="chip due">Expired</span>'},
-};
-const statusChip=m=>statusMeta[statusOf(m.paidUntil,today)].chip;
+const PILL_CLASS={new:'none',active:'ok',soon:'up',today:'up',expired:'due'};
+const statusChip=m=>{const s=statusOf(m.paidUntil,today);return `<span class="chip ${PILL_CLASS[s]}">${STATUS_LABEL[s]}</span>`};
 function statusText(m){
   const k=statusOf(m.paidUntil,today);
   if(k==='new')return 'No payment yet';
@@ -189,7 +183,6 @@ function dayCounter(m){
   const label=k==='expired'?(n===1?'day over':'days over'):k==='today'?'last day':(n===1?'day left':'days left');
   return `<span class="dc ${k==='expired'?'due':'up'}" aria-hidden="true"><b>${k==='today'?0:n}</b><small>${label}</small></span>`;
 }
-const waNumber=p=>{let n=(p||'').replace(/\D/g,'').replace(/^0+/,'');if(n.length===10)n='91'+n;return n.length>=11?n:''};
 const fill=(tpl,vals)=>tpl.replace(/\{(\w+)\}/g,(x,k)=>vals[k]??x);
 const fillMsg=m=>fill(state.waTemplate||DEFAULT_MSG,{name:m.name,amount:rupee(planOf(m).price),expiry:fmtDate(m.paidUntil)||'—'});
 const fillReceipt=(m,p)=>fill(state.receiptTemplate||DEFAULT_RECEIPT,{name:m.name,amount:rupee(p.amount),date:fmtDate(p.date),mode:p.mode,expiry:fmtDate(p.coverEnd||m.paidUntil)||'—',plan:(planById(p.planId)||{}).name||''});
@@ -227,12 +220,11 @@ function joinRequestsHtml(){
   const when=r=>r.at?new Date(r.at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'';
   return `<h2 class="sect" id="l-join">Join requests <span class="n">(${joinReqs.length})</span></h2><div class="list">${joinReqs.map(r=>{const m=same(r);
     return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small>${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
-      <span class="actions"><button class="btn sm ghost" data-act="jr-delete" data-id="${esc(r.id)}">Delete</button><button class="btn primary sm" data-act="jr-approve" data-id="${esc(r.id)}">Approve</button></span></div>`}).join('')}</div>`;
+      <span class="actions"><button class="btn sm ghost" data-act="jr-delete" data-id="${esc(r.id)}" aria-label="Delete request from ${esc(r.name||'No name')}">Delete</button><button class="btn primary sm" data-act="jr-approve" data-id="${esc(r.id)}" aria-label="Approve ${esc(r.name||'No name')}">Approve</button></span></div>`}).join('')}</div>`;
 }
 const joinUrl=()=>new URL('join.html?k='+encodeURIComponent(state.joinKey||''),location.href).href;
-const newJoinKey=()=>{const a='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';return [...crypto.getRandomValues(new Uint8Array(24))].map(b=>a[b%62]).join('')};
 function qrDialog(){
-  if(!state.joinKey){state.joinKey=newJoinKey();save()}
+  if(!state.joinKey){state.joinKey=randomKey(24);save()}
   const url=joinUrl();
   openDlg(`<h2>Join QR code</h2>
     <p class="hint">New members scan this at the desk and send their name and number. Their request shows up in To collect for you to approve.</p>
@@ -241,6 +233,7 @@ function qrDialog(){
     <div class="row"><button type="button" class="btn" data-act="qr-copy">Copy link</button><button type="button" class="btn" data-act="qr-print">Print</button><button type="button" class="btn ghost" data-act="qr-new">Make a new code</button></div>
     <p class="hint" style="margin-top:10px">A new code stops old printed copies from working.</p>
     <div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Done</button></div>`,()=>false);
+  dlg.querySelector('[data-act=dlg-close]').focus();
 }
 function viewCollect(){
   if(!state.members.length)return joinRequestsHtml()+empty('Add your first member','Add a member to start tracking renewals.',`<button class="btn primary" data-act="member-new">Add a member</button>${demoLink()}`);
@@ -248,7 +241,7 @@ function viewCollect(){
   const due=dueList.reduce((t,m)=>t+Number(planOf(m).price||0),0);
   const inc=received(thisMonth).total;
   let h=backupBanner()+joinRequestsHtml()+`<div class="stats">
-      <div class="stat up"><small>Expiring in 3 days</small><b>${L.soon.length}</b></div>
+      <div class="stat up"><small>Expires soon</small><b>${L.soon.length}</b></div>
       <div class="stat up"><small>Expires today</small><b>${L.today.length}</b></div>
       <div class="stat due"><small>Expired</small><b>${L.expired.length}</b></div>
       <div class="stat ok"><small>Received in ${shortMonth(thisMonth)}</small><b>${rupee(inc)}</b></div></div>`;
@@ -259,7 +252,7 @@ function viewCollect(){
     return `<div class="item">${dayCounter(m)}<span class="grow"><button class="link" data-act="open-member" data-id="${esc(m.id)}">${esc(m.name)}</button><small>${esc(p.name)}, ${rupee(p.price)}</small><small>${m.paidUntil?'Paid until '+fmtDate(m.paidUntil):'No payment yet'}</small>${m.paidUntil?`<small class="sr">${statusText(m)}</small>`:''}</span>
       <span class="actions">${ph?`<button class="btn sm" data-act="remind" data-id="${esc(m.id)}">Remind</button>`:'<span class="hint" style="margin:0">No phone</span>'}<button class="btn primary sm" data-act="pay" data-id="${esc(m.id)}">Take payment</button></span></div>`};
   const sect=(id,t,a)=>a.length?`<h2 class="sect" id="${id}">${t} <span class="n">(${a.length})</span></h2><div class="list">${a.map(row).join('')}</div>`:'';
-  return h+sect('l-soon','Expiring in 3 days',L.soon)+sect('l-today','Expires today',L.today)+sect('l-expired','Expired',L.expired)+sect('l-new','Not paid yet',L.fresh)
+  return h+sect('l-soon','Expires soon',L.soon)+sect('l-today','Expires today',L.today)+sect('l-expired','Expired',L.expired)+sect('l-new','Not paid yet',L.fresh)
     +`<p class="hint" style="margin:16px 2px 0"><button class="link u" data-act="tab" data-id="reports">Money received and downloads</button></p>`;
 }
 
@@ -272,7 +265,7 @@ function viewMembers(){
     const per=state.plans.map(p=>[p.name,cur.filter(m=>planOf(m).id===p.id).length]).filter(x=>x[1]);
     h+=`<p class="sub" style="margin:2px 2px 10px"><b style="color:var(--ink)">${plural(cur.length,'member')}</b>${per.length>1?', '+per.map(([n,c])=>`${esc(n)} ${c}`).join(', '):''}</p>`;
     const c=statusCounts(cur,today);
-    h+=`<div class="chips" role="group" aria-label="Show members by status">${STATUS_FILTERS.map(k=>`<button type="button" class="chip" data-act="status" data-id="${k}" aria-pressed="${ui.status===k}">${CHIP_LABEL[k]} <span class="n">${c[k]}</span></button>`).join('')}</div>`;
+    h+=`<div class="chips" role="group" aria-label="Show members by status">${STATUS_FILTERS.map(k=>`<button type="button" class="fchip" data-act="status" data-id="${k}" aria-pressed="${ui.status===k}">${CHIP_LABEL[k]} <span class="n">${c[k]}</span></button>`).join('')}</div>`;
   }
   return h+`<div id="s-list">${memberListHtml()}</div>`;
 }
@@ -282,10 +275,10 @@ function memberListHtml(){
   // a status chip shows current members only, in the order that chip needs (see filterByStatus)
   const list=ui.status==='all'?found.sort(byName):filterByStatus(found.filter(m=>m.active),ui.status,today);
   let h='';
-  if(!list.length&&ui.status!=='all'&&!q)h+=empty('No one here',`No current member is in “${CHIP_LABEL[ui.status]}”.`,'<button class="btn" data-act="status" data-id="all">Show all members</button>');
+  if(!list.length&&ui.status!=='all'&&!q)h+=empty('No one here',EMPTY_STATUS[ui.status],'<button class="btn" data-act="status" data-id="all">Show all members</button>');
   else if(!list.length)h+=empty(q?'No matches':'No members yet',q?`No member name or phone contains “${esc(q)}”.`:'Add your members and choose their plan.',q?'<button class="btn" data-act="search-clear">Clear search</button>':demoLink());
   else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${esc(planOf(m).name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}</span>${m.active?statusChip(m):''}<span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
-  if(arch)h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past members (${arch})</button></p>`;
+  if(arch&&ui.status==='all')h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past members (${arch})</button></p>`;
   return h;
 }
 function viewMember(){
@@ -529,8 +522,9 @@ function showQueue(){
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
 const csv=rows=>'﻿'+rows.map(r=>r.map(v=>{v=String(v??'');if(/^[=+\-@\t\r]/.test(v))v="'"+v;// stop Excel running a cell as a formula
     return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
+const EMPTY_STATUS={expired:'No current member has expired.',today:'Nobody’s plan ends today.',soon:'Nobody’s plan ends in the next 3 days.',active:'Nobody has more than 3 days left.',new:'Everyone has paid at least once.'};
 const CHIP_LABEL={all:'All',expired:'Expired',today:'Expires today',soon:'Expires soon',active:'Active',new:'Not paid yet'};
-const STATUS_LABEL={new:'New',active:'Active',soon:'Expires soon',today:'Expires soon',expired:'Expired'};
+const STATUS_LABEL={new:'Not paid yet',active:'Active',soon:'Expires soon',today:'Expires today',expired:'Expired'};
 
 /* ---------- sample data (test environment only) ---------- */
 function loadDemo(){
@@ -583,18 +577,17 @@ const ACT={
   },
   remind:id=>{const m=memberById(id);if(!waNumber(m.phone)){toast('No valid phone number for '+m.name);return}window.open(waLink(m,fillMsg(m)),'_blank')},
   'join-qr':()=>qrDialog(),
-  'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state.joinKey=newJoinKey();save();qrDialog();toast('New code made')},
+  'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state.joinKey=randomKey(24);save();qrDialog();toast('New code made')},
   'qr-copy':()=>{const url=joinUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const i=document.getElementById('qr-link');if(i){i.focus();i.select()}toast('Copy the selected link')})},
   'qr-print':()=>{const url=joinUrl(),pq=document.getElementById('print-qr');
     pq.innerHTML=`<img src="logo.svg" alt="" width="96" height="96"><h1>Join Kratos Gym</h1><p>Scan with your phone camera and send your name and number.</p><div class="qr">${qrSvg(url,10)}</div><p class="url">${esc(url)}</p>`;
-    window.print()},
+    document.body.classList.add('print-qr');addEventListener('afterprint',()=>document.body.classList.remove('print-qr'),{once:true});window.print()},
   'jr-approve':id=>{
     const r=joinReqs.find(x=>x.id===id);if(!r||handledReqs.has(id))return;
     handledReqs.add(id);joinReqs=joinReqs.filter(x=>x.id!==id);
-    const m={id:uid(),name:r.name||'New member',phone:r.phone,joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true};
+    const m={id:uid(),name:r.name||'New member',phone:fmtPhone(r.phone),joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true};
     state.members.push(m);
-    const b=writeBatch(db);b.delete(doc(db,...BASE,'joinRequests',id));b.commit().catch(e=>console.error(e));
-    save();render();toast(m.name+' added');payForm(m.id);
+    save([doc(db,...BASE,'joinRequests',id)]);render();toast(m.name+' added');payForm(m.id);
   },
   'jr-delete':id=>{
     const r=joinReqs.find(x=>x.id===id);if(!r)return;

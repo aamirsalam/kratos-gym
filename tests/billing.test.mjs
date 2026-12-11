@@ -1,7 +1,7 @@
 // Run: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover, STATUS_FILTERS, filterByStatus, statusCounts } from '../public/billing.js';
+import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover, STATUS_FILTERS, filterByStatus, statusCounts, waNumber, fmtPhone, randomKey } from '../public/billing.js';
 
 const MONTHLY = SEED_PLANS.find(p => p.id === 'monthly');
 const QUARTERLY = SEED_PLANS.find(p => p.id === 'quarterly');
@@ -168,4 +168,19 @@ test('filters and sorts by status', () => {
   assert.deepEqual(ids('new'), ['n']);
   assert.deepEqual(ids('all'), ['e2', 'a', 'n', 's1', 's2', 't', 'e1']);   // by name
   assert.deepEqual(statusCounts(ms, T), { all: 7, expired: 2, today: 1, soon: 2, active: 1, new: 1 });
+});
+
+test('phone helpers', () => {
+  assert.equal(waNumber('98765 43210'), '919876543210');
+  assert.equal(waNumber('+91 98765-43210'), '919876543210');
+  assert.equal(waNumber('12'), '');
+  assert.equal(fmtPhone('9876543210'), '98765 43210');
+  assert.equal(fmtPhone('+91 98765-43210'), '98765 43210');
+  assert.equal(fmtPhone(' +1 415 555 0100 '), '+1 415 555 0100');
+});
+
+test('randomKey gives letters and digits of the asked length', () => {
+  const k = randomKey(24);
+  assert.match(k, /^[A-Za-z0-9]{24}$/);
+  assert.notEqual(k, randomKey(24));
 });

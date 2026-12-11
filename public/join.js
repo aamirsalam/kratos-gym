@@ -2,13 +2,12 @@
 // firestore.rules accept when the key matches the gym's current joinKey. The owner approves it in the app.
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {initializeFirestore,doc,setDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {waNumber,randomKey} from './billing.js';
 
 const STUDIO='kratos';
 const ENV=window.KRATOS_ENV||null;
 const main=document.getElementById('main');
 const key=new URLSearchParams(location.search).get('k')||'';
-const waNumber=p=>{let n=(p||'').replace(/\D/g,'').replace(/^0+/,'');if(n.length===10)n='91'+n;return n.length>=11?n:''};
-const randomId=()=>{const a='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';return [...crypto.getRandomValues(new Uint8Array(20))].map(b=>a[b%62]).join('')};
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
 
 function message(title,text){
@@ -40,7 +39,7 @@ function start(){
   main.append(form);
 
   const fields=[name,phone,consent];
-  const fail=(text,bad)=>{err.textContent=text;err.hidden=false;btn.disabled=false;btn.textContent='Send request';
+  const fail=(text,bad)=>{err.textContent=text;err.hidden=false;(bad?bad.closest('label'):btn).insertAdjacentElement(bad?'afterend':'beforebegin',err);btn.disabled=false;btn.textContent='Send request';
     fields.forEach(f=>{if(f===bad){f.setAttribute('aria-invalid','true');f.setAttribute('aria-describedby','j-err')}else{f.removeAttribute('aria-invalid');f.removeAttribute('aria-describedby')}});bad?.focus()};
   const done=n=>{
     form.remove();
@@ -60,7 +59,7 @@ function start(){
     if(!navigator.onLine)return fail('No internet. Try again.');
     err.hidden=true;btn.disabled=true;btn.textContent='Sending…';
     try{
-      const write=setDoc(doc(db,'studios',STUDIO,'joinRequests',randomId()),{name:n,phone:p,consent:true,key,createdAt:serverTimestamp()});
+      const write=setDoc(doc(db,'studios',STUDIO,'joinRequests',randomKey(20)),{name:n,phone:p,consent:true,key,createdAt:serverTimestamp()});
       await Promise.race([write,new Promise((_,r)=>setTimeout(()=>r({code:'timeout'}),15000))]);
       done(n);
     }catch(x){

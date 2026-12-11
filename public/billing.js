@@ -102,3 +102,9 @@ export function statusCounts(members, today) {
   members.forEach(m => { c[statusOf(m.paidUntil, today)]++; });
   return c;
 }
+
+// WhatsApp number: digits only, 10-digit Indian numbers get the 91 prefix. '' when too short to be real.
+export const waNumber = p => { let n = String(p || '').replace(/\D/g, '').replace(/^0+/, ''); if (n.length === 10) n = '91' + n; return n.length >= 11 ? n : ''; };
+// Indian mobiles shown as "98765 43210"; anything else kept as typed, tidied.
+export const fmtPhone = p => { const n = waNumber(p); return /^91\d{10}$/.test(n) ? n.slice(2, 7) + ' ' + n.slice(7) : String(p || '').trim().replace(/\s+/g, ' '); };
+export const randomKey = len => { const a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'; return [...crypto.getRandomValues(new Uint8Array(len))].map(b => a[b % 62]).join(''); };

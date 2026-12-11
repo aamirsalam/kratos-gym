@@ -379,6 +379,8 @@ async def join(b):
     reqs = lambda d: {k: v for k, v in d.items() if '/joinRequests/' in k}
     await pg.fill('#j-name', 'Meera Iyer'); await pg.fill('#j-phone', '98765 11111')
     await pg.click('text=Send request'); await pg.wait_for_timeout(200)
+    under = await pg.evaluate("document.getElementById('j-err').previousElementSibling.contains(document.getElementById('j-consent'))")
+    check('join error sits under its field', under is True, under)
     check('missing consent blocks submit', not reqs(await fs(pg)) and await pg.locator('text=Show this screen at the desk').count() == 0)
     await pg.check('#j-consent'); await pg.click('text=Send request'); await pg.wait_for_timeout(300)
     r = list(reqs(await fs(pg)).values())
@@ -405,6 +407,12 @@ async def joinapp(b):
     await pg.click('nav >> text=Settings'); await pg.click('[data-act=join-qr]'); await pg.wait_for_timeout(200)
     key = settings(await fs(pg)).get('joinKey') or ''
     link = await pg.input_value('#qr-link')
+    check('QR card focuses Done', await pg.evaluate("document.activeElement.dataset.act") == 'dlg-close')
+    await pg.evaluate("window.print=()=>{window.__printed=document.body.classList.contains('print-qr')}")
+    await pg.click('[data-act=qr-print]')
+    printed = await pg.evaluate('window.__printed')
+    await pg.evaluate("dispatchEvent(new Event('afterprint'))")
+    check('QR print scopes the print sheet', printed is True and not await pg.evaluate("document.body.classList.contains('print-qr')"), printed)
     check('QR card renders svg and link', await pg.locator('dialog .qr svg path').count() == 1 and len(key) == 24
           and link.endswith('/join.html?k=' + key), link)
     await pg.click('[data-act=qr-new]'); await pg.wait_for_timeout(200)
@@ -433,14 +441,20 @@ async def joinapp(b):
           and await pg.locator('text=Same phone as ' + mem['name']).count() == 1
           and (await pg.inner_text('nav [data-id=collect] .nbadge')).startswith('2'))
     check('hostile name is escaped', not await pg.evaluate('!!window.__pwned') and await pg.locator('text=<img src=x onerror=window.__pwned=1>').count() == 1)
+    check('request buttons name the person', await pg.get_attribute('[data-act=jr-approve][data-id=r1]', 'aria-label') == 'Approve Meera Iyer'
+          and await pg.get_attribute('[data-act=jr-delete][data-id=r1]', 'aria-label') == 'Delete request from Meera Iyer')
     n0 = len(members(await fs(pg)))
     await pg.evaluate("const b=document.querySelector('[data-act=jr-approve][data-id=r1]');b.click();b.click()"); await pg.wait_for_timeout(300)
     d = await fs(pg)
     new = [v for v in members(d).values() if v['name'] == 'Meera Iyer']
-    check('approve creates member and opens Take payment', len(new) == 1 and new[0]['paidUntil'] is None and new[0]['phone'] == mem['phone']
+    check('approve creates member and opens Take payment', len(new) == 1 and new[0]['paidUntil'] is None and new[0]['phone'].replace(' ', '') == mem['phone'].replace(' ', '')
           and 'studios/kratos/joinRequests/r1' not in d and await pg.locator('dialog #pay-amount').count() == 1)
     await pg.keyboard.press('Escape'); await req('r1', 'Meera Iyer', mem['phone']); await pg.wait_for_timeout(300)
     check('second approve does nothing', len(members(await fs(pg))) == n0 + 1 and await pg.locator('[data-act=jr-approve][data-id=r1]').count() == 0)
+    await req('r3', 'Typed Plain', '9876512345'); await pg.wait_for_timeout(200)
+    await pg.click('[data-act=jr-approve][data-id=r3]'); await pg.wait_for_timeout(300); await pg.keyboard.press('Escape')
+    typed = [v for v in members(await fs(pg)).values() if v['name'] == 'Typed Plain']
+    check('approve formats the phone', len(typed) == 1 and typed[0]['phone'] == '98765 12345', typed)
     await pg.click('[data-act=jr-delete][data-id=r2]'); await pg.wait_for_timeout(300)
     check('delete removes request', 'studios/kratos/joinRequests/r2' not in await fs(pg) and await pg.locator('#l-join').count() == 0
           and await pg.locator('nav [data-id=collect] .nbadge').count() == 0)
@@ -465,6 +479,15 @@ async def statuschips(b):
     await pg.fill('#s-search', ''); await pg.dispatch_event('#s-search', 'input')
     await pg.click('[data-act=status][data-id=all]')
     check('All chip shows every current member by name', len(await first()) == 9)
+    pill = await pg.evaluate("(()=>{const p=document.querySelector('#s-list .item .chip');return p?p.getBoundingClientRect().height:99})()")
+    check('row status pills stay small', pill < 30, pill)
+    pills = await pg.eval_on_selector_all('#s-list .item', "e=>Object.fromEntries(e.map(x=>[x.querySelector('b').textContent.split(' ')[0],(x.querySelector('.chip')||{}).textContent]))")
+    check('row pills use the chip names', pills.get('Rahul') == 'Expires today' and pills.get('Imran') == 'Not paid yet', pills)
+    out = await pg.evaluate("[...document.querySelectorAll('[data-act=status]')].filter(c=>c.getBoundingClientRect().right>innerWidth).length")
+    check('every status chip is on screen at 412px', out == 0, out)
+    await pg.click('[data-act=status][data-id=expired]')
+    check('past-members link hidden inside a status chip', await pg.locator('[data-act=toggle-arch]').count() == 0)
+    await pg.click('[data-act=status][data-id=all]')
     sw = await pg.evaluate('document.documentElement.scrollWidth')
     check('chips do not widen the page at 412px', sw <= 412, sw)
     check('no JS errors (chips)', not pg.errors, pg.errors[:2])
