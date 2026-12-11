@@ -23,4 +23,4 @@ Do this once per environment. Use a **new** Firebase project for each environmen
     create join requests. Before printing the code, test it on TEST: open Settings → Join QR code,
     scan it with a phone that is not signed in, send a request, and check it appears in To collect.
     Then try the link with one character of the `k=` value changed: it must say the code is out of
-    date. These rules have not been tested against the Firestore emulator.
+    date. `tests/rules.emu.mjs` checks the rules in the emulator; this step checks the real project.

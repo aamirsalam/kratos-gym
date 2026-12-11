@@ -37,6 +37,12 @@ jobs:
         run: node --test tests/*.test.mjs
       - name: End-to-end tests
         run: python tests/e2e.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Firestore rules tests (local emulator, no real project)
+        run: npx --yes firebase-tools@13 emulators:exec --only firestore --project demo-kratos "node --test tests/rules.emu.mjs"
 
   deploy:
     needs: test

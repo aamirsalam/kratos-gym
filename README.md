@@ -46,8 +46,8 @@ request. A request whose phone matches a current member shows "Same phone as …
   requests; nobody can change one. The page also has a hidden honeypot field for bots.
 - The join page needs the app deployed (it has no URL before that), and the service worker never
   caches it.
-- **Not verified:** the rules have not been run against the Firestore emulator. The e2e tests use a
-  fake SDK that copies the key check. Test the rules in TEST before using the QR code for real.
+- `tests/rules.emu.mjs` runs `firestore.rules` in the Firestore emulator (see Tests). Still send one
+  real request in TEST before printing the QR code.
 
 ## Data model (Firestore)
 
@@ -80,7 +80,12 @@ it, run `python tools/render-icons.py` to remake `icon-192.png`, `icon-512.png` 
 ```
 node --test tests/*.test.mjs
 pip install playwright && python -m playwright install chromium && python tests/e2e.py
+npx --yes firebase-tools@13 emulators:exec --only firestore --project demo-kratos "node --test tests/rules.emu.mjs"
 ```
+
+The last line tests `firestore.rules` in the local Firestore emulator (needs Java 11+; `demo-kratos` is a
+fake project, nothing real is touched). It covers the allowlist, member and payment field checks, and who
+can create, read, edit or delete join requests. CI runs all three before any deploy.
 
 `tests/qr.test.mjs` checks `public/qr.js` against reference QR codes in `tests/fixtures/qr.json`, made by
 `python tools/make-qr-fixtures.py` (needs `pip install segno`; only to remake the fixtures).
