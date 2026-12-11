@@ -36,7 +36,7 @@ nav{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px sol
 .navpill{position:absolute;left:0;bottom:0;height:3px;width:0;border-radius:3px;background:var(--accent);pointer-events:none;z-index:0;will-change:transform,width}
 nav button{flex:1;min-width:84px;border:0;background:none;color:var(--muted);font:inherit;font-weight:600;padding:14px 10px;cursor:pointer;position:relative;z-index:1;transition:color .2s,transform .18s cubic-bezier(.3,1.4,.5,1);-webkit-tap-highlight-color:transparent}
 nav button.on{color:var(--ink)}
-nav .navqr{flex:none;min-width:0;color:var(--accent-text)}
+nav .navqr{flex:none;min-width:0}
 @media (hover:hover) and (pointer:fine){nav .navqr:hover{filter:brightness(1.1)}}
 main{max-width:1000px;margin:0 auto;padding:16px 16px 60px}
 .bar{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-bottom:10px}
@@ -106,6 +106,7 @@ dialog[open]{animation:dlg-in .18s var(--ease-out)}
 .preview{background:#1f3d33;color:#e7f6ee;border-radius:14px 14px 14px 4px;padding:10px 14px;font-size:14px;white-space:pre-wrap;margin:4px 0 10px;overflow-wrap:anywhere;max-width:92%;box-shadow:0 1px 0 rgba(0,0,0,.25)}
 .preview-label{margin:12px 0 0;font-size:12px;font-weight:700;color:var(--muted)}
 .tick{width:22px;height:22px;min-height:0;margin:0;flex:none;accent-color:var(--accent);cursor:pointer}
+.enqbar .hint{margin:0}
 .tickhit{display:flex;align-items:center;justify-content:center;width:44px;min-height:44px;margin:-10px -6px -10px -10px;flex:none;cursor:pointer}
 .item .chip{align-self:flex-start;margin-top:4px;display:inline-block}
 .tickl{display:flex;align-items:center;gap:10px;font-weight:600;min-height:44px;cursor:pointer}

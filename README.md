@@ -47,7 +47,8 @@ The app rewrites it whenever plans change. If it can't load, the page still work
 The Enquiries tab lists people who asked but haven't joined, newest first, with the plan they asked
 about and when they were last messaged (the tab badge counts people not messaged yet). Tick people
 and tap **Send message** to open their WhatsApp chats one at a time with the message from
-Settings → WhatsApp messages → Message to enquiries. **Make member** adds them like Approve.
+Settings → WhatsApp messages → Message to enquiries. After sending each one, tap **Sent** so it is
+marked as messaged (**Not sent** leaves it unmarked). **Make member** adds them like Approve.
 
 - `joinKey` is 24 random characters in the settings document, made the first time the QR card is
   opened. **Make a new code** replaces it, and old printed codes stop working.

@@ -12,7 +12,7 @@ const THEME=(ENV&&ENV.theme)||{};
 const GYM=THEME.name||'Kratos Gym';
 const DEFAULT_MSG="Hi {name}, this is Kratos Gym. Your membership end date is {expiry}. Renewal fee: {amount}. Thank you.";
 const DEFAULT_RECEIPT="Received {amount} from {name} on {date} at Kratos Gym. Your membership is now paid until {expiry}. Thank you.";
-const DEFAULT_MKT="Hi {name}, this is Kratos Gym. You asked about joining us. Reply here or come to the desk and we'll get you started.";
+const DEFAULT_MKT="Hi {name}, this is Kratos Gym. You asked about joining us. Reply here or come to the desk and we'll get you started. Reply STOP if you'd rather not hear from us.";
 const MODES=['UPI','Cash','Bank transfer','Other'];
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
@@ -23,11 +23,13 @@ const rupee=n=>'₹'+Number(n||0).toLocaleString('en-IN');
 const monthLabel=m=>parse(m+'-01').toLocaleDateString('en-IN',{month:'long',year:'numeric'});
 const shortMonth=m=>parse(m+'-01').toLocaleDateString('en-IN',{month:'short'});
 const fmtDate=s=>s?parse(s.slice(0,10)).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}):'';
+// Short date for chips: the year only when it isn't this year.
+const fmtDay=s=>s&&s.slice(0,4)===today.slice(0,4)?parse(s.slice(0,10)).toLocaleDateString('en-IN',{day:'numeric',month:'short'}):fmtDate(s);
 const addMonth=(m,n)=>{const d=parse(m+'-01');d.setMonth(d.getMonth()+n);return ymd(d).slice(0,7)};
 // first letter or digit of the first two words; skips emoji so they are never cut in half
 const initials=n=>n.trim().split(/\s+/).map(w=>(w.match(/[\p{L}\p{N}]/u)||[''])[0]).filter(Boolean).slice(0,2).join('').toUpperCase();
 const byName=(a,b)=>a.name.localeCompare(b.name);
-const plural=(n,w)=>n+' '+w+(n===1?'':'s');
+const plural=(n,w,pl=w+'s')=>n+' '+(n===1?w:pl);
 const fresh=()=>({version:4,members:[],payments:[],enquiries:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,marketingTemplate:DEFAULT_MKT,joinKey:null});
 
 let state=fresh(), tab='collect';
@@ -236,17 +238,17 @@ function enqBar(){
   const sel=[...ui.enqSel].filter(id=>state.enquiries.some(e=>e.id===id)), q=marketingQueue(state.enquiries,sel), nop=sel.length-q.length;
   const all=state.enquiries.length&&sel.length===state.enquiries.length;
   return `<div class="enqbar" id="enq-bar"><label class="tickl"><input type="checkbox" class="tick" data-act="enq-all"${all?' checked':''}> Select all</label>
-    <button class="btn primary" data-act="enq-send">Send message (${q.length})</button>${nop?`<span class="hint" style="margin:0">${nop} without a phone</span>`:''}</div>`;
+    <button class="btn primary" data-act="enq-send">Send message (${q.length})</button>${nop?`<span class="hint">${nop} without a phone</span>`:''}</div>`;
 }
 function viewEnquiries(){
   if(!state.enquiries.length)return empty('No enquiries yet','When someone scans the join code just to ask, tap Enquiry on their request in To collect. They show up here so you can message them later.');
   const list=[...state.enquiries].sort((a,b)=>(b.received||'').localeCompare(a.received||'')||byName(a,b));
-  return `<h2 class="sect">Enquiries <span class="n">(${list.length})</span></h2>${enqBar()}<div class="list" id="enq-list">${list.map(e=>`<div class="item">
+  return `<h2 class="sect">Enquiries <span class="n">(${list.length})</span></h2>${enqBar()}<p class="sr" id="enq-live" aria-live="polite"></p><div class="list" id="enq-list">${list.map(e=>`<div class="item">
     <label class="tickhit"><input type="checkbox" class="tick" data-act="enq-toggle" data-id="${esc(e.id)}" aria-label="Select ${esc(e.name||'No name')}"${ui.enqSel.has(e.id)?' checked':''}></label>
-    <span class="grow"><b>${esc(e.name||'No name')}</b><small>${esc(e.phone||'No phone')}, ${esc(enqPlan(e))}</small><small>Asked ${fmtDate(e.received)}</small>${e.lastMessaged?`<span class="chip ok">Messaged ${fmtDate(e.lastMessaged).replace(/ \d{4}$/,'')}</span>`:'<span class="chip up">Not messaged yet</span>'}</span>
+    <span class="grow"><b>${esc(e.name||'No name')}</b><small>${esc(e.phone||'No phone')}, ${esc(enqPlan(e))}</small><small>Asked ${fmtDate(e.received)}</small>${e.lastMessaged?`<span class="chip ok">Messaged ${fmtDay(e.lastMessaged)}</span>`:'<span class="chip up">Not messaged yet</span>'}</span>
     <span class="actions"><button class="btn sm ghost" data-act="enq-delete" data-id="${esc(e.id)}" aria-label="Delete enquiry from ${esc(e.name||'No name')}">Delete</button><button class="btn primary sm" data-act="enq-member" data-id="${esc(e.id)}" aria-label="Make ${esc(e.name||'No name')} a member">Make member</button></span></div>`).join('')}</div>`;
 }
-const refreshEnqBar=()=>{const b=document.getElementById('enq-bar');if(b)b.outerHTML=enqBar()};
+const refreshEnqBar=()=>{const b=document.getElementById('enq-bar');if(b)b.outerHTML=enqBar();const l=document.getElementById('enq-live');if(l)l.textContent=ui.enqSel.size+' selected'};
 const joinUrl=()=>new URL('join.html?k='+encodeURIComponent(state.joinKey||''),location.href).href;
 function qrDialog(){
   if(!state.joinKey){state.joinKey=randomKey(24);save()}
@@ -360,6 +362,7 @@ function viewSettings(){
     <label class="field" for="set-mkt"><span>Message to enquiries</span></label>
     <textarea id="set-mkt" rows="3">${esc(state.marketingTemplate)}</textarea>
     <p class="preview-label">Preview</p><div class="preview" id="mkt-preview">${esc(fillMkt({name:'Asha'}))}</div>
+    <p class="warn" id="mkt-warn"${state.marketingTemplate.includes('{name}')?' hidden':''}>This message has no <code>{name}</code>, so it won't greet people by name.</p>
     <p class="hint">Keep <code>{name}</code>. It fills in automatically. Send it from the Enquiries page. <button class="link u" data-act="reset-mkt">Reset</button></p></div>
   <button class="item" data-act="join-qr" style="margin-bottom:12px"><span class="grow"><b>Join QR code</b><small>New members scan it to send their details</small></span><span class="chev" aria-hidden="true">›</span></button>
   <button class="item" data-act="tab" data-id="reports" style="margin-bottom:16px"><span class="grow"><b>Reports &amp; income</b><small>Money received, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
@@ -440,7 +443,7 @@ function render(){
   document.querySelectorAll('nav button').forEach(b=>{const on=b.dataset.id===navTab;b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   placePill(pillTab!==null&&pillTab!==navTab);pillTab=navTab;
   navBadge('collect',joinReqs.length,n=>plural(n,'join request'));
-  navBadge('enquiries',state.enquiries.filter(e=>!e.lastMessaged).length,n=>plural(n,'enquiry').replace('enquirys','enquiries')+' not messaged yet');
+  navBadge('enquiries',state.enquiries.filter(e=>!e.lastMessaged).length,n=>plural(n,'enquiry','enquiries')+' not messaged yet');
   document.getElementById('main').innerHTML=VIEWS[tab]();
 }
 
@@ -544,10 +547,11 @@ function showQueue(){
   openDlg(`<h2>${mkt?'Send messages':'Send reminders'}</h2><p class="hint" style="margin:-6px 0 0" id="q-pos">${q.i+1} of ${q.ids.length}</p>
     <div class="rowline"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b id="q-name">${esc(m.name)}</b><small style="display:block;color:var(--muted)">${mkt?esc(enqPlan(m)):statusText(m)+(m.paidUntil?', paid until '+fmtDate(m.paidUntil):'')}</small></span></div>
     ${ph?`<div class="preview" id="q-msg">${esc(mkt?fillMkt(m):fillMsg(m))}</div>
-      <p class="hint" style="margin:0">${q.sent?'Tap send in WhatsApp, then come back here for the next one.':'Opens WhatsApp with the message filled in.'}</p>`
+      <p class="hint" style="margin:0">${q.sent?(mkt?'Tap send in WhatsApp, then come back and tap Sent.':'Tap send in WhatsApp, then come back here for the next one.'):'Opens WhatsApp with the message filled in.'}</p>`
       :'<p class="warn" id="q-nophone">No valid phone number. This member will be skipped.</p>'}
     <div class="dlg-actions"><span class="left"><button type="button" class="btn ghost" data-act="dlg-close">Stop</button></span>
       ${ph&&!q.sent?`<button type="button" class="btn" data-act="q-next">Skip</button><button type="button" class="btn primary" data-act="q-open">Open WhatsApp</button>`
+        :mkt&&ph?`<button type="button" class="btn" data-act="q-next">Not sent</button><button type="button" class="btn primary" data-act="q-sent">Sent</button>`
         :`<button type="button" class="btn primary" data-act="q-next">${q.i+1<q.ids.length?'Next':'Finish'}</button>`}</div>`,()=>false);
   // the dialog content was replaced, so put keyboard focus back on the next step's main button
   dlg.querySelector('.btn.primary').focus();
@@ -655,9 +659,10 @@ const ACT={
   'search-clear':()=>{ui.search='';render();document.getElementById('s-search')?.focus()},
   'remind-all':()=>{const L=collectLists();queue={ids:[...L.today,...L.soon,...L.expired].filter(m=>waNumber(m.phone)).map(m=>m.id),i:0,opened:0,skipped:0,sent:false};if(queue.ids.length)showQueue()},
   'q-open':()=>{if(!queue)return;
-    if(queue.kind==='mkt'){const e=state.enquiries.find(x=>x.id===queue.ids[queue.i]);if(!e)return;window.open(waLink(e,fillMkt(e)),'_blank');e.lastMessaged=today;save()}
+    if(queue.kind==='mkt'){const e=state.enquiries.find(x=>x.id===queue.ids[queue.i]);if(!e)return;window.open(waLink(e,fillMkt(e)),'_blank')}
     else{const m=memberById(queue.ids[queue.i]);window.open(waLink(m,fillMsg(m)),'_blank')}
     queue.opened++;queue.sent=true;showQueue()},
+  'q-sent':()=>{if(!queue)return;const e=state.enquiries.find(x=>x.id===queue.ids[queue.i]);if(e){e.lastMessaged=today;save()}queue.i++;queue.sent=false;showQueue()},
   'q-next':()=>{if(!queue)return;if(!queue.sent)queue.skipped++;queue.i++;queue.sent=false;showQueue()},
   'reset-msg':()=>{state.waTemplate=DEFAULT_MSG;save();render();toast('Message reset')},
   'reset-mkt':()=>{state.marketingTemplate=DEFAULT_MKT;save();render();toast('Message reset')},
@@ -700,7 +705,7 @@ document.addEventListener('input',e=>{
   const t=e.target;
   if(t.id==='s-search'){ui.search=t.value;const el=document.getElementById('s-list');if(el)el.innerHTML=memberListHtml()}
   else if(t.id==='set-msg'){const keep=state.waTemplate;state.waTemplate=t.value||DEFAULT_MSG;document.getElementById('msg-preview').textContent=fillMsg(previewMember());state.waTemplate=keep}
-  else if(t.id==='set-mkt'){const keep=state.marketingTemplate;state.marketingTemplate=t.value||DEFAULT_MKT;document.getElementById('mkt-preview').textContent=fillMkt({name:'Asha'});state.marketingTemplate=keep}
+  else if(t.id==='set-mkt'){const keep=state.marketingTemplate;state.marketingTemplate=t.value||DEFAULT_MKT;document.getElementById('mkt-preview').textContent=fillMkt({name:'Asha'});document.getElementById('mkt-warn').hidden=t.value.includes('{name}')||!t.value.trim();state.marketingTemplate=keep}
   else if(t.id==='set-receipt'){const s=previewMember(),keep=state.receiptTemplate;state.receiptTemplate=t.value||DEFAULT_RECEIPT;document.getElementById('receipt-preview').textContent=fillReceipt(s,{amount:planOf(s).price,date:today,mode:'UPI',coverEnd:s.paidUntil,planId:planOf(s).id});state.receiptTemplate=keep}
   else if(['pay-amount','pay-join','pay-date'].includes(t.id))paySummary(memberById(dlgMember()));
 });

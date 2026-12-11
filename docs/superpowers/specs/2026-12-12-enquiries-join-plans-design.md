@@ -27,10 +27,10 @@ so it gets the most prominent button. One toast bug made the app look broken.
    last messaged date. Row actions: **Make member** (same as Approve, removes the enquiry), **Delete**
    (confirm). A checkbox per row plus "Select all"; **Send message (n)** runs the existing
    one-chat-at-a-time WhatsApp queue with the marketing template and stamps `lastMessaged` (today) on
-   each enquiry when its chat is opened.
+   each enquiry when the owner taps **Sent** after its chat (review fix; opening alone does not stamp).
 6. **Marketing template** in Settings, below the reminder templates. Placeholder `{name}`. Default:
-   "Hi {name}, this is Kratos Gym. Thanks for visiting us. Come in this week to start your
-   membership." (copy pass in /build-ui may refine).
+   "Hi {name}, this is Kratos Gym. You asked about joining us. Reply here or come to the desk and
+   we'll get you started. Reply STOP if you'd rather not hear from us." Settings warns when `{name}` is missing.
 7. **Bottom nav:** `To collect · Members · (QR) · Enquiries · Settings`. The QR button is round,
    larger, accent red, lifted slightly above the bar, with a QR glyph and accessible name
    "Join QR code"; it opens the existing QR dialog (it is an action, not a tab). Enquiries tab shows a
