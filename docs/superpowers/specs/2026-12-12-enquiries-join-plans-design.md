@@ -1,6 +1,6 @@
 # Enquiries, join-form plans, QR nav button, toast fix — design
 
-Date: 2026-12-12. Branch `feature/enquiries` off `dev`. Status: awaiting approval.
+Date: 2026-12-12. Branch `feature/enquiries` off `dev`. Status: approved 2026-12-12.
 
 ## Why
 
