@@ -285,11 +285,21 @@ async def billing(b):
     await ctx.close()
 
 async def resilience(b):
+    # splash: no request for a Durlin mark that isn't there; header fades in afterwards
+    ctx, pg = await new_page(b)
+    await pg.goto(URL); await pg.wait_for_timeout(600)
+    ha = await pg.evaluate("getComputedStyle(document.querySelector('header')).animationName")
+    check('header fades in after the splash', 'hdr' in ha, ha)
+    await ctx.close()
     # first open offline with empty cache must not look like an empty account
     ctx, pg = await new_page(b)
     await pg.goto(URL)
     await pg.evaluate("localStorage.setItem('fakefs',JSON.stringify({'studios/kratos/members/x':{name:'X',planId:'monthly',active:true}}));localStorage.setItem('fake-user',JSON.stringify({email:'a@b.c'}));localStorage.setItem('fake-offline','1');localStorage.setItem('fake-empty-cache','1')")
     await pg.reload(); await pg.wait_for_timeout(500)
+    sp = await pg.evaluate("(()=>{const s=document.querySelector('.splash');if(!s)return null;const by=s.querySelector('.splash-by');return [getComputedStyle(document.querySelector('header')).display,!!s.querySelector('img.splash-logo'),by&&by.innerText.replace(/\\s+/g,' ').trim(),!!document.querySelector('.gate')]})()")
+    dm = await pg.evaluate("(()=>{const i=document.querySelector('.splash-by img');return i&&[i.complete&&i.naturalWidth>0,i.getBoundingClientRect().width]})()")
+    check('splash shows the Durlin mark at 18px', dm is not None and dm[0] and 16 <= dm[1] <= 18, dm)
+    check('loading shows a logo splash with Powered by Durlin, no header or card', sp is not None and sp[0] == 'none' and sp[1] and sp[2] == 'Powered by Durlin' and not sp[3], sp)
     check('offline + empty cache: no fake empty app', await pg.locator('text=Add your first member').count() == 0 and await pg.locator('text=Loading your data').count() == 1)
     await ctx.set_offline(True); await pg.wait_for_timeout(200)
     check("offline + empty cache: says you're offline", await pg.locator("text=You're offline").count() == 1)
@@ -567,6 +577,10 @@ async def statuschips(b):
 async def enquiries(b):
     ctx, pg = await new_page(b, mobile=True)
     await signed_in_with_sample(pg)
+    rr = await pg.evaluate("(()=>{const b=document.querySelector('main button.item[data-id=reports]');return b&&[b.innerText.replace(/\\s+/g,' ').trim(),b.getBoundingClientRect().height>=44,!!document.querySelector('main .link.u[data-id=reports]')]})()")
+    check('To collect links to reports as a row like Settings', rr is not None and rr[0].startswith('Reports & income') and 'Income by month' in rr[0] and rr[1] and not rr[2], rr)
+    await pg.click('main button.item[data-id=reports]'); await pg.wait_for_timeout(150)
+    check('reports row opens Reports', await pg.locator('main h2 >> text=Money received').count() >= 1)
     await pg.click('nav >> text=Enquiries'); await pg.wait_for_timeout(150)
     et = await pg.inner_text('.empty p')
     check('empty enquiries text is one short line', len(et) <= 60, et)

@@ -279,7 +279,7 @@ function viewCollect(){
       <span class="actions">${ph?`<button class="btn sm" data-act="remind" data-id="${esc(m.id)}">Remind</button>`:'<span class="hint" style="margin:0">No phone</span>'}<button class="btn primary sm" data-act="pay" data-id="${esc(m.id)}">Take payment</button></span></div>`};
   const sect=(id,t,a)=>a.length?`<h2 class="sect" id="${id}">${t} <span class="n">(${a.length})</span></h2><div class="list">${a.map(row).join('')}</div>`:'';
   return h+sect('l-soon','Expires soon',L.soon)+sect('l-today','Expires today',L.today)+sect('l-expired','Expired',L.expired)+sect('l-new','Not paid yet',L.fresh)
-    +`<p class="hint" style="margin:16px 2px 0"><button class="link u" data-act="tab" data-id="reports">Money received and downloads</button></p>`;
+    +`<button class="item compact reports-row" style="margin-top:16px" data-act="tab" data-id="reports"><span class="grow"><b>Reports &amp; income</b><small>Income by month, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 
 /* ---------- Members ---------- */
@@ -363,7 +363,7 @@ function viewSettings(){
     <p class="warn" id="mkt-warn"${state.marketingTemplate.includes('{name}')?' hidden':''}>This message has no <code>{name}</code>, so it won't greet people by name.</p>
     <p class="hint">Keep <code>{name}</code>. It fills in automatically. Send it from the Enquiries page. <button class="link u" data-act="reset-mkt">Reset</button></p></div></div>
   <button class="item" data-act="join-qr" style="margin-bottom:12px"><span class="grow"><b>Join QR code</b><small>New members scan it to send their details</small></span><span class="chev" aria-hidden="true">›</span></button>
-  <button class="item" data-act="tab" data-id="reports" style="margin-bottom:16px"><span class="grow"><b>Reports &amp; income</b><small>Money received, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
+  <button class="item compact reports-row" style="margin-bottom:16px" data-act="tab" data-id="reports"><span class="grow"><b>Reports &amp; income</b><small>Income by month, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
   <div class="card"><h2>Backup</h2><p class="hint">Your data is safe in your account and on all your devices. A backup file is an extra copy, so download one now and then.</p>
     <div class="rowline"><button class="btn" data-act="backup">Download backup</button><span class="hint" style="margin:0">Last: ${lb?fmtDate(lb):'never'}</span></div></div>
   <div class="card"><h2>Account</h2><div class="rowline"><span class="grow" style="min-width:0;overflow-wrap:anywhere">${esc(user&&user.email||'')}${IS_PROD?'':` <span class="pill">${esc(ENV.name)}</span>`}</span><button class="btn sm" data-act="signout">Sign out</button></div>
@@ -426,17 +426,31 @@ function gate(){
   if(phase==='signedout')return card(`Welcome to ${esc(GYM)}`,'','<button class="btn primary" data-act="signin">Sign in with Google</button>');
   if(phase==='denied')return card('No access',`<b>${esc(user&&user.email||'This account')}</b> doesn't have access.`,'<button class="btn primary" data-act="signout">Use a different account</button>');
   if(phase==='loading'&&!navigator.onLine)return card("You're offline",'Connect once to load your data. After that it works offline.');
-  return card(phase==='loading'?'Loading your data…':'Starting…','');
+  // Starting and loading: just the logo, nothing to read.
+  return `<div class="splash" role="status"><img class="splash-logo" src="logo.svg" alt="" width="112" height="112"><span class="sr">Loading your data…</span>
+    <p class="splash-by"><span>Powered by</span>${DURLIN_MARK?`<img src="${DURLIN_MARK}" alt="" width="18" height="18">`:''}<b>Durlin</b></p></div>`;
 }
 function navBadge(id,n,say){
   const b=document.querySelector(`nav [data-id=${id}]`);let nb=b.querySelector('.nbadge');
   if(n){if(!nb){nb=document.createElement('span');nb.className='nbadge';b.append(nb)}nb.innerHTML=`<span aria-hidden="true">${n>99?'99+':n}</span><span class="sr">, ${say(n)}</span>`}
   else if(nb)nb.remove();
 }
+// Durlin's mark beside "Powered by" (null hides it).
+const DURLIN_MARK='durlin.svg';
+// Leaving the splash: the header fades in instead of popping.
+function endSplash(done){
+  const b=document.body,was=b.classList.contains('splashing');
+  b.classList.toggle('splashing',!done);
+  if(done&&was)b.classList.add('unsplash');
+}
+document.body.classList.add('splashing');
 function render(){
   const ready=phase==='ready';
   document.querySelector('nav').hidden=!ready;
-  if(!ready){document.getElementById('main').innerHTML=gate();return}
+  if(!ready){
+    const m=document.getElementById('main');m.innerHTML=gate();
+    endSplash(!m.querySelector('.splash'));return}
+  endSplash(true);
   const navTab=NAV_OF[tab]||tab;
   document.querySelectorAll('nav button').forEach(b=>{const on=b.dataset.id===navTab;b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   placePill(pillTab!==null&&pillTab!==navTab);pillTab=navTab;
