@@ -156,7 +156,7 @@ async def collect(b):
     check('expiring rows show days left', await pg.locator('text=3 days left').count() == 1)
     check('sample paidUntil matches the spec maths', member_named(await fs(pg), 'Rahul Menon')[1]['paidUntil'] == '2026-01-30')
     # reminder queue: one chat at a time
-    check('reminder count leaves out members without a phone', 'Send reminders (5)' in await pg.inner_text('[data-act=remind-all]') and await pg.locator('main >> text=1 member without a phone number').count() == 1)
+    check('reminder count leaves out members without a phone', 'Send reminders (5)' in await pg.inner_text('[data-act=remind-all]') and await pg.locator('main >> text=1 without a phone').count() == 1)
     await pg.click('[data-act=remind-all]'); await pg.wait_for_timeout(100)
     check('queue: starts at 1 of 5 with the most urgent', (await pg.inner_text('#q-pos')) == '1 of 5' and (await pg.inner_text('#q-name')) == 'Rahul Menon')
     check('queue: nothing opened before tapping', await opened(pg) == [])
@@ -461,8 +461,12 @@ async def joinapp(b):
     settings = lambda d: d['studios/kratos']
     await pg.click('nav >> text=Settings'); await pg.click('[data-act=join-qr]'); await pg.wait_for_timeout(200)
     key = settings(await fs(pg)).get('joinKey') or ''
-    link = await pg.input_value('#qr-link')
-    check('QR card focuses Done', await pg.evaluate("document.activeElement.dataset.act") == 'dlg-close')
+    link = await pg.inner_text('#qr-link')
+    x = await pg.evaluate("(()=>{const d=document.getElementById('dlg'),b=d.querySelector('.dlg-x');if(!b)return null;const r=b.getBoundingClientRect(),q=d.getBoundingClientRect();return [b.getAttribute('aria-label'),r.top-q.top,q.right-r.right,r.width>=40&&r.height>=40]})()")
+    check('QR dialog has a close X at the top right', x is not None and x[0] == 'Close' and x[1] < 30 and x[2] < 30 and x[3], x)
+    check('QR dialog has no Done button or long text', await pg.locator('dialog >> text=Done').count() == 0
+          and all(len(t) <= 40 for t in await pg.locator('dialog .hint').all_inner_texts()), await pg.locator('dialog .hint').all_inner_texts())
+    check('QR card focuses Copy link', await pg.evaluate("document.activeElement.dataset.act") == 'qr-copy')
     await pg.evaluate("window.print=()=>{window.__printed=document.body.classList.contains('print-qr')}")
     await pg.click('[data-act=qr-print]')
     printed = await pg.evaluate('window.__printed')
@@ -472,8 +476,9 @@ async def joinapp(b):
           and link.endswith('/join.html?k=' + key), link)
     await pg.click('[data-act=qr-new]'); await pg.wait_for_timeout(200)
     key2 = settings(await fs(pg)).get('joinKey') or ''
-    check('make a new code changes key', len(key2) == 24 and key2 != key and (await pg.input_value('#qr-link')).endswith(key2))
-    await pg.click('[data-act=dlg-close]')
+    check('make a new code changes key', len(key2) == 24 and key2 != key and (await pg.inner_text('#qr-link')).endswith(key2))
+    await pg.mouse.click(5, 5); await pg.wait_for_timeout(250)
+    check('clicking outside closes the QR dialog', not await pg.evaluate("document.getElementById('dlg').open"))
     await pg.locator('[data-act=plan-edit]').first.click(); await pg.fill('input[name=price]', '1100'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
     d = await fs(pg)
     check('plan edit keeps joinKey', settings(d)['plans'][0]['price'] == 1100 and settings(d).get('joinKey') == key2)
@@ -553,6 +558,9 @@ async def statuschips(b):
 async def enquiries(b):
     ctx, pg = await new_page(b, mobile=True)
     await signed_in_with_sample(pg)
+    await pg.click('nav >> text=Enquiries'); await pg.wait_for_timeout(150)
+    et = await pg.inner_text('.empty p')
+    check('empty enquiries text is one short line', len(et) <= 60, et)
     today = dt.date.today().isoformat()
     enqs = lambda d: {k.split('/')[-1]: v for k, v in d.items() if '/enquiries/' in k}
     req = lambda rid, name, phone, plan: pg.evaluate(f"window.__fakeRemote('studios/kratos/joinRequests/{rid}',{json.dumps({'name': name, 'phone': phone, 'planId': plan, 'key': 'K' * 24, 'createdAt': {}})})")

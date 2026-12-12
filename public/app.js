@@ -218,10 +218,10 @@ function backupBanner(){
   if(!state.members.length)return'';
   const lb=state.lastBackup, days=lb?Math.floor((Date.now()-new Date(lb))/864e5):null;
   if(lb&&days<30)return'';
-  return `<div class="banner"><span class="grow">${lb?`Last backup was ${days} days ago.`:'No backup yet.'} Your data is in the cloud, but an occasional backup file is a good extra safety copy.</span><button class="btn sm" data-act="backup">Back up now</button></div>`;
+  return `<div class="banner"><span class="grow">${lb?`Last backup ${days} days ago.`:'No backup file yet.'}</span><button class="btn sm" data-act="backup">Back up now</button></div>`;
 }
 const monthInput=id=>`<label class="field month"><span>Month</span><input type="month" id="${id}" value="${ui.month}" max="${addMonth(thisMonth,1)}"></label>`;
-const demoLink=()=>IS_PROD?'':'<p class="hint" style="margin-top:14px">Just exploring? <a href="#" data-act="demo">Load sample data</a></p>';
+const demoLink=()=>IS_PROD?'':'<p class="hint" style="margin-top:14px"><a href="#" data-act="demo">Load sample data</a></p>';
 
 /* ---------- To collect ---------- */
 function joinRequestsHtml(){
@@ -241,7 +241,7 @@ function enqBar(){
     <button class="btn primary" data-act="enq-send">Send message (${q.length})</button>${nop?`<span class="hint">${nop} without a phone</span>`:''}</div>`;
 }
 function viewEnquiries(){
-  if(!state.enquiries.length)return empty('No enquiries yet','When someone scans the join code just to ask, tap Enquiry on their request in To collect. They show up here so you can message them later.');
+  if(!state.enquiries.length)return empty('No enquiries yet','Tap Enquiry on a join request to add one.');
   const list=[...state.enquiries].sort((a,b)=>(b.received||'').localeCompare(a.received||'')||byName(a,b));
   return `<h2 class="sect">Enquiries <span class="n">(${list.length})</span></h2>${enqBar()}<p class="sr" id="enq-live" aria-live="polite"></p><div class="list" id="enq-list">${list.map(e=>`<div class="item">
     <label class="tickhit"><input type="checkbox" class="tick" data-act="enq-toggle" data-id="${esc(e.id)}" aria-label="Select ${esc(e.name||'No name')}"${ui.enqSel.has(e.id)?' checked':''}></label>
@@ -253,17 +253,16 @@ const joinUrl=()=>new URL('join.html?k='+encodeURIComponent(state.joinKey||''),l
 function qrDialog(){
   if(!state.joinKey){state.joinKey=randomKey(24);save()}
   const url=joinUrl();
-  openDlg(`<h2>Join QR code</h2>
-    <p class="hint">New members scan this at the desk and send their name and number. Their request shows up in To collect for you to approve.</p>
+  openDlg(`<div class="dlg-head"><h2>Join QR code</h2><button type="button" class="dlg-x" data-act="dlg-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <p class="hint">Requests appear in To collect.</p>
     <div class="qr">${qrSvg(url,6)}</div>
-    <label class="field"><span>Join link</span><input id="qr-link" readonly value="${esc(url)}"></label>
-    <div class="row"><button type="button" class="btn" data-act="qr-copy">Copy link</button><button type="button" class="btn" data-act="qr-print">Print</button><button type="button" class="btn ghost" data-act="qr-new">Make a new code</button></div>
-    <p class="hint" style="margin-top:10px">A new code stops old printed copies from working.</p>
-    <div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Done</button></div>`,()=>false,true);
-  dlg.querySelector('[data-act=dlg-close]').focus();
+    <p class="qr-url" id="qr-link">${esc(url)}</p>
+    <div class="qr-acts"><button type="button" class="btn" data-act="qr-copy">Copy link</button><button type="button" class="btn" data-act="qr-print">Print</button></div>
+    <p class="qr-foot"><button type="button" class="link u" data-act="qr-new">Make a new code</button></p>`,()=>false,true);
+  dlg.querySelector('[data-act=qr-copy]').focus();
 }
 function viewCollect(){
-  if(!state.members.length)return joinRequestsHtml()+empty('Add your first member','Add a member to start tracking renewals.',`<button class="btn primary" data-act="member-new">Add a member</button>${demoLink()}`);
+  if(!state.members.length)return joinRequestsHtml()+empty('Add your first member','',`<button class="btn primary" data-act="member-new">Add a member</button>${demoLink()}`);
   const L=collectLists(), dueList=[...L.today,...L.soon,...L.expired], queue=dueList.filter(m=>waNumber(m.phone)), noPhone=dueList.length-queue.length;
   const due=dueList.reduce((t,m)=>t+Number(planOf(m).price||0),0);
   const inc=received(thisMonth).total;
@@ -272,9 +271,9 @@ function viewCollect(){
       <div class="stat up"><small>Expires today</small><b>${L.today.length}</b></div>
       <div class="stat due"><small>Expired</small><b>${L.expired.length}</b></div>
       <div class="stat ok"><small>Received in ${shortMonth(thisMonth)}</small><b>${rupee(inc)}</b></div></div>`;
-  if(queue.length)h+=`<div class="rowline" style="margin:0 2px 6px"><button class="btn primary" data-act="remind-all">Send reminders (${queue.length})</button><span class="hint" style="margin:0">Renewals due: ${rupee(due)}${noPhone?`. ${plural(noPhone,'member')} without a phone number`:''}</span></div>`;
-  else if(dueList.length)h+=`<p class="hint" style="margin:0 2px 6px">Renewals due: ${rupee(due)}. No one due has a phone number for reminders.</p>`;
-  else h+='<p class="hint" style="text-align:center;margin:8px 0">Everyone is paid up. Nothing to collect.</p>';
+  if(queue.length)h+=`<div class="rowline" style="margin:0 2px 6px"><button class="btn primary" data-act="remind-all">Send reminders (${queue.length})</button><span class="hint" style="margin:0">Due ${rupee(due)}${noPhone?`, ${noPhone} without a phone`:''}</span></div>`;
+  else if(dueList.length)h+=`<p class="hint" style="margin:0 2px 6px">Due ${rupee(due)}. No phone numbers to remind.</p>`;
+  else h+='<p class="hint" style="text-align:center;margin:8px 0">All paid up.</p>';
   const row=m=>{const p=planOf(m),ph=waNumber(m.phone);
     return `<div class="item">${dayCounter(m)}<span class="grow"><button class="link" data-act="open-member" data-id="${esc(m.id)}">${esc(m.name)}</button><small>${esc(p.name)}, ${rupee(p.price)}</small><small>${m.paidUntil?'Paid until '+fmtDate(m.paidUntil):'No payment yet'}</small>${m.paidUntil?`<small class="sr">${statusText(m)}</small>`:''}</span>
       <span class="actions">${ph?`<button class="btn sm" data-act="remind" data-id="${esc(m.id)}">Remind</button>`:'<span class="hint" style="margin:0">No phone</span>'}<button class="btn primary sm" data-act="pay" data-id="${esc(m.id)}">Take payment</button></span></div>`};
@@ -339,8 +338,7 @@ function viewReports(){
       <div class="stat"><small>Financial year ${fs.slice(0,4)}–${String(+fs.slice(0,4)+1).slice(2)}</small><b>${rupee(fyTotal)}</b><small>Apr – Mar</small></div></div>
       <h3 class="chart-t">Received per month, last 12 months</h3>
       <div class="bars" aria-hidden="true">${last12.map(([x,v])=>`<div class="barc${x===m?' cur':''}" title="${monthLabel(x)}: ${rupee(v)}"><span class="bv">${x===m&&v?rupee(v):''}</span><div class="ibar" style="--h:${(v/mx).toFixed(3)}"></div><small>${shortMonth(x).slice(0,3)}</small></div>`).join('')}</div>
-      <table class="sr"><caption>Received per month</caption><tr><th scope="col">Month</th><th scope="col">Received</th></tr>${last12.map(([x,v])=>`<tr><td>${monthLabel(x)}</td><td>${rupee(v)}</td></tr>`).join('')}</table>
-      <p class="hint" style="margin:8px 0 0">Counted by the date money was received.</p></div>
+      <table class="sr"><caption>Received per month</caption><tr><th scope="col">Month</th><th scope="col">Received</th></tr>${last12.map(([x,v])=>`<tr><td>${monthLabel(x)}</td><td>${rupee(v)}</td></tr>`).join('')}</table></div>
     <div class="card"><h2>Download for Excel</h2><div class="row"><button class="btn" data-act="csv-pay">All payments (CSV)</button><button class="btn ghost" data-act="csv-members">Members (CSV)</button></div></div>`;
 }
 
@@ -425,9 +423,9 @@ const NAV_OF={member:'members',reports:'settings'};
 function gate(){
   const card=(t,p,a)=>`<div class="gate"><img src="icon-192.png" alt="" width="72" height="72"><h2>${t}</h2>${p?`<p>${p}</p>`:''}${a||''}</div>`;
   if(phase==='noconfig')return card('Not configured','This copy of the app has no Firebase settings (config.js).');
-  if(phase==='signedout')return card(`Welcome to ${esc(GYM)}`,'Sign in to see your members and renewals.','<button class="btn primary" data-act="signin">Sign in with Google</button>');
-  if(phase==='denied')return card('No access',`<b>${esc(user&&user.email||'This account')}</b> isn't allowed to use this app. Sign in with the account that was given access.`,'<button class="btn primary" data-act="signout">Use a different account</button>');
-  if(phase==='loading'&&!navigator.onLine)return card("You're offline",'Connect to the internet once so your data can load on this device. After that, the app works offline too.');
+  if(phase==='signedout')return card(`Welcome to ${esc(GYM)}`,'','<button class="btn primary" data-act="signin">Sign in with Google</button>');
+  if(phase==='denied')return card('No access',`<b>${esc(user&&user.email||'This account')}</b> doesn't have access.`,'<button class="btn primary" data-act="signout">Use a different account</button>');
+  if(phase==='loading'&&!navigator.onLine)return card("You're offline",'Connect once to load your data. After that it works offline.');
   return card(phase==='loading'?'Loading your data…':'Starting…','');
 }
 function navBadge(id,n,say){
@@ -455,6 +453,8 @@ addEventListener('resize',()=>document.querySelectorAll('.tpl textarea').forEach
 const dlg=document.getElementById('dlg');
 let dlgSubmit=null;
 function openDlg(html,onSubmit,pop){dlg.innerHTML=`<form>${html}</form>`;dlgSubmit=onSubmit;if(!dlg.open){dlg.classList.toggle('pop',!!pop);dlg.showModal()}}
+// Join QR only: a click on the backdrop closes it (form dialogs stay open so typing isn't lost).
+dlg.addEventListener('click',e=>{if(e.target===dlg&&dlg.classList.contains('pop'))dlg.close()});
 dlg.addEventListener('close',()=>{queue=null;if(pendingRender){pendingRender=false;render()}});
 dlg.addEventListener('submit',e=>{e.preventDefault();if(dlgSubmit&&dlgSubmit(new FormData(e.target))!==false){dlg.close();save();render()}});
 const cancelBtns=label=>`<button type="button" class="btn ghost" data-act="dlg-close">Cancel</button><button class="btn primary">${label}</button>`;
@@ -469,7 +469,7 @@ function memberForm(m){
     <div class="bar" style="margin:0"><label class="field grow"><span>Plan</span><select name="planId">${planOptions(m.planId)}</select></label>
     <label class="field grow"><span>Joined on</span><input name="joined" type="date" required value="${esc(m.joined||'')}"></label></div>
     ${canSetPaid?`<label class="field"><span>Already paid until (optional)</span><input name="paidUntil" type="date" value="${esc(m.paidUntil||'')}"></label>
-    <p class="hint" style="margin:-6px 0 0">Only for members who paid before you started using the app. Leave empty for a new member.</p>`:''}
+    <p class="hint" style="margin:-6px 0 0">Only if they paid before you used this app.</p>`:''}
     <label class="field"><span>Notes (optional)</span><textarea name="notes" rows="2" maxlength="500">${esc(m.notes)}</textarea></label>
     <div class="dlg-actions">${isNew?'':`<span class="left"><button type="button" class="btn sm" data-act="member-archive" data-id="${esc(m.id)}">${m.active?'Mark as left':'Re-join'}</button><button type="button" class="btn danger sm" data-act="member-delete" data-id="${esc(m.id)}">Delete</button></span>`}${cancelBtns(isNew?'Add':'Save')}</div>`,
   fd=>{const d={name:fd.get('name').trim(),phone:fd.get('phone').trim(),planId:fd.get('planId'),joined:fd.get('joined'),notes:fd.get('notes').trim()};
@@ -551,7 +551,7 @@ function showQueue(){
   openDlg(`<h2>${mkt?'Send messages':'Send reminders'}</h2><p class="hint" style="margin:-6px 0 0" id="q-pos">${q.i+1} of ${q.ids.length}</p>
     <div class="rowline"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b id="q-name">${esc(m.name)}</b><small style="display:block;color:var(--muted)">${mkt?esc(enqPlan(m)):statusText(m)+(m.paidUntil?', paid until '+fmtDate(m.paidUntil):'')}</small></span></div>
     ${ph?`<div class="preview" id="q-msg">${esc(mkt?fillMkt(m):fillMsg(m))}</div>
-      <p class="hint" style="margin:0">${q.sent?(mkt?'Tap send in WhatsApp, then come back and tap Sent.':'Tap send in WhatsApp, then come back here for the next one.'):'Opens WhatsApp with the message filled in.'}</p>`
+      <p class="hint" style="margin:0">${q.sent?'Send it in WhatsApp, then come back.':''}</p>`
       :'<p class="warn" id="q-nophone">No valid phone number. This member will be skipped.</p>'}
     <div class="dlg-actions"><span class="left"><button type="button" class="btn ghost" data-act="dlg-close">Stop</button></span>
       ${ph&&!q.sent?`<button type="button" class="btn" data-act="q-next">Skip</button><button type="button" class="btn primary" data-act="q-open">Open WhatsApp</button>`
@@ -621,7 +621,7 @@ const ACT={
   remind:id=>{const m=memberById(id);if(!waNumber(m.phone)){toast('No valid phone number for '+m.name);return}window.open(waLink(m,fillMsg(m)),'_blank')},
   'join-qr':()=>qrDialog(),
   'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state.joinKey=randomKey(24);save();qrDialog();toast('New code made')},
-  'qr-copy':()=>{const url=joinUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const i=document.getElementById('qr-link');if(i){i.focus();i.select()}toast('Copy the selected link')})},
+  'qr-copy':()=>{const url=joinUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const p=document.getElementById('qr-link');if(p)getSelection().selectAllChildren(p);toast('Copy the selected link')})},
   'qr-print':()=>{const url=joinUrl(),pq=document.getElementById('print-qr');
     pq.innerHTML=`<img src="logo.svg" alt="" width="96" height="96"><h1>Join Kratos Gym</h1><p>Scan with your phone camera and send your name and number.</p><div class="qr">${qrSvg(url,10)}</div><p class="url">${esc(url)}</p>`;
     document.body.classList.add('print-qr');addEventListener('afterprint',()=>document.body.classList.remove('print-qr'),{once:true});window.print()},
