@@ -428,23 +428,29 @@ function gate(){
   if(phase==='loading'&&!navigator.onLine)return card("You're offline",'Connect once to load your data. After that it works offline.');
   // Starting and loading: just the logo, nothing to read.
   return `<div class="splash" role="status"><img class="splash-logo" src="logo.svg" alt="" width="112" height="112"><span class="sr">Loading your data…</span>
-    <p class="splash-by"><span>Powered by</span><img src="durlin.svg" alt="" width="18" height="18"><b>Durlin</b></p></div>`;
+    <p class="splash-by"><span>Powered by</span>${DURLIN_MARK?`<img src="${DURLIN_MARK}" alt="" width="18" height="18">`:''}<b>Durlin</b></p></div>`;
 }
 function navBadge(id,n,say){
   const b=document.querySelector(`nav [data-id=${id}]`);let nb=b.querySelector('.nbadge');
   if(n){if(!nb){nb=document.createElement('span');nb.className='nbadge';b.append(nb)}nb.innerHTML=`<span aria-hidden="true">${n>99?'99+':n}</span><span class="sr">, ${say(n)}</span>`}
   else if(nb)nb.remove();
 }
+// Durlin's mark beside "Powered by". Set to 'durlin.svg' once public/durlin.svg is added (sw.js caches it when present).
+const DURLIN_MARK=null;
+// Leaving the splash: the header fades in instead of popping.
+function endSplash(done){
+  const b=document.body,was=b.classList.contains('splashing');
+  b.classList.toggle('splashing',!done);
+  if(done&&was)b.classList.add('unsplash');
+}
+document.body.classList.add('splashing');
 function render(){
   const ready=phase==='ready';
   document.querySelector('nav').hidden=!ready;
   if(!ready){
     const m=document.getElementById('main');m.innerHTML=gate();
-    const sp=m.querySelector('.splash');document.body.classList.toggle('splashing',!!sp);
-    // Durlin mark is optional: drop the image if public/durlin.svg isn't there yet.
-    sp?.querySelector('.splash-by img').addEventListener('error',e=>e.target.remove());
-    return}
-  document.body.classList.remove('splashing');
+    endSplash(!m.querySelector('.splash'));return}
+  endSplash(true);
   const navTab=NAV_OF[tab]||tab;
   document.querySelectorAll('nav button').forEach(b=>{const on=b.dataset.id===navTab;b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   placePill(pillTab!==null&&pillTab!==navTab);pillTab=navTab;

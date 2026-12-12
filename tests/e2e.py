@@ -285,6 +285,15 @@ async def billing(b):
     await ctx.close()
 
 async def resilience(b):
+    # splash: no request for a Durlin mark that isn't there; header fades in afterwards
+    ctx, pg = await new_page(b)
+    asked = []
+    pg.on('request', lambda r: asked.append(r.url) if 'durlin' in r.url else None)
+    await pg.goto(URL); await pg.wait_for_timeout(600)
+    check('splash does not request a missing durlin.svg', asked == [], asked)
+    ha = await pg.evaluate("getComputedStyle(document.querySelector('header')).animationName")
+    check('header fades in after the splash', 'hdr' in ha, ha)
+    await ctx.close()
     # first open offline with empty cache must not look like an empty account
     ctx, pg = await new_page(b)
     await pg.goto(URL)
