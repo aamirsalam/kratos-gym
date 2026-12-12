@@ -168,3 +168,24 @@ t('the public plan list is readable by anyone, writable only by the owner', asyn
     assert.ok(!ok(await read(who, 'studios/kratos')), who + ' read settings');
   }
 });
+
+const profile = { admissionNo: '120', address: 'Near ICICI Bank, Kalady', phone2: '9876500000', gender: 'female', age: 27,
+  guardianName: 'Rao', guardianPhone: '9876511111', experience: '1 year', goal: 'Strength', health: 'None',
+  termsAt: '2026-12-13', termsVersion: 1, termsHow: 'paper' };
+
+t('members may hold the admission form fields, within limits', async () => {
+  assert.ok(ok(await write('owner', 'studios/kratos/members/f1', { ...member, ...profile })));
+  for (const [k, v] of [['age', 200], ['age', '27'], ['gender', 'x'], ['address', 'a'.repeat(301)], ['health', 'h'.repeat(501)],
+    ['phone2', '1'.repeat(21)], ['termsHow', 'email'], ['termsVersion', 'one'], ['caste', 'x'], ['religion', 'y']])
+    assert.ok(!ok(await write('owner', 'studios/kratos/members/f2', { ...member, ...profile, [k]: v })), `member ${k}=${String(v).slice(0, 10)} allowed`);
+});
+
+t('join requests may carry the form fields and the terms tick; old pages still work', async () => {
+  const { termsAt, termsVersion, termsHow, admissionNo, ...form } = profile;
+  assert.ok(ok(await write('admin', 'studios/kratos', { plans: [], joinKey: KEY })));   // an earlier test makes a new code
+  const old = { name: 'Asha Rao', phone: '98765 11111', planId: 'monthly', key: KEY };
+  assert.ok(ok(await writeServerTime('public', 'studios/kratos/joinRequests/form-old', old)), 'old page request refused');
+  assert.ok(ok(await writeServerTime('public', 'studios/kratos/joinRequests/form-new', { ...old, ...form, terms: 1 })), 'new request refused');
+  for (const [k, v] of [['caste', 'x'], ['health', 'h'.repeat(501)], ['age', 4], ['terms', 'yes'], ['admissionNo', '5'], ['termsHow', 'paper']])
+    assert.ok(!ok(await writeServerTime('public', `studios/kratos/joinRequests/bad${k}`, { ...old, ...form, terms: 1, [k]: v })), `request ${k} allowed`);
+});

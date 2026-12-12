@@ -17,6 +17,18 @@ const good = () => ({
   lastBackup: '2026-11-20T10:00:00.000Z', waTemplate: 'Hello {name}', receiptTemplate: 'Thanks {name}',
 });
 
+test('admission form fields restore; unknown and invalid ones are dropped', () => {
+  const d = good();
+  Object.assign(d.members[0], { admissionNo: '120', address: 'Kalady', phone2: '+91 98765 00000', gender: 'Female', age: 27, guardianName: 'Rao',
+    guardianPhone: '12', experience: '1 year', goal: 'Strength', health: 'None', termsAt: '2026-12-13', termsVersion: 1, termsHow: 'paper', caste: 'x', religion: 'y' });
+  const m = sanitizeBackup(d, defaults).members[0];
+  assert.equal(m.phone2, '9876500000');
+  assert.equal(m.gender, 'female');
+  assert.equal(m.termsHow, 'paper');
+  for (const k of ['caste', 'religion', 'guardianPhone']) assert.ok(!(k in m), k + ' kept');
+  assert.deepEqual(Object.keys(sanitizeBackup(good(), defaults).members[1]).sort(), ['active', 'id', 'joined', 'left', 'name', 'notes', 'paidUntil', 'phone', 'planId']);
+});
+
 test('a normal backup restores unchanged, new fields kept', () => {
   const d = good(), out = sanitizeBackup(d, defaults);
   assert.deepEqual(out.members, d.members);
