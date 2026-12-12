@@ -156,7 +156,7 @@ async def collect(b):
     check('expiring rows show days left', await pg.locator('text=3 days left').count() == 1)
     check('sample paidUntil matches the spec maths', member_named(await fs(pg), 'Rahul Menon')[1]['paidUntil'] == '2026-01-30')
     # reminder queue: one chat at a time
-    check('reminder count leaves out members without a phone', 'Send reminders (5)' in await pg.inner_text('[data-act=remind-all]') and await pg.locator('main >> text=1 member without a phone number').count() == 1)
+    check('reminder count leaves out members without a phone', 'Send reminders (5)' in await pg.inner_text('[data-act=remind-all]') and await pg.locator('main >> text=1 without a phone').count() == 1)
     await pg.click('[data-act=remind-all]'); await pg.wait_for_timeout(100)
     check('queue: starts at 1 of 5 with the most urgent', (await pg.inner_text('#q-pos')) == '1 of 5' and (await pg.inner_text('#q-name')) == 'Rahul Menon')
     check('queue: nothing opened before tapping', await opened(pg) == [])
@@ -201,6 +201,8 @@ async def billing(b):
     await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await pg.wait_for_timeout(200)
     await pg.click('main [data-act=pay]')
     check('second payment: no joining fee field', await pg.locator('#pay-join').count() == 0)
+    px = await pg.evaluate("(()=>{const d=document.getElementById('dlg'),x=d.querySelector('.dlg-x');return [!!x&&x.getAttribute('aria-label'),document.activeElement.classList.contains('dlg-x')]})()")
+    check('every dialog has a close X that does not steal focus', px == ['Close', False], px)
     check('early renewal preview -> 1 Mar 2026', (await pg.inner_text('#pay-until')) == '1 Mar 2026')
     # late payment date restarts at the payment date
     await pg.fill('#pay-date', '2026-04-10'); await pg.dispatch_event('#pay-date', 'input')
@@ -354,6 +356,8 @@ async def tabbar(b):
           and await pg.evaluate("document.querySelector('nav [aria-current=page]').dataset.id") == cur)
     anim = await pg.evaluate("(()=>{const d=document.getElementById('dlg'),cs=getComputedStyle(d);return [d.classList.contains('pop'),Math.max(...cs.animationDuration.split(',').map(s=>parseFloat(s)*1000)),cs.animationName]})()")
     check('QR dialog pops open slower with a spring', anim[0] and anim[1] >= 350 and 'pop' in anim[2], anim)
+    org = await pg.evaluate("(()=>{const d=document.getElementById('dlg'),r=d.getBoundingClientRect(),b=document.querySelector('nav .navqr').getBoundingClientRect(),o=d.style.transformOrigin.split(' ').map(parseFloat);return [o.length==2&&!isNaN(o[1]),r.left+o[0]-(b.left+b.width/2),r.top+o[1]-(b.top+b.height/2)]})()")
+    check('QR dialog grows out of the button that opened it', org[0] and abs(org[1]) < 2 and abs(org[2]) < 2, org)
     await pg.wait_for_timeout(700)
     end = await pg.evaluate("(()=>{const c=getComputedStyle(document.getElementById('dlg'));return [c.opacity,c.transform]})()")
     check('QR dialog ends fully visible and in place', end == ['1', 'none'], end)
@@ -461,8 +465,12 @@ async def joinapp(b):
     settings = lambda d: d['studios/kratos']
     await pg.click('nav >> text=Settings'); await pg.click('[data-act=join-qr]'); await pg.wait_for_timeout(200)
     key = settings(await fs(pg)).get('joinKey') or ''
-    link = await pg.input_value('#qr-link')
-    check('QR card focuses Done', await pg.evaluate("document.activeElement.dataset.act") == 'dlg-close')
+    link = await pg.inner_text('#qr-link')
+    x = await pg.evaluate("(()=>{const d=document.getElementById('dlg'),b=d.querySelector('.dlg-x');if(!b)return null;const r=b.getBoundingClientRect(),q=d.getBoundingClientRect();return [b.getAttribute('aria-label'),r.top-q.top,q.right-r.right,r.width>=40&&r.height>=40]})()")
+    check('QR dialog has a close X at the top right', x is not None and x[0] == 'Close' and x[1] < 30 and x[2] < 30 and x[3], x)
+    check('QR dialog has no Done button or long text', await pg.locator('dialog >> text=Done').count() == 0
+          and all(len(t) <= 40 for t in await pg.locator('dialog .hint').all_inner_texts()), await pg.locator('dialog .hint').all_inner_texts())
+    check('QR card focuses Copy link', await pg.evaluate("document.activeElement.dataset.act") == 'qr-copy')
     await pg.evaluate("window.print=()=>{window.__printed=document.body.classList.contains('print-qr')}")
     await pg.click('[data-act=qr-print]')
     printed = await pg.evaluate('window.__printed')
@@ -472,8 +480,14 @@ async def joinapp(b):
           and link.endswith('/join.html?k=' + key), link)
     await pg.click('[data-act=qr-new]'); await pg.wait_for_timeout(200)
     key2 = settings(await fs(pg)).get('joinKey') or ''
-    check('make a new code changes key', len(key2) == 24 and key2 != key and (await pg.input_value('#qr-link')).endswith(key2))
-    await pg.click('[data-act=dlg-close]')
+    check('make a new code changes key', len(key2) == 24 and key2 != key and (await pg.inner_text('#qr-link')).endswith(key2))
+    box = await pg.locator('#qr-link').bounding_box()
+    await pg.mouse.move(box['x'] + 5, box['y'] + 5); await pg.mouse.down(); await pg.mouse.move(5, 5); await pg.mouse.up(); await pg.wait_for_timeout(250)
+    check('selecting the link and letting go outside keeps the QR dialog open', await pg.evaluate("document.getElementById('dlg').open"))
+    lc = await pg.evaluate("[getComputedStyle(document.querySelector('[data-act=qr-new]')).color,getComputedStyle(document.querySelector('dialog .hint')).color]")
+    check('Make a new code is quiet grey, not red', lc[0] == lc[1], lc)
+    await pg.mouse.click(5, 5); await pg.wait_for_timeout(250)
+    check('clicking outside closes the QR dialog', not await pg.evaluate("document.getElementById('dlg').open"))
     await pg.locator('[data-act=plan-edit]').first.click(); await pg.fill('input[name=price]', '1100'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
     d = await fs(pg)
     check('plan edit keeps joinKey', settings(d)['plans'][0]['price'] == 1100 and settings(d).get('joinKey') == key2)
@@ -553,6 +567,9 @@ async def statuschips(b):
 async def enquiries(b):
     ctx, pg = await new_page(b, mobile=True)
     await signed_in_with_sample(pg)
+    await pg.click('nav >> text=Enquiries'); await pg.wait_for_timeout(150)
+    et = await pg.inner_text('.empty p')
+    check('empty enquiries text is one short line', len(et) <= 60, et)
     today = dt.date.today().isoformat()
     enqs = lambda d: {k.split('/')[-1]: v for k, v in d.items() if '/enquiries/' in k}
     req = lambda rid, name, phone, plan: pg.evaluate(f"window.__fakeRemote('studios/kratos/joinRequests/{rid}',{json.dumps({'name': name, 'phone': phone, 'planId': plan, 'key': 'K' * 24, 'createdAt': {}})})")
