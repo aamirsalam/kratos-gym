@@ -14,9 +14,12 @@ SITE = tempfile.mkdtemp(prefix='kratos-site-')
 shutil.copytree(os.path.join(ROOT, 'public'), SITE, dirs_exist_ok=True)
 # A theme accent different from the default CSS proves the theme is read from the env config.
 TEST_ACCENT = '#C81D35'
+def config_js(scan):
+    return ("window.KRATOS_ENV={name:'test',firebase:{apiKey:'fake',authDomain:'fake',projectId:'fake',appId:'fake'},"
+            f"theme:{{name:'Kratos Gym',accent:'{TEST_ACCENT}',accentDark:'#A61B2E',accentText:'#FF6B7D',logoText:'KRATOS'}},scan:{scan}}};")
+SCAN_ON = "{enabled:true,recaptchaKey:'fake-site-key',model:'gemini-3.8-flash'}"
 with open(os.path.join(SITE, 'config.js'), 'w') as f:
-    f.write("window.KRATOS_ENV={name:'test',firebase:{apiKey:'fake',authDomain:'fake',projectId:'fake',appId:'fake'},"
-            f"theme:{{name:'Kratos Gym',accent:'{TEST_ACCENT}',accentDark:'#A61B2E',accentText:'#FF6B7D',logoText:'KRATOS'}}}};")
+    f.write(config_js(SCAN_ON))
 FAKE = {n: open(os.path.join(ROOT, 'tests', 'fake', n)).read() for n in os.listdir(os.path.join(ROOT, 'tests', 'fake'))}
 
 _HDR = {h['key']: h['value'] for r in json.load(open(os.path.join(ROOT, 'firebase.json')))['hosting']['headers']
@@ -740,10 +743,69 @@ async def admission(b):
     check('no JS errors (admission)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
+async def scan(b):
+    # form scan: fills Add member from a photo, through a fake Firebase AI Logic
+    ctx, pg = await new_page(b, mobile=True)
+    form = os.path.join(ROOT, 'tests', 'fixtures', 'fake-form-1.jpg')
+    await sign_in(pg)
+    check('empty account offers Scan a paper form', await pg.locator('[data-act=scan-new]', has_text='Scan a paper form').count() == 1)
+    check('App Check not started before a scan', await pg.evaluate('window.__appCheck') is None)
+    await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
+    n0 = len(members(await fs(pg)))
+    await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
+    first = await pg.evaluate("document.querySelector('dialog form > :not(.dlg-head)').dataset.act")
+    check('Scan button sits at the top of Add member', first == 'scan', first)
+    await pg.fill('textarea[name=notes]', 'typed note')
+    reply = {'name': 'Test Person', 'phone': '+91 98765 43210', 'age': '27', 'gender': 'Male', 'caste': 'x', 'religion': 'y', 'dob': '1999-01-01', 'joined': '2026-12-04'}
+    await pg.evaluate(f"localStorage.setItem('fake-scan',{json.dumps(json.dumps(reply))})")
+    async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
+    await (await fc.value).set_files(form); await pg.wait_for_timeout(600)
+    marks = await pg.eval_on_selector_all('dialog .from-scan', 'e=>e.map(x=>x.closest("label").querySelector("[name]").name)')
+    check('scan fills the form and marks each scanned field', await pg.input_value('[name=name]') == 'Test Person' and await pg.input_value('[name=phone]') == '98765 43210'
+          and await pg.input_value('[name=age]') == '27' and await pg.input_value('[name=gender]') == 'male' and await pg.input_value('[name=joined]') == '2026-12-04'
+          and sorted(marks) == ['age', 'gender', 'joined', 'name', 'phone'] and await pg.inner_text('dialog .from-scan >> nth=0') == 'From scan, check', marks)
+    check('scan keeps what was typed', await pg.input_value('textarea[name=notes]') == 'typed note')
+    check('nothing saved before Add', len(members(await fs(pg))) == n0)
+    img = await pg.evaluate('window.__aiImage')
+    check('photo sent as a JPEG, at most 1600px', img and img['mimeType'] == 'image/jpeg'
+          and await pg.evaluate("(async d=>{const i=new Image();i.src='data:image/jpeg;base64,'+d;await i.decode();return Math.max(i.naturalWidth,i.naturalHeight)})(window.__aiImage.data)") <= 1600)
+    check('App Check started once, limited-use tokens, model from config', await pg.evaluate('window.__appCheck') == 1 and await pg.evaluate('window.__appCheckKey') == 'fake-site-key'
+          and await pg.evaluate('window.__aiOpts.useLimitedUseAppCheckTokens') is True and await pg.evaluate('window.__aiModel.model') == 'gemini-3.8-flash'
+          and await pg.evaluate("window.__aiModel.generationConfig.responseMimeType") == 'application/json')
+    await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    d = await fs(pg); m = member_named(d, 'Test Person')[1]
+    check('scanned member saved without sensitive fields', m['age'] == 27 and m['phone'] == '98765 43210'
+          and not any(k in json.dumps(d) for k in ('religion', 'caste', 'dob', '"x"')), m)
+    await pg.click('[data-act=member-new]'); await pg.fill('[name=name]', 'Kept Name')
+    await pg.evaluate("localStorage.setItem('fake-scan','fail')")
+    async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
+    await (await fc.value).set_files(form); await pg.wait_for_timeout(500)
+    check('failed scan: message, form untouched, button usable', 'read the form. Try a clearer photo' in await pg.inner_text('#toast')
+          and await pg.input_value('[name=name]') == 'Kept Name' and await pg.is_enabled('[data-act=scan]') and await pg.locator('dialog .from-scan').count() == 0)
+    await pg.evaluate("localStorage.setItem('fake-scan','429')")
+    async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
+    await (await fc.value).set_files(form); await pg.wait_for_timeout(500)
+    check('quota error says to wait', 'Too many scans' in await pg.inner_text('#toast'))
+    await pg.evaluate("localStorage.setItem('fake-scan','{}')")
+    async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
+    await (await fc.value).set_files(form); await pg.wait_for_timeout(500)
+    check('empty reply says nothing was found', 'find any details' in await pg.inner_text('#toast') and await pg.input_value('[name=name]') == 'Kept Name')
+    check('App Check still started only once', await pg.evaluate('window.__appCheck') == 1)
+    await pg.keyboard.press('Escape')
+    check('no JS errors (scan)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+    ctx, pg = await new_page(b)
+    await ctx.route('**/config.js', lambda r: r.fulfill(status=200, body=config_js('{enabled:false}'), headers={'content-type': 'application/javascript'}))
+    await sign_in(pg)
+    check('scan off: no scan button on the empty screen', await pg.locator('[data-act=scan-new]').count() == 0)
+    await pg.click('text=Add a member'); await pg.wait_for_timeout(150)
+    check('scan off: no scan button in Add member', await pg.locator('[data-act=scan]').count() == 0)
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, joinapp, statuschips, enquiries, admission):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, joinapp, statuschips, enquiries, admission, scan):
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])
         await b.close()

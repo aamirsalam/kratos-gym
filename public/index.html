@@ -104,6 +104,9 @@ details.more[open] summary::after{transform:rotate(-135deg);margin-top:4px}
 .from-scan{color:var(--up);font-weight:700}
 .field.scanned input,.field.scanned select,.field.scanned textarea{border-color:var(--up)}
 #mf-dupe{color:var(--up);margin:4px 0 8px}
+.scan-btn{width:100%;justify-content:center;gap:10px;min-height:52px;margin:0 0 14px;border-style:dashed}
+.scan-btn[aria-busy=true]{cursor:progress;opacity:.75}
+.empty .scan-btn{width:auto;margin:0}
 .pname{font-family:var(--font-display);font-size:24px;font-weight:700;margin:0;overflow-wrap:break-word;min-width:0}
 dialog{border:1px solid var(--line);border-radius:18px;padding:0;width:min(480px,calc(100vw - 32px));background:var(--card);color:var(--ink);box-shadow:0 20px 60px color-mix(in srgb,var(--shadow) 60%,transparent)}
 dialog::backdrop{background:var(--scrim)}

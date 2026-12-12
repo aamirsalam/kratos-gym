@@ -1,6 +1,6 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
-import {PROFILE,cleanProfile,normPhone,TERMS_VERSION} from './fields.js';
+import {PROFILE,cleanProfile,normPhone,pickScan,TERMS_VERSION} from './fields.js';
 import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
@@ -48,7 +48,7 @@ const ui={month:thisMonth,search:'',status:'all',showArchived:false,lastMode:'UP
    paidUntil is stored on the member so a scheduled job can query it later.
    The app keeps one in-memory `state`. save() diffs it against what was last synced and writes only
    changed docs. Firestore's persistent cache gives offline use + queued writes. */
-let auth=null, db=null, user=null, phase='boot';   // phase: boot|noconfig|signedout|loading|denied|ready
+let fbApp=null, auth=null, db=null, user=null, phase='boot';   // phase: boot|noconfig|signedout|loading|denied|ready
 const BASE=['studios','kratos'];
 const COLS=['members','payments','enquiries'];
 const SOURCES=['settings',...COLS];
@@ -266,7 +266,7 @@ function qrDialog(){
   dlg.querySelector('[data-act=qr-copy]').focus();
 }
 function viewCollect(){
-  if(!state.members.length)return joinRequestsHtml()+empty('Add your first member','',`<button class="btn primary" data-act="member-new">Add a member</button>${demoLink()}`);
+  if(!state.members.length)return joinRequestsHtml()+empty('Add your first member','',`<button class="btn primary" data-act="member-new">Add a member</button>${scanOn()?SCAN_BTN.replace('data-act="scan"','data-act="scan-new"'):''}${demoLink()}`);
   const L=collectLists(), dueList=[...L.today,...L.soon,...L.expired], queue=dueList.filter(m=>waNumber(m.phone)), noPhone=dueList.length-queue.length;
   const due=dueList.reduce((t,m)=>t+Number(planOf(m).price||0),0);
   const inc=received(thisMonth).total;
@@ -525,6 +525,32 @@ function fieldErr(name,msg){
   const det=el.closest('details');if(det)det.open=true;el.focus();return false;
 }
 
+// Form scan: on only where the env turns it on and an App Check site key is set (TEST, until we move to a paid tier).
+const scanOn=()=>!!(ENV&&ENV.scan&&ENV.scan.enabled===true&&ENV.scan.model&&ENV.scan.recaptchaKey&&!/^REPLACE/.test(ENV.scan.recaptchaKey));
+const SCAN_BTN=`<button type="button" class="btn scan-btn" data-act="scan"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 9h8M8 12h8M8 15h5"/></svg><span>Scan a paper form</span></button>`;
+function startScan(){
+  const inp=document.createElement('input');inp.type='file';inp.accept='image/*';inp.capture='environment';
+  inp.addEventListener('change',()=>{if(inp.files[0])runScan(inp.files[0])});inp.click();
+}
+async function runScan(file){
+  const form=dlg.querySelector('form'),b=form&&form.querySelector('[data-act=scan]');if(!b||b.disabled)return;
+  const label=b.querySelector('span');b.disabled=true;b.setAttribute('aria-busy','true');label.textContent='Reading the form…';
+  try{
+    const {readForm}=await import('./scan.js');
+    const got=pickScan(await readForm(fbApp,ENV.scan,file));
+    if(!Object.keys(got).length)throw Object.assign(new Error(),{userMsg:'Couldn’t find any details. Try a clearer photo.'});
+    if(!dlg.open||dlg.querySelector('form')!==form)return;       // the owner closed the form meanwhile
+    const typed=Object.fromEntries([...new FormData(form)].filter(([k,v])=>v!==''&&k!=='termsPaper'));
+    if(got.phone)got.phone=fmtPhone(got.phone);
+    memberForm(null,{...typed,...got},new Set(Object.keys(got)));
+    toast('Check the details, then tap Add');
+  }catch(e){
+    if(!e.userMsg)console.error(e);
+    toast(e.userMsg||'Couldn’t read the form. Try a clearer photo.');
+    b.disabled=false;b.removeAttribute('aria-busy');label.textContent='Scan a paper form';
+  }
+}
+
 // m: member to edit (none = new). prefill: values to put in the form (a scan). scanned: keys the scan filled.
 function memberForm(m,prefill={},scanned=new Set()){
   const isNew=!m; m=m||{name:'',phone:'',joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true,admissionNo:nextAdmissionNo()};
@@ -537,13 +563,14 @@ function memberForm(m,prefill={},scanned=new Set()){
   const terms=m.termsHow==='online'?`<p class="hint">Terms accepted on the join page, ${fmtDate(m.termsAt)}.</p>`
     :`<label class="tick"><input type="checkbox" name="termsPaper"${m.termsHow==='paper'?' checked':''}><span>Signed the paper terms</span></label>`;
   openDlg(`<h2>${isNew?'Add member':'Edit member'}</h2>
+    ${isNew&&scanOn()?SCAN_BTN:''}
     ${fl('name','Name',`<input name="name" required maxlength="100" value="${val('name')}" autocomplete="off">`)}
     ${fl('phone','Phone, for WhatsApp reminders',`<input name="phone" type="tel" inputmode="tel" maxlength="20" value="${val('phone')}" placeholder="98765 43210">`)}
-    <div class="bar" style="margin:0"><label class="field grow"><span>Plan</span><select name="planId">${planOptions(m.planId)}</select></label>
+    <div class="bar" style="margin:0"><label class="field grow"><span>Plan</span><select name="planId">${planOptions(v.planId)}</select></label>
     ${fl('joined','Joined on',`<input name="joined" type="date" required value="${val('joined')}">`,' grow')}</div>
-    ${canSetPaid?`<label class="field"><span>Already paid until (optional)</span><input name="paidUntil" type="date" value="${esc(m.paidUntil||'')}"></label>
+    ${canSetPaid?`<label class="field"><span>Already paid until (optional)</span><input name="paidUntil" type="date" value="${esc(v.paidUntil||'')}"></label>
     <p class="hint" style="margin:-6px 0 0">Only if they paid before you used this app.</p>`:''}
-    <label class="field"><span>Notes (optional)</span><textarea name="notes" rows="2" maxlength="500">${esc(m.notes)}</textarea></label>
+    <label class="field"><span>Notes (optional)</span><textarea name="notes" rows="2" maxlength="500">${val('notes')}</textarea></label>
     <details class="more"${isNew||scanned.size?' open':''}><summary>Admission details</summary>
       <div class="pair">${tx('admissionNo','Admission no.',20)}${fl('age','Age when joining',`<input name="age" type="number" inputmode="numeric" min="5" max="100" value="${val('age')}">`)}</div>
       <div class="pair">${fl('gender','Gender',`<select name="gender"><option value="">Not given</option>${Object.entries(GENDER_LABEL).map(([k,l])=>`<option value="${k}"${v.gender===k?' selected':''}>${l}</option>`).join('')}</select>`)}${tel('phone2','Second phone')}</div>
@@ -689,6 +716,8 @@ const ACT={
   'toggle-arch':()=>{ui.showArchived=!ui.showArchived;render()},
   'open-member':id=>{ui.member=id;tab='member';render();window.scrollTo(0,0)},
   'member-new':()=>memberForm(),
+  'scan':startScan,
+  'scan-new':()=>{memberForm();startScan()},
   'member-edit':id=>memberForm(memberById(id)),
   'member-archive':id=>{const m=memberById(id);m.active=!m.active;if(m.active)delete m.left;else m.left=today;dlg.close();save();render();toast(m.name+(m.active?' is back':' marked as left, history kept'))},
   'member-delete':id=>{
@@ -838,7 +867,7 @@ window.addEventListener('offline',()=>{if(phase!=='ready')render();else if(tab==
   const cfg={...ENV.firebase};
   // Sign in through this site's own /__/auth handler (Firebase Hosting) so redirects work in Safari/iOS PWAs
   if(!/^(localhost|127\.0\.0\.1)$/.test(location.hostname))cfg.authDomain=location.hostname;
-  const app=initializeApp(cfg);
+  const app=fbApp=initializeApp(cfg);
   auth=getAuth(app);
   db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
   render();

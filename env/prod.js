@@ -17,6 +17,8 @@ window.KRATOS_ENV = {
   },
   // accent: buttons and highlights (white text on it). accentDark: hover, and accent text on light
   // surfaces. accentText: accent-coloured text on the dark background (raw accent is too dark there).
+  // Admission form scan: off on PROD while we use the Gemini free tier (it may use the photos to improve Google's products).
+  scan: { enabled: false },
   theme: {
     name: 'Kratos Gym',
     accent: '#D7263D',

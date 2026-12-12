@@ -74,6 +74,29 @@ the console groups products under **Product categories** in the left sidebar.
     is out of date. `tests/rules.emu.mjs` checks the rules in the emulator; this step checks the
     real project.
 
+## Admission form scan (TEST only)
+
+The Add member screen can read page 1 of a paper admission form from a photo. It uses Firebase AI Logic
+with the Gemini Developer API (free tier, model `gemini-3.8-flash`), protected by Firebase App Check.
+On the free tier Google may use the photos to improve its products, so the scan stays off on PROD
+(`env/prod.js`) and is tried on TEST with the fake forms in `tests/fixtures/`. Until step 4 is done the
+Scan button does not appear on TEST either.
+
+1. Firebase console, project **kratos-gym-test** > **AI Logic** > **Get started** > choose
+   **Gemini Developer API**. It stays on the free Spark plan; no billing account is needed.
+2. Google Cloud console for the same project > **Security** > **reCAPTCHA** > **Create key**:
+   type **Website**, domains `kratos-gym-test.web.app` and `kratos-gym-test.firebaseapp.com`.
+   Copy the key ID (the site key). It is public, like the Firebase config.
+3. Firebase console > **App Check** > **Apps** > the web app > **reCAPTCHA Enterprise** > paste the
+   site key > **Save**. Then under **APIs**, check that **Firebase AI Logic** is enforced.
+4. In `env/test.js` replace `REPLACE_ME` in `scan.recaptchaKey` with the site key, commit to `dev`.
+   After the TEST deploy, Members > Add member shows **Scan a paper form**.
+5. Try it with `tests/fixtures/fake-form-1.jpg` .. `-3.jpg` (open one on a laptop screen and photograph
+   it). Check that religion, caste, date of birth and measurements never appear.
+
+To turn it on for PROD later: move PROD to a paid tier first, then repeat steps 1 to 4 for
+**kratos-gym-e5cf4** with the `kratosgym.web.app` domains, and set `scan.enabled: true` in `env/prod.js`.
+
 ## Gotchas we hit setting up TEST
 
 - **Can't find Authentication:** it moved under **Security** in the sidebar.
