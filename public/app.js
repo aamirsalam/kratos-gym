@@ -1,5 +1,6 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
+import {PROFILE,cleanProfile,normPhone,TERMS_VERSION} from './fields.js';
 import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
@@ -307,6 +308,14 @@ function memberListHtml(){
   if(arch&&ui.status==='all')h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past members (${arch})</button></p>`;
   return h;
 }
+// The admission form details on the member page: only what is filled in, plus whether the terms were accepted.
+function factsHtml(m){
+  const g=GENDER_LABEL[m.gender],gp=[m.guardianName,m.guardianPhone&&fmtPhone(m.guardianPhone)].filter(Boolean).join(', ');
+  const rows=[m.admissionNo&&`Admission no. ${m.admissionNo}`,m.age?`Age ${m.age}${g?', '+g.toLowerCase():''}`:g,m.phone2&&`Second phone ${fmtPhone(m.phone2)}`,
+    m.address,gp&&`Guardian ${gp}`,m.experience&&`Gym experience: ${m.experience}`,m.goal&&`Goal: ${m.goal}`,m.health&&`Health: ${m.health}`,
+    m.termsAt?`Terms accepted ${fmtDate(m.termsAt)} (${m.termsHow==='online'?'join page':'paper'})`:'Terms: not recorded'].filter(Boolean);
+  return `<ul class="facts">${rows.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>`;
+}
 function viewMember(){
   const m=memberById(ui.member);
   if(!m){tab='members';return viewMembers()}
@@ -317,7 +326,7 @@ function viewMember(){
       <span class="actions">${x.kind==='plan'&&ph?`<button class="btn sm ghost" data-act="receipt" data-id="${esc(x.id)}">Receipt</button>`:''}${canUndo(state.payments,x.id)?`<button class="btn sm ghost" data-act="pay-undo" data-id="${esc(x.id)}">Undo</button>`:''}</span></div>`};
   return `<button class="link back" data-act="tab" data-id="members">Back to members</button>
     <div class="card"><div class="profile"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><div class="grow"><div class="rowline"><h2 class="pname">${esc(m.name)}</h2>${m.active?statusChip(m):'<span class="pill">left</span>'}<button class="btn sm" style="margin-left:auto" data-act="member-edit" data-id="${esc(m.id)}">Edit</button></div>
-      <small>${esc(p.name)}, ${rupee(p.price)} for ${p.days} days</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div></div>
+      <small>${esc(p.name)}, ${rupee(p.price)} for ${p.days} days</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div>${factsHtml(m)}</div>
     <div class="stats"><div class="stat ${{expired:'due',soon:'up',today:'up',active:'ok',new:''}[statusOf(m.paidUntil,today)]}"><small>Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b><small>${statusText(m)}</small></div></div>
     <div class="row" style="margin-bottom:16px"><button class="btn primary" data-act="pay" data-id="${esc(m.id)}">Take payment</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}</div>
     <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':'<p class="hint">No payments yet.</p>'}</div>`;
@@ -490,23 +499,74 @@ dlg.addEventListener('submit',e=>{e.preventDefault();if(dlgSubmit&&dlgSubmit(new
 const cancelBtns=label=>`<button type="button" class="btn ghost" data-act="dlg-close">Cancel</button><button class="btn primary">${label}</button>`;
 const planOptions=sel=>state.plans.map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)}, ${rupee(p.price)}, ${p.days} days</option>`).join('');
 
-function memberForm(m){
-  const isNew=!m; m=m||{name:'',phone:'',joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true};
+const GENDER_LABEL={male:'Male',female:'Female',other:'Other'};
+const TERMS_KEYS=['termsAt','termsVersion','termsHow'];
+// Suggested admission no.: the highest numeric one so far, plus 1.
+function nextAdmissionNo(){return String(Math.max(0,...state.members.map(m=>/^\d{1,9}$/.test(m.admissionNo||'')?+m.admissionNo:0))+1)}
+// Warning lines for a new or edited member that looks like someone already in the list. Saving still works.
+function dupesFor(d,selfId){
+  const out=[],others=state.members.filter(x=>x.id!==selfId),same=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
+  const ph=normPhone(d.phone);let o;
+  if(ph&&(o=others.find(x=>normPhone(x.phone)===ph)))out.push(`Same phone as ${o.name}.`);
+  const no=String(d.admissionNo||'').trim();
+  if(no&&(o=others.find(x=>x.admissionNo===no)))out.push(`Admission no. ${no} is already ${o.name}’s.`);
+  if(same(d.name)&&(o=others.find(x=>same(x.name)===same(d.name))))out.push(`${o.name} is already a member with this name.`);
+  return out;
+}
+// Shows msg under the field `name` of the open dialog and keeps the dialog open.
+function fieldErr(name,msg){
+  const f=dlg.querySelector('form'),el=f.elements[name],lab=el.closest('label');
+  f.querySelectorAll('[aria-invalid]').forEach(x=>{x.removeAttribute('aria-invalid');x.removeAttribute('aria-describedby')});
+  let e=f.querySelector('#mf-err');if(!e){e=document.createElement('p');e.id='mf-err';e.className='err';e.setAttribute('role','alert')}
+  e.textContent=msg;lab.after(e);el.setAttribute('aria-invalid','true');el.setAttribute('aria-describedby','mf-err');
+  const det=el.closest('details');if(det)det.open=true;el.focus();return false;
+}
+
+// m: member to edit (none = new). prefill: values to put in the form (a scan). scanned: keys the scan filled.
+function memberForm(m,prefill={},scanned=new Set()){
+  const isNew=!m; m=m||{name:'',phone:'',joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true,admissionNo:nextAdmissionNo()};
+  const v={...m,...prefill},val=k=>esc(v[k]??'');
   const canSetPaid=isNew||!hasPlanPayment(m.id);
+  const mark=k=>scanned.has(k)?' <small class="from-scan">From scan, check</small>':'';
+  const fl=(k,label,input,cls='')=>`<label class="field${cls}${scanned.has(k)?' scanned':''}"><span>${label}${mark(k)}</span>${input}</label>`;
+  const tx=(k,label,max,extra='')=>fl(k,label,`<input name="${k}" maxlength="${max}" value="${val(k)}" autocomplete="off"${extra}>`);
+  const tel=(k,label)=>fl(k,label,`<input name="${k}" type="tel" inputmode="tel" maxlength="20" value="${esc(v[k]?fmtPhone(v[k]):'')}">`);
+  const terms=m.termsHow==='online'?`<p class="hint">Terms accepted on the join page, ${fmtDate(m.termsAt)}.</p>`
+    :`<label class="tick"><input type="checkbox" name="termsPaper"${m.termsHow==='paper'?' checked':''}><span>Signed the paper terms</span></label>`;
   openDlg(`<h2>${isNew?'Add member':'Edit member'}</h2>
-    <label class="field"><span>Name</span><input name="name" required maxlength="100" value="${esc(m.name)}" autocomplete="off"></label>
-    <label class="field"><span>Phone, for WhatsApp reminders</span><input name="phone" type="tel" maxlength="20" value="${esc(m.phone)}" placeholder="98765 43210"></label>
+    ${fl('name','Name',`<input name="name" required maxlength="100" value="${val('name')}" autocomplete="off">`)}
+    ${fl('phone','Phone, for WhatsApp reminders',`<input name="phone" type="tel" inputmode="tel" maxlength="20" value="${val('phone')}" placeholder="98765 43210">`)}
     <div class="bar" style="margin:0"><label class="field grow"><span>Plan</span><select name="planId">${planOptions(m.planId)}</select></label>
-    <label class="field grow"><span>Joined on</span><input name="joined" type="date" required value="${esc(m.joined||'')}"></label></div>
+    ${fl('joined','Joined on',`<input name="joined" type="date" required value="${val('joined')}">`,' grow')}</div>
     ${canSetPaid?`<label class="field"><span>Already paid until (optional)</span><input name="paidUntil" type="date" value="${esc(m.paidUntil||'')}"></label>
     <p class="hint" style="margin:-6px 0 0">Only if they paid before you used this app.</p>`:''}
     <label class="field"><span>Notes (optional)</span><textarea name="notes" rows="2" maxlength="500">${esc(m.notes)}</textarea></label>
+    <details class="more"${isNew||scanned.size?' open':''}><summary>Admission details</summary>
+      <div class="pair">${tx('admissionNo','Admission no.',20)}${fl('age','Age when joining',`<input name="age" type="number" inputmode="numeric" min="5" max="100" value="${val('age')}">`)}</div>
+      <div class="pair">${fl('gender','Gender',`<select name="gender"><option value="">Not given</option>${Object.entries(GENDER_LABEL).map(([k,l])=>`<option value="${k}"${v.gender===k?' selected':''}>${l}</option>`).join('')}</select>`)}${tel('phone2','Second phone')}</div>
+      ${fl('address','Address',`<textarea name="address" rows="2" maxlength="300">${val('address')}</textarea>`)}
+      <div class="pair">${tx('guardianName','Guardian name',100)}${tel('guardianPhone','Guardian phone')}</div>
+      <div class="pair">${tx('experience','Gym experience',100)}${tx('goal','Goal',200)}</div>
+      ${fl('health','Health notes',`<textarea name="health" rows="2" maxlength="500">${val('health')}</textarea>`)}
+      ${terms}
+    </details>
+    <p class="warn" id="mf-dupe" role="status" aria-live="polite"></p>
     <div class="dlg-actions">${isNew?'':`<span class="left"><button type="button" class="btn sm" data-act="member-archive" data-id="${esc(m.id)}">${m.active?'Mark as left':'Re-join'}</button><button type="button" class="btn danger sm" data-act="member-delete" data-id="${esc(m.id)}">Delete</button></span>`}${cancelBtns(isNew?'Add':'Save')}</div>`,
-  fd=>{const d={name:fd.get('name').trim(),phone:fd.get('phone').trim(),planId:fd.get('planId'),joined:fd.get('joined'),notes:fd.get('notes').trim()};
+  fd=>{const phoneIn=fd.get('phone').trim(),np=normPhone(phoneIn);
+    if(np===null&&(isNew||phoneIn!==(m.phone||'')))return fieldErr('phone','Enter a 10-digit phone, or leave it empty.');
+    const d={name:fd.get('name').trim(),phone:phoneIn===(m.phone||'')?phoneIn:np?fmtPhone(np):'',planId:fd.get('planId'),joined:fd.get('joined'),notes:fd.get('notes').trim()};
     if(!d.name||!isRealDate(d.joined))return false;
+    const raw=Object.fromEntries(PROFILE.map(f=>[f.key,(fd.get(f.key)??'').trim()]));
+    for(const k of ['phone2','guardianPhone'])if(normPhone(raw[k])===null)return fieldErr(k,'Enter a 10-digit phone, or leave it empty.');
     if(canSetPaid){const pu=fd.get('paidUntil')||'';if(pu&&!isRealDate(pu)){toast('Check the paid-until date');return false}d.paidUntil=pu||null}
-    if(isNew){state.members.push({id:uid(),active:true,...d});toast(d.name+' added')}
-    else Object.assign(memberById(m.id)||m,d)});
+    // terms: a tick keeps or records paper acceptance; untick removes it. Online acceptance is never touched here.
+    const terms=m.termsHow==='online'?null:fd.get('termsPaper')?(m.termsHow==='paper'?{termsAt:m.termsAt,termsVersion:m.termsVersion,termsHow:'paper'}:{termsAt:today,termsVersion:TERMS_VERSION,termsHow:'paper'}):{};
+    const prof=cleanProfile({...raw,...terms});
+    if(isNew){state.members.push({id:uid(),active:true,...d,...prof});toast(d.name+' added')}
+    else{const t=memberById(m.id)||m;Object.assign(t,d);PROFILE.forEach(f=>delete t[f.key]);if(terms)TERMS_KEYS.forEach(k=>delete t[k]);Object.assign(t,prof)}});
+  const form=dlg.querySelector('form'),dupe=form.querySelector('#mf-dupe');
+  const upd=()=>{const w=dupesFor({name:form.elements.name.value,phone:form.elements.phone.value,admissionNo:form.elements.admissionNo.value},m.id);dupe.textContent=w.join(' ');dupe.hidden=!w.length};
+  form.addEventListener('input',e=>{if(['name','phone','admissionNo'].includes(e.target.name))upd()});upd();
 }
 
 function planForm(p){
@@ -708,8 +768,10 @@ const ACT={
     download('kratos-payments.csv',csv(out),'text/csv');
   },
   'csv-members':()=>{
-    const out=[['Name','Phone','Plan','Joined','Paid until','Status','Current member']];
-    [...state.members].sort(byName).forEach(m=>out.push([m.name,m.phone,planOf(m).name,m.joined,m.paidUntil||'',STATUS_LABEL[statusOf(m.paidUntil,today)],m.active?'Yes':'No']));
+    const out=[['Name','Phone','Plan','Joined','Paid until','Status','Current member','Admission no','Address','Second phone','Gender','Age','Guardian','Guardian phone','Experience','Goal','Health notes','Terms']];
+    const ph=x=>x?fmtPhone(x):'',terms=m=>m.termsAt?`${m.termsHow==='online'?'Online':'Paper'} ${m.termsAt}`:'';
+    [...state.members].sort(byName).forEach(m=>out.push([m.name,m.phone,planOf(m).name,m.joined,m.paidUntil||'',STATUS_LABEL[statusOf(m.paidUntil,today)],m.active?'Yes':'No',
+      m.admissionNo,m.address,ph(m.phone2),GENDER_LABEL[m.gender]||'',m.age,m.guardianName,ph(m.guardianPhone),m.experience,m.goal,m.health,terms(m)]));
     download('kratos-members.csv',csv(out),'text/csv');
   },
   backup:()=>{state.lastBackup=new Date().toISOString();save();const {joinKey,...file}=state;download(`kratos-backup-${today}.json`,JSON.stringify(file,null,1),'application/json');render();toast('Backup downloaded. Keep it somewhere safe.')},

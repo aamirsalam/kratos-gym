@@ -648,10 +648,73 @@ async def enquiries(b):
     check('no JS errors (enquiries)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
+async def admission(b):
+    # admission form fields on members: Add/Edit member, member page, CSV
+    ctx, pg = await new_page(b, mobile=True)
+    await signed_in_with_sample(pg)
+    today = dt.date.today().isoformat()
+    await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
+    names = await pg.eval_on_selector_all('dialog details.more [name]', 'e=>e.map(x=>x.name)')
+    check('Add member has the admission details group, open', await pg.locator('dialog details.more[open] summary', has_text='Admission details').count() == 1
+          and names == ['admissionNo', 'age', 'gender', 'phone2', 'address', 'guardianName', 'guardianPhone', 'experience', 'goal', 'health', 'termsPaper'], names)
+    check('admission no. suggested as 1 when none exist', await pg.input_value('[name=admissionNo]') == '1')
+    sizes = await pg.eval_on_selector_all('dialog input:not([type=checkbox]),dialog select,dialog textarea', 'e=>e.map(x=>parseFloat(getComputedStyle(x).fontSize))')
+    check('form inputs are 16px or more (no iOS zoom)', min(sizes) >= 16, sizes)
+    await pg.fill('[name=name]', 'Asha Test'); await pg.fill('[name=phone]', '98765 4321')
+    await pg.click('dialog button.primary'); await pg.wait_for_timeout(150)
+    check('9-digit phone blocks save with a message under the field', await pg.evaluate("document.getElementById('dlg').open")
+          and 'Enter a 10-digit phone' in await pg.inner_text('#mf-err')
+          and await pg.evaluate("document.getElementById('mf-err').previousElementSibling.contains(document.querySelector('[name=phone]'))")
+          and await pg.get_attribute('[name=phone]', 'aria-invalid') == 'true')
+    await pg.fill('[name=phone]', '+91 91234-00001'); await pg.fill('[name=admissionNo]', '120'); await pg.fill('[name=age]', '27')
+    await pg.select_option('[name=gender]', 'female'); await pg.fill('[name=guardianName]', 'Ravi Test'); await pg.fill('[name=guardianPhone]', '98765 00002')
+    await pg.fill('[name=address]', 'Near the bus stand, Kalady'); await pg.fill('[name=health]', 'Knee injury 2024')
+    await pg.check('[name=termsPaper]')
+    await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    mid, m = member_named(await fs(pg), 'Asha Test')
+    check('admission fields saved, phones normalised', m.get('phone') == '91234 00001' and m.get('admissionNo') == '120' and m.get('age') == 27
+          and m.get('gender') == 'female' and m.get('guardianPhone') == '9876500002' and m.get('health') == 'Knee injury 2024'
+          and 'phone2' not in m and 'goal' not in m, m)
+    check('paper terms tick records the terms', m.get('termsHow') == 'paper' and m.get('termsVersion') == 1 and m.get('termsAt') == today, m)
+    await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
+    check('next admission no. is highest + 1', await pg.input_value('[name=admissionNo]') == '121')
+    await pg.fill('[name=name]', 'asha test'); await pg.fill('[name=phone]', '9123400001'); await pg.fill('[name=admissionNo]', '120')
+    await pg.dispatch_event('[name=admissionNo]', 'input'); await pg.wait_for_timeout(100)
+    w = await pg.inner_text('#mf-dupe')
+    check('duplicates warned before saving', 'Same phone as Asha Test' in w and 'Admission no. 120' in w and 'name' in w.lower()
+          and await pg.get_attribute('#mf-dupe', 'role') == 'status', w)
+    await pg.keyboard.press('Escape')
+    await pg.locator('#s-list .item', has_text='Asha Test').click(); await pg.wait_for_timeout(150)
+    prof = await pg.inner_text('main .card')
+    check('member page shows the admission details', 'Admission no. 120' in prof and 'Age 27' in prof and 'Guardian Ravi Test, 98765 00002' in prof
+          and 'Knee injury 2024' in prof and 'Terms accepted' in prof and '(paper)' in prof, prof)
+    await pg.click('[data-act=member-edit]'); await pg.wait_for_timeout(150)
+    check('edit keeps details closed and tick reflects terms', await pg.locator('dialog details.more[open]').count() == 0 and await pg.is_checked('[name=termsPaper]'))
+    await pg.evaluate("document.querySelector('dialog details.more').open=true")
+    await pg.fill('[name=health]', ''); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    m = member_named(await fs(pg), 'Asha Test')[1]
+    check('clearing a field removes it; terms kept', 'health' not in m and m.get('termsHow') == 'paper' and m.get('termsAt') == today, m)
+    await pg.click('[data-act=tab][data-id=members]'); await pg.wait_for_timeout(100)
+    sid, s0 = next((i, v) for i, v in members(await fs(pg)).items() if v['name'] != 'Asha Test' and v.get('phone'))
+    await pg.locator('#s-list .item', has_text=s0['name']).first.click(); await pg.wait_for_timeout(100)
+    check('member without terms shows not recorded', 'Terms: not recorded' in await pg.inner_text('main .card'))
+    await pg.click('[data-act=member-edit]'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    check('old member saved unchanged gains no new keys', sorted(members(await fs(pg))[sid]) == sorted(s0), (sorted(s0), sorted(members(await fs(pg))[sid])))
+    await pg.click('nav >> text=Settings'); await pg.click('[data-act=tab][data-id=reports]'); await pg.wait_for_timeout(150)
+    async with pg.expect_download() as dl: await pg.click('[data-act=csv-members]')
+    rows = open(await (await dl.value).path(), encoding='utf-8-sig').read().splitlines()
+    head = rows[0].split(',')
+    row = next(r for r in rows if r.startswith('Asha Test'))
+    check('member CSV has the admission columns after the old ones', head[:7] == ['Name', 'Phone', 'Plan', 'Joined', 'Paid until', 'Status', 'Current member']
+          and head[7:] == ['Admission no', 'Address', 'Second phone', 'Gender', 'Age', 'Guardian', 'Guardian phone', 'Experience', 'Goal', 'Health notes', 'Terms']
+          and ',120,' in row and 'Paper ' + today in row, (head, row))
+    check('no JS errors (admission)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
-        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, joinapp, statuschips, enquiries):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, joinapp, statuschips, enquiries, admission):
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])
         await b.close()
