@@ -1,9 +1,9 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
 import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
-import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
+import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
 window.__booted=true;
 const ENV=window.KRATOS_ENV||null;
 const IS_PROD=!ENV||ENV.name==='prod';

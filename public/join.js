@@ -1,7 +1,7 @@
 // Public join page (join.html?k=<joinKey>). No sign-in: it only creates a join request, which
 // firestore.rules accept when the key matches the gym's current joinKey. The owner approves it in the app.
-import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-import {initializeFirestore,doc,getDoc,setDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
+import {initializeFirestore,doc,getDoc,setDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
 import {waNumber,randomKey} from './billing.js';
 
 const STUDIO='kratos';
