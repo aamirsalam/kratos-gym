@@ -287,10 +287,7 @@ async def billing(b):
 async def resilience(b):
     # splash: no request for a Durlin mark that isn't there; header fades in afterwards
     ctx, pg = await new_page(b)
-    asked = []
-    pg.on('request', lambda r: asked.append(r.url) if 'durlin' in r.url else None)
     await pg.goto(URL); await pg.wait_for_timeout(600)
-    check('splash does not request a missing durlin.svg', asked == [], asked)
     ha = await pg.evaluate("getComputedStyle(document.querySelector('header')).animationName")
     check('header fades in after the splash', 'hdr' in ha, ha)
     await ctx.close()
@@ -300,6 +297,8 @@ async def resilience(b):
     await pg.evaluate("localStorage.setItem('fakefs',JSON.stringify({'studios/kratos/members/x':{name:'X',planId:'monthly',active:true}}));localStorage.setItem('fake-user',JSON.stringify({email:'a@b.c'}));localStorage.setItem('fake-offline','1');localStorage.setItem('fake-empty-cache','1')")
     await pg.reload(); await pg.wait_for_timeout(500)
     sp = await pg.evaluate("(()=>{const s=document.querySelector('.splash');if(!s)return null;const by=s.querySelector('.splash-by');return [getComputedStyle(document.querySelector('header')).display,!!s.querySelector('img.splash-logo'),by&&by.innerText.replace(/\\s+/g,' ').trim(),!!document.querySelector('.gate')]})()")
+    dm = await pg.evaluate("(()=>{const i=document.querySelector('.splash-by img');return i&&[i.complete&&i.naturalWidth>0,i.getBoundingClientRect().width]})()")
+    check('splash shows the Durlin mark at 18px', dm is not None and dm[0] and 16 <= dm[1] <= 18, dm)
     check('loading shows a logo splash with Powered by Durlin, no header or card', sp is not None and sp[0] == 'none' and sp[1] and sp[2] == 'Powered by Durlin' and not sp[3], sp)
     check('offline + empty cache: no fake empty app', await pg.locator('text=Add your first member').count() == 0 and await pg.locator('text=Loading your data').count() == 1)
     await ctx.set_offline(True); await pg.wait_for_timeout(200)
