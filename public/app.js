@@ -556,8 +556,8 @@ function memberForm(m,prefill={},scanned=new Set()){
   const isNew=!m; m=m||{name:'',phone:'',joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true,admissionNo:nextAdmissionNo()};
   const v={...m,...prefill},val=k=>esc(v[k]??'');
   const canSetPaid=isNew||!hasPlanPayment(m.id);
-  const mark=k=>scanned.has(k)?' <small class="from-scan">From scan, check</small>':'';
-  const fl=(k,label,input,cls='')=>`<label class="field${cls}${scanned.has(k)?' scanned':''}"><span>${label}${mark(k)}</span>${input}</label>`;
+  const mark=k=>scanned.has(k)?'<small class="from-scan">From scan, check</small>':'';
+  const fl=(k,label,input,cls='')=>`<label class="field${cls}${scanned.has(k)?' scanned':''}"><span>${label}</span>${input}${mark(k)}</label>`;
   const tx=(k,label,max,extra='')=>fl(k,label,`<input name="${k}" maxlength="${max}" value="${val(k)}" autocomplete="off"${extra}>`);
   const tel=(k,label)=>fl(k,label,`<input name="${k}" type="tel" inputmode="tel" maxlength="20" value="${esc(v[k]?fmtPhone(v[k]):'')}">`);
   const terms=m.termsHow==='online'?`<p class="hint">Terms accepted on the join page, ${fmtDate(m.termsAt)}.</p>`
@@ -566,7 +566,7 @@ function memberForm(m,prefill={},scanned=new Set()){
     ${isNew&&scanOn()?SCAN_BTN:''}
     ${fl('name','Name',`<input name="name" required maxlength="100" value="${val('name')}" autocomplete="off">`)}
     ${fl('phone','Phone, for WhatsApp reminders',`<input name="phone" type="tel" inputmode="tel" maxlength="20" value="${val('phone')}" placeholder="98765 43210">`)}
-    <div class="bar" style="margin:0"><label class="field grow"><span>Plan</span><select name="planId">${planOptions(v.planId)}</select></label>
+    <div class="bar" style="margin:0;align-items:flex-start"><label class="field grow"><span>Plan</span><select name="planId">${planOptions(v.planId)}</select></label>
     ${fl('joined','Joined on',`<input name="joined" type="date" required value="${val('joined')}">`,' grow')}</div>
     ${canSetPaid?`<label class="field"><span>Already paid until (optional)</span><input name="paidUntil" type="date" value="${esc(v.paidUntil||'')}"></label>
     <p class="hint" style="margin:-6px 0 0">Only if they paid before you used this app.</p>`:''}
