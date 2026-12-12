@@ -176,6 +176,10 @@ nav[hidden]{display:none!important}
 .sect{font-family:var(--font-display);font-size:19px;font-weight:700;color:var(--ink);margin:24px 2px 10px}
 .sect .n{color:var(--muted);font-weight:400}
 .item.compact{padding:10px 14px}
+.reports-row{min-height:56px;transition:background-color .15s var(--ease-out),transform .12s var(--ease-out)}
+.reports-row:active{transform:scale(.98)}
+@media (hover:hover) and (pointer:fine){.reports-row:hover{background:var(--raise)}}
+.reports-row .chev{line-height:1}
 .item.compact .actions{width:auto!important;margin-left:auto!important}
 .back{display:inline-flex;align-items:center;gap:6px;margin:0 0 12px;font-size:15px;min-height:36px}
 details.adv{margin-top:4px}details.adv summary{cursor:pointer;color:var(--muted);font-weight:600;padding:6px 0;list-style:none}

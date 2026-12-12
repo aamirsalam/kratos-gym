@@ -279,7 +279,7 @@ function viewCollect(){
       <span class="actions">${ph?`<button class="btn sm" data-act="remind" data-id="${esc(m.id)}">Remind</button>`:'<span class="hint" style="margin:0">No phone</span>'}<button class="btn primary sm" data-act="pay" data-id="${esc(m.id)}">Take payment</button></span></div>`};
   const sect=(id,t,a)=>a.length?`<h2 class="sect" id="${id}">${t} <span class="n">(${a.length})</span></h2><div class="list">${a.map(row).join('')}</div>`:'';
   return h+sect('l-soon','Expires soon',L.soon)+sect('l-today','Expires today',L.today)+sect('l-expired','Expired',L.expired)+sect('l-new','Not paid yet',L.fresh)
-    +`<p class="hint" style="margin:16px 2px 0"><button class="link u" data-act="tab" data-id="reports">Money received and downloads</button></p>`;
+    +`<button class="item compact reports-row" style="margin-top:16px" data-act="tab" data-id="reports"><span class="grow"><b>Reports &amp; income</b><small>Income by month, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 
 /* ---------- Members ---------- */
@@ -363,7 +363,7 @@ function viewSettings(){
     <p class="warn" id="mkt-warn"${state.marketingTemplate.includes('{name}')?' hidden':''}>This message has no <code>{name}</code>, so it won't greet people by name.</p>
     <p class="hint">Keep <code>{name}</code>. It fills in automatically. Send it from the Enquiries page. <button class="link u" data-act="reset-mkt">Reset</button></p></div></div>
   <button class="item" data-act="join-qr" style="margin-bottom:12px"><span class="grow"><b>Join QR code</b><small>New members scan it to send their details</small></span><span class="chev" aria-hidden="true">›</span></button>
-  <button class="item" data-act="tab" data-id="reports" style="margin-bottom:16px"><span class="grow"><b>Reports &amp; income</b><small>Money received, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
+  <button class="item compact reports-row" style="margin-bottom:16px" data-act="tab" data-id="reports"><span class="grow"><b>Reports &amp; income</b><small>Income by month, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
   <div class="card"><h2>Backup</h2><p class="hint">Your data is safe in your account and on all your devices. A backup file is an extra copy, so download one now and then.</p>
     <div class="rowline"><button class="btn" data-act="backup">Download backup</button><span class="hint" style="margin:0">Last: ${lb?fmtDate(lb):'never'}</span></div></div>
   <div class="card"><h2>Account</h2><div class="rowline"><span class="grow" style="min-width:0;overflow-wrap:anywhere">${esc(user&&user.email||'')}${IS_PROD?'':` <span class="pill">${esc(ENV.name)}</span>`}</span><button class="btn sm" data-act="signout">Sign out</button></div>

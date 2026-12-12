@@ -567,6 +567,10 @@ async def statuschips(b):
 async def enquiries(b):
     ctx, pg = await new_page(b, mobile=True)
     await signed_in_with_sample(pg)
+    rr = await pg.evaluate("(()=>{const b=document.querySelector('main button.item[data-id=reports]');return b&&[b.innerText.replace(/\\s+/g,' ').trim(),b.getBoundingClientRect().height>=44,!!document.querySelector('main .link.u[data-id=reports]')]})()")
+    check('To collect links to reports as a row like Settings', rr is not None and rr[0].startswith('Reports & income') and 'Income by month' in rr[0] and rr[1] and not rr[2], rr)
+    await pg.click('main button.item[data-id=reports]'); await pg.wait_for_timeout(150)
+    check('reports row opens Reports', await pg.locator('main h2 >> text=Money received').count() >= 1)
     await pg.click('nav >> text=Enquiries'); await pg.wait_for_timeout(150)
     et = await pg.inner_text('.empty p')
     check('empty enquiries text is one short line', len(et) <= 60, et)
