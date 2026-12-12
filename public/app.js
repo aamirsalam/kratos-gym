@@ -435,8 +435,8 @@ function navBadge(id,n,say){
   if(n){if(!nb){nb=document.createElement('span');nb.className='nbadge';b.append(nb)}nb.innerHTML=`<span aria-hidden="true">${n>99?'99+':n}</span><span class="sr">, ${say(n)}</span>`}
   else if(nb)nb.remove();
 }
-// Durlin's mark beside "Powered by". Set to 'durlin.svg' once public/durlin.svg is added (sw.js caches it when present).
-const DURLIN_MARK=null;
+// Durlin's mark beside "Powered by" (null hides it).
+const DURLIN_MARK='durlin.svg';
 // Leaving the splash: the header fades in instead of popping.
 function endSplash(done){
   const b=document.body,was=b.classList.contains('splashing');

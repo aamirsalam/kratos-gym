@@ -2,15 +2,13 @@
 // __BUILD__ is replaced with the commit SHA by the deploy workflow, so every deploy gets a fresh cache.
 const CACHE = 'kratos-__BUILD__';
 const SDK = 'https://www.gstatic.com/firebasejs/10.14.1/';
-const FILES = ['./', './index.html', './app.js', './backup.js', './billing.js', './boot.js', './config.js', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './logo.svg', './qr.js'];
+const FILES = ['./', './index.html', './app.js', './backup.js', './billing.js', './boot.js', './config.js', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './logo.svg', './durlin.svg', './qr.js'];
 const SDK_FILES = ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js'].map(f => SDK + f);
-// Files that may not exist yet (the Durlin mark); cached when present, never blocking install.
-const OPTIONAL = ['./durlin.svg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all([
     c.addAll(FILES),
-    ...[...SDK_FILES, ...OPTIONAL].map(u => c.add(u).catch(() => {}))
+    ...SDK_FILES.map(u => c.add(u).catch(() => {}))
   ])));
   self.skipWaiting();
 });
