@@ -186,6 +186,15 @@ details.adv{margin-top:4px}details.adv summary{cursor:pointer;color:var(--muted)
 details.adv summary::before{content:"▸ ";}details.adv[open] summary::before{content:"▾ ";}
 details.adv summary::-webkit-details-marker{display:none}
 .rowline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.splashing header{display:none}
+.splash{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:5}
+.splash-logo{width:112px;height:112px;opacity:0;animation:splash-in .5s var(--ease-out) .15s forwards}
+@keyframes splash-in{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+.splash-by{position:absolute;left:0;right:0;bottom:max(28px,calc(env(safe-area-inset-bottom) + 16px));margin:0;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;color:var(--muted);opacity:0;animation:splash-in .5s var(--ease-out) .3s forwards}
+.splash-by b{color:var(--ink);font-size:13px;font-weight:600;letter-spacing:.02em}
+.splash-by img{width:18px;height:18px;margin-left:2px}
+@media (prefers-reduced-motion:reduce){.splash-logo,.splash-by{animation:splash-fade .3s linear .15s forwards}}
+@keyframes splash-fade{to{opacity:1}}
 .gate{max-width:420px;margin:48px auto;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:32px 22px}
 .gate img{width:72px;height:72px;border-radius:16px}
 .gate h2{margin:14px 0 6px}.gate p{color:var(--muted);margin:0 0 18px}
