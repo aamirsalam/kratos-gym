@@ -13,6 +13,9 @@ window.KRATOS_ENV = {
   },
   // accent: buttons and highlights (white text on it). accentDark: hover, and accent text on light
   // surfaces. accentText: accent-coloured text on the dark background (raw accent is too dark there).
+  // Admission form scan (Firebase AI Logic, Gemini Developer API free tier). recaptchaKey: the reCAPTCHA
+  // Enterprise site key registered in Firebase App Check (public, see docs/SETUP.md). Scan stays off until it is set.
+  scan: { enabled: true, model: 'gemini-3.8-flash', recaptchaKey: 'REPLACE_ME' },
   theme: {
     name: 'Kratos Gym',
     accent: '#D7263D',

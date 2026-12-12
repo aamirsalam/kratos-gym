@@ -27,9 +27,21 @@ service cloud.firestore {
     function dateOrNull(d, k) {
       return !(k in d) || d[k] == null || (d[k] is string && d[k].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'));
     }
+    // Admission form fields: same keys and limits as public/fields.js. Phones are stored as 10 digits.
+    function validForm(d) {
+      return str(d, 'address', 300) && str(d, 'phone2', 20) && str(d, 'guardianName', 100) && str(d, 'guardianPhone', 20)
+        && str(d, 'experience', 100) && str(d, 'goal', 200) && str(d, 'health', 500)
+        && (!('gender' in d) || d.gender in ['male', 'female', 'other'])
+        && (!('age' in d) || (d.age is int && d.age >= 5 && d.age <= 100));
+    }
     // Same fields and limits as sanitizeBackup in public/backup.js, so a buggy client cannot store junk.
     function validMember(d) {
-      return d.keys().hasOnly(['name', 'phone', 'joined', 'planId', 'paidUntil', 'active', 'notes', 'left'])
+      return d.keys().hasOnly(['name', 'phone', 'joined', 'planId', 'paidUntil', 'active', 'notes', 'left',
+          'admissionNo', 'address', 'phone2', 'gender', 'age', 'guardianName', 'guardianPhone', 'experience', 'goal', 'health',
+          'termsAt', 'termsVersion', 'termsHow'])
+        && validForm(d) && str(d, 'admissionNo', 20) && dateOrNull(d, 'termsAt')
+        && (!('termsVersion' in d) || (d.termsVersion is int && d.termsVersion >= 1 && d.termsVersion <= 99))
+        && (!('termsHow' in d) || d.termsHow in ['online', 'paper'])
         && d.name is string && d.name.size() <= 100
         && str(d, 'phone', 20) && str(d, 'notes', 500) && str(d, 'planId', 40)
         && dateOrNull(d, 'joined') && dateOrNull(d, 'paidUntil') && dateOrNull(d, 'left')
@@ -75,7 +87,11 @@ service cloud.firestore {
       match /joinRequests/{id} {
         allow read, delete: if allowed();
         // consent: sent only by join pages cached before the plan choice replaced the tick box.
-        allow create: if request.resource.data.keys().hasOnly(['name', 'phone', 'planId', 'consent', 'key', 'createdAt'])
+        // terms: the version of the terms the person ticked on the join page.
+        allow create: if request.resource.data.keys().hasOnly(['name', 'phone', 'planId', 'consent', 'key', 'createdAt',
+              'address', 'phone2', 'gender', 'age', 'guardianName', 'guardianPhone', 'experience', 'goal', 'health', 'terms'])
+          && validForm(request.resource.data)
+          && (!('terms' in request.resource.data) || (request.resource.data.terms is int && request.resource.data.terms >= 1 && request.resource.data.terms <= 99))
           && request.resource.data.keys().hasAll(['name', 'phone', 'key', 'createdAt'])
           && str(request.resource.data, 'planId', 40)
           && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 100

@@ -24,8 +24,19 @@ h1{font:700 30px/1.15 var(--font-display);margin:0 0 6px;text-wrap:balance}
 p{margin:0 0 18px;color:var(--muted)}
 label.field{display:block;margin:0 0 14px}
 label.field span{display:block;font-size:14px;font-weight:600;margin-bottom:6px}
-input[type=text],input[type=tel],select{width:100%;font:inherit;color:var(--ink);background:var(--raise);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-height:48px}
-input:focus-visible,select:focus-visible{border-color:var(--accent-text)}
+input[type=text],input[type=tel],input[type=number],select,textarea{width:100%;font:inherit;color:var(--ink);background:var(--raise);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-height:48px}
+input:focus-visible,select:focus-visible,textarea:focus-visible{border-color:var(--accent-text)}
+textarea{resize:vertical;line-height:1.4}
+label.field small{display:block;color:var(--muted);font-size:14px;margin-top:6px}
+fieldset{border:0;border-top:1px solid var(--line);margin:0 0 8px;padding:18px 0 4px;min-width:0}
+legend{font:700 20px/1 var(--font-display);color:var(--ink);padding:0 10px 0 0;margin-bottom:2px}
+p.note{font-size:14px;margin:-4px 0 14px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+.terms{max-height:240px;overflow-y:auto;overscroll-behavior:contain;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 16px;margin-bottom:6px;color:var(--ink);font-size:15px;line-height:1.45}
+.terms ol{margin:0;padding:10px 0 10px 22px}.terms li{margin:0 0 10px;padding-left:4px}.terms li::marker{color:var(--muted);font-variant-numeric:tabular-nums}
+.terms:focus-visible{border-color:var(--accent-text)}
+.tick{display:flex;align-items:center;gap:12px;min-height:52px;margin:0 0 18px;font-weight:600;cursor:pointer}
+.tick input{width:24px;height:24px;margin:0;flex-shrink:0;accent-color:var(--accent)}
 .trap{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 button{width:100%;font:600 17px/1 var(--font-body);min-height:52px;border:0;border-radius:14px;background:var(--accent);color:var(--accent-ink);cursor:pointer;transition:transform .16s cubic-bezier(.23,1,.32,1)}
 button:active{transform:scale(.97)}
