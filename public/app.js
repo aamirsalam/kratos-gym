@@ -253,7 +253,7 @@ const joinUrl=()=>new URL('join.html?k='+encodeURIComponent(state.joinKey||''),l
 function qrDialog(){
   if(!state.joinKey){state.joinKey=randomKey(24);save()}
   const url=joinUrl();
-  openDlg(`<div class="dlg-head"><h2>Join QR code</h2><button type="button" class="dlg-x" data-act="dlg-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  openDlg(`<h2>Join QR code</h2>
     <p class="hint">Requests appear in To collect.</p>
     <div class="qr">${qrSvg(url,6)}</div>
     <p class="qr-url" id="qr-link">${esc(url)}</p>
@@ -452,9 +452,25 @@ addEventListener('resize',()=>document.querySelectorAll('.tpl textarea').forEach
 /* ---------- dialogs ---------- */
 const dlg=document.getElementById('dlg');
 let dlgSubmit=null;
-function openDlg(html,onSubmit,pop){dlg.innerHTML=`<form>${html}</form>`;dlgSubmit=onSubmit;if(!dlg.open){dlg.classList.toggle('pop',!!pop);dlg.showModal()}}
+const DLG_X='<button type="button" class="dlg-x" data-act="dlg-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>';
+let opener=null; // the control that was last tapped, so the Join QR dialog can grow out of it
+function openDlg(html,onSubmit,pop){
+  // every dialog gets a close X beside its title
+  html=html.replace(/^\s*<h2>([\s\S]*?)<\/h2>/,(_,t)=>`<div class="dlg-head"><h2>${t}</h2>${DLG_X}</div>`);
+  dlg.innerHTML=`<form>${html}</form>`;dlgSubmit=onSubmit;
+  if(dlg.open)return;
+  dlg.classList.toggle('pop',!!pop);dlg.style.transformOrigin='';dlg.showModal();
+  if(document.activeElement?.classList.contains('dlg-x'))dlg.querySelector('input,select,textarea,button:not(.dlg-x)')?.focus();
+  if(pop&&opener&&opener.isConnected&&!dlg.contains(opener)){
+    dlg.style.animation='none';const r=dlg.getBoundingClientRect(),b=opener.getBoundingClientRect();dlg.style.animation='';
+    dlg.style.transformOrigin=`${b.left+b.width/2-r.left}px ${b.top+b.height/2-r.top}px`;
+  }
+}
 // Join QR only: a click on the backdrop closes it (form dialogs stay open so typing isn't lost).
-dlg.addEventListener('click',e=>{if(e.target===dlg&&dlg.classList.contains('pop'))dlg.close()});
+// Close only when the press both starts and ends on the backdrop (not after selecting text inside).
+let downOnBackdrop=false;
+dlg.addEventListener('pointerdown',e=>{downOnBackdrop=e.target===dlg});
+dlg.addEventListener('click',e=>{if(e.target===dlg&&downOnBackdrop&&dlg.classList.contains('pop'))dlg.close()});
 dlg.addEventListener('close',()=>{queue=null;if(pendingRender){pendingRender=false;render()}});
 dlg.addEventListener('submit',e=>{e.preventDefault();if(dlgSubmit&&dlgSubmit(new FormData(e.target))!==false){dlg.close();save();render()}});
 const cancelBtns=label=>`<button type="button" class="btn ghost" data-act="dlg-close">Cancel</button><button class="btn primary">${label}</button>`;
@@ -688,7 +704,7 @@ const ACT={
 };
 
 document.addEventListener('keydown',e=>{const t=e.target;if((e.key==='Enter'||e.key===' ')&&t.matches&&t.matches('[role=button][data-act]')){e.preventDefault();t.click()}});
-document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;if(t.tagName==='A')e.preventDefault();const f=ACT[t.dataset.act];if(f)f(t.dataset.id,t)});
+document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;opener=t;if(t.tagName==='A')e.preventDefault();const f=ACT[t.dataset.act];if(f)f(t.dataset.id,t)});
 const previewMember=()=>sampleMember();
 document.addEventListener('change',e=>{
   const t=e.target;

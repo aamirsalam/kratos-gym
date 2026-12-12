@@ -103,6 +103,7 @@ dialog h2{margin:0;font-family:var(--font-display);font-size:24px;font-weight:70
 .qr-url{margin:-6px 0 0;font-size:12px;color:var(--muted);text-align:center;overflow-wrap:anywhere;user-select:all}
 .qr-acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .qr-foot{margin:0;text-align:center;font-size:14px}
+.qr-foot .link{color:var(--muted)}
 dialog[open]{animation:dlg-in .18s var(--ease-out)}
 @keyframes dlg-in{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
 /* Join QR: a slower open with a small overshoot. Fade and movement run separately so the card is solid before it settles. */
@@ -111,7 +112,8 @@ dialog.pop[open]::backdrop{animation:dlg-fade .3s var(--ease-out)}
 /* Closing: a quick fade instead of vanishing (browsers without allow-discrete just close at once). */
 dialog.pop{opacity:0;transition:opacity .15s var(--ease-out),display .15s allow-discrete,overlay .15s allow-discrete}
 dialog.pop[open]{opacity:1}
-@keyframes dlg-pop{from{transform:translateY(18px) scale(.9)}to{transform:none}}
+/* Scales from the button that opened it (transform-origin is set in openDlg); centred when there is none. */
+@keyframes dlg-pop{from{transform:scale(.72)}to{transform:none}}
 .btn:active{transform:scale(.97)}
 .dlg-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .dlg-actions .left{margin-right:auto;display:flex;gap:8px}
