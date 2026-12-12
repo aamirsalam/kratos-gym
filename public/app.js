@@ -315,10 +315,13 @@ function memberListHtml(){
 function factsHtml(m){
   const g=GENDER_LABEL[m.gender],gp=[m.guardianName,m.guardianPhone&&fmtPhone(m.guardianPhone)].filter(Boolean).join(', ');
   const rows=[m.admissionNo&&`Admission no. ${m.admissionNo}`,m.age?`Age ${m.age}${g?', '+g.toLowerCase():''}`:g,m.phone2&&`Second phone ${fmtPhone(m.phone2)}`,
-    m.address,gp&&`Guardian ${gp}`,m.experience&&`Gym experience: ${m.experience}`,m.goal&&`Goal: ${m.goal}`,m.health&&`Health: ${m.health}`,
+    m.address,gp&&`Guardian ${gp}`,m.experience&&`Gym experience: ${m.experience}`,m.goal&&`Goal: ${m.goal}`,
     m.termsAt?`Terms accepted ${fmtDate(m.termsAt)} (${m.termsHow==='online'?'join page':'paper'})`:'Terms: not recorded'].filter(Boolean);
-  return `<ul class="facts">${rows.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>`;
+  // a long health note shows 3 lines and Show all, so Take payment stays in reach; unclampFacts drops the button when it all fits
+  const health=m.health?`<li class="clamp">${esc('Health: '+m.health)}</li><li><button type="button" class="link u" data-act="facts-more">Show all</button></li>`:'';
+  return `<ul class="facts">${rows.slice(0,-1).map(r=>`<li>${esc(r)}</li>`).join('')}${health}<li>${esc(rows.at(-1))}</li></ul>`;
 }
+const unclampFacts=()=>document.querySelectorAll('.facts .clamp').forEach(l=>{if(l.scrollHeight<=l.clientHeight+1){l.classList.remove('clamp');l.nextElementSibling.remove()}});
 function viewMember(){
   const m=memberById(ui.member);
   if(!m){tab='members';return viewMembers()}
@@ -470,6 +473,7 @@ function render(){
   navBadge('enquiries',state.enquiries.filter(e=>!e.lastMessaged).length,n=>plural(n,'enquiry','enquiries')+' not messaged yet');
   document.getElementById('main').innerHTML=VIEWS[tab]();
   document.querySelectorAll('.tpl textarea').forEach(fitBox);
+  unclampFacts();
 }
 // Grow a message box to fit its text, so nothing hides behind a scrollbar.
 const fitBox=t=>{t.style.height='auto';t.style.height=t.scrollHeight+2+'px'};
@@ -520,8 +524,8 @@ function dupesFor(d,selfId){
 function fieldErr(name,msg){
   const f=dlg.querySelector('form'),el=f.elements[name],lab=el.closest('label');
   f.querySelectorAll('[aria-invalid]').forEach(x=>{x.removeAttribute('aria-invalid');x.removeAttribute('aria-describedby')});
-  let e=f.querySelector('#mf-err');if(!e){e=document.createElement('p');e.id='mf-err';e.className='err';e.setAttribute('role','alert')}
-  e.textContent=msg;lab.after(e);el.setAttribute('aria-invalid','true');el.setAttribute('aria-describedby','mf-err');
+  let e=f.querySelector('#mf-err');if(!e){e=document.createElement('span');e.id='mf-err';e.className='err';e.setAttribute('role','alert')}
+  e.textContent=msg;lab.append(e);el.setAttribute('aria-invalid','true');el.setAttribute('aria-describedby','mf-err');
   const det=el.closest('details');if(det)det.open=true;el.focus();return false;
 }
 
@@ -529,7 +533,7 @@ function fieldErr(name,msg){
 const scanOn=()=>!!(ENV&&ENV.scan&&ENV.scan.enabled===true&&ENV.scan.model&&ENV.scan.recaptchaKey&&!/^REPLACE/.test(ENV.scan.recaptchaKey));
 const SCAN_BTN=`<button type="button" class="btn scan-btn" data-act="scan"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 9h8M8 12h8M8 15h5"/></svg><span>Scan a paper form</span></button>`;
 function startScan(){
-  const inp=document.createElement('input');inp.type='file';inp.accept='image/*';inp.capture='environment';
+  const inp=document.createElement('input');inp.type='file';inp.accept='image/*';
   inp.addEventListener('change',()=>{if(inp.files[0])runScan(inp.files[0])});inp.click();
 }
 async function runScan(file){
@@ -540,7 +544,7 @@ async function runScan(file){
     const got=pickScan(await readForm(fbApp,ENV.scan,file));
     if(!Object.keys(got).length)throw Object.assign(new Error(),{userMsg:'Couldn’t find any details. Try a clearer photo.'});
     if(!dlg.open||dlg.querySelector('form')!==form)return;       // the owner closed the form meanwhile
-    const typed=Object.fromEntries([...new FormData(form)].filter(([k,v])=>v!==''&&k!=='termsPaper'));
+    const typed=Object.fromEntries([...new FormData(form)].filter(([k,v])=>v!==''));     // termsPaper too: a ticked box stays ticked
     if(got.phone)got.phone=fmtPhone(got.phone);
     memberForm(null,{...typed,...got},new Set(Object.keys(got)));
     toast('Check the details, then tap Add');
@@ -561,13 +565,13 @@ function memberForm(m,prefill={},scanned=new Set()){
   const tx=(k,label,max,extra='')=>fl(k,label,`<input name="${k}" maxlength="${max}" value="${val(k)}" autocomplete="off"${extra}>`);
   const tel=(k,label)=>fl(k,label,`<input name="${k}" type="tel" inputmode="tel" maxlength="20" autocomplete="off" value="${esc(v[k]?fmtPhone(v[k]):'')}">`);
   const terms=m.termsHow==='online'?`<p class="hint">Terms accepted on the join page, ${fmtDate(m.termsAt)}.</p>`
-    :`<label class="tick"><input type="checkbox" name="termsPaper"${m.termsHow==='paper'?' checked':''}><span>Signed the paper terms</span></label>`;
+    :`<label class="tick"><input type="checkbox" name="termsPaper"${m.termsHow==='paper'||v.termsPaper?' checked':''}><span>Signed the paper terms</span></label>`;
   openDlg(`<h2>${isNew?'Add member':'Edit member'}</h2>
     ${isNew&&scanOn()?SCAN_BTN:''}
     ${fl('name','Name',`<input name="name" required maxlength="100" value="${val('name')}" autocomplete="off">`)}
     ${fl('phone','Phone, for WhatsApp reminders',`<input name="phone" type="tel" inputmode="tel" maxlength="20" value="${val('phone')}" placeholder="98765 43210">`)}
-    <div class="bar" style="margin:0;align-items:flex-start"><label class="field grow"><span>Plan</span><select name="planId">${planOptions(v.planId)}</select></label>
-    ${fl('joined','Joined on',`<input name="joined" type="date" required value="${val('joined')}">`,' grow')}</div>
+    <label class="field"><span>Plan</span><select name="planId">${planOptions(v.planId)}</select></label>
+    ${fl('joined','Joined on',`<input name="joined" type="date" required value="${val('joined')}">`)}
     ${canSetPaid?`<label class="field"><span>Already paid until (optional)</span><input name="paidUntil" type="date" value="${esc(v.paidUntil||'')}"></label>
     <p class="hint" style="margin:-6px 0 0">Only if they paid before you used this app.</p>`:''}
     <label class="field"><span>Notes (optional)</span><textarea name="notes" rows="2" maxlength="500">${val('notes')}</textarea></label>
@@ -596,7 +600,9 @@ function memberForm(m,prefill={},scanned=new Set()){
     else{const t=memberById(m.id)||m;Object.assign(t,d);PROFILE.forEach(f=>delete t[f.key]);if(terms)TERMS_KEYS.forEach(k=>delete t[k]);Object.assign(t,prof)}});
   const form=dlg.querySelector('form'),dupe=form.querySelector('#mf-dupe');
   const upd=()=>{const w=dupesFor({name:form.elements.name.value,phone:form.elements.phone.value,admissionNo:form.elements.admissionNo.value},m.id);dupe.textContent=w.join(' ')};
-  form.addEventListener('input',e=>{if(['name','phone','admissionNo'].includes(e.target.name))upd()});upd();
+  form.addEventListener('input',e=>{
+    const l=e.target.closest('label.scanned');if(l){l.classList.remove('scanned');l.querySelector('.from-scan').remove()}   // checked now
+    if(['name','phone','admissionNo'].includes(e.target.name))upd()});upd();
 }
 
 function planForm(p){
@@ -719,6 +725,7 @@ const ACT={
   'scan':startScan,
   'scan-new':()=>{memberForm();startScan()},
   'member-edit':id=>memberForm(memberById(id)),
+  'facts-more':()=>{const l=document.querySelector('.facts .clamp');l.classList.remove('clamp');l.nextElementSibling.remove()},
   'member-archive':id=>{const m=memberById(id);m.active=!m.active;if(m.active)delete m.left;else m.left=today;dlg.close();save();render();toast(m.name+(m.active?' is back':' marked as left, history kept'))},
   'member-delete':id=>{
     const m=memberById(id);

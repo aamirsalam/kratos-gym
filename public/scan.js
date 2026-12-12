@@ -4,9 +4,9 @@
 // The caller must still pass the reply through pickScan (public/fields.js): the model's answer is untrusted.
 import {initializeAppCheck,ReCaptchaEnterpriseProvider} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app-check.js';
 import {getAI,getGenerativeModel,GoogleAIBackend,Schema} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-ai.js';
+import {SCAN_KEYS} from './fields.js';
 
 const MAX_SIDE = 1600;
-const KEYS = ['name','phone','phone2','joined','admissionNo','address','gender','age','guardianName','guardianPhone','experience','goal'];
 const PROMPT = `This photo is page 1 of a handwritten Kratos Gym membership form.
 Read only these fields and return them as JSON. Leave out any field that is blank or that you cannot read; never guess.
 - admissionNo: "Admin No"
@@ -23,13 +23,13 @@ Do not return religion, caste, date of birth, height, weight, chest, arms or the
 let ai = null;
 function model(app, cfg) {
   if (!ai) {
-    initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(cfg.recaptchaKey), isTokenAutoRefreshEnabled: true });
+    initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(cfg.recaptchaKey), isTokenAutoRefreshEnabled: false });
     ai = getAI(app, { backend: new GoogleAIBackend(), useLimitedUseAppCheckTokens: true });
   }
-  const s = Schema.string(), props = Object.fromEntries(KEYS.map(k => [k, k === 'age' ? Schema.integer() : s]));
+  const s = Schema.string(), props = Object.fromEntries(SCAN_KEYS.map(k => [k, k === 'age' ? Schema.integer() : s]));
   return getGenerativeModel(ai, { model: cfg.model, generationConfig: {
     responseMimeType: 'application/json', temperature: 0,
-    responseSchema: Schema.object({ properties: props, optionalProperties: KEYS }) } });
+    responseSchema: Schema.object({ properties: props, optionalProperties: SCAN_KEYS }) } });
 }
 
 // The photo as base64 JPEG, longest side at most MAX_SIDE.

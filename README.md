@@ -42,6 +42,17 @@ matches a current member shows "Same phone as …".
 The join page reads plan names and prices from `studios/kratos/public/plans`, the only public document.
 The app rewrites it whenever plans change. If it can't load, the page still works with "Not sure yet".
 
+## Admission details
+
+Add member and Edit member have an **Admission details** group with the fields from the paper admission
+form: admission no., age, gender, second phone, address, guardian, gym experience, goal, health notes
+and a **Signed the paper terms** tick. The join page asks for the same details and requires the terms
+tick; approving a request records the terms as accepted online. Date of birth, religion, caste and
+body measurements are not stored.
+
+Health notes are personal health data. They are included in the members CSV and in backup files, so
+keep those files private and delete old copies you no longer need.
+
 ## Enquiries
 
 The Enquiries tab lists people who asked but haven't joined, newest first, with the plan they asked
@@ -55,7 +66,7 @@ marked as messaged (**Not sent** leaves it unmarked). **Make member** adds them 
 - `joinKey` is never written to a backup file; restoring a backup or erasing all data keeps the
   current key.
 - `firestore.rules` lets anyone create a join request only with name, phone, an optional `planId`,
-  the current `joinKey` and a server timestamp (`consent:true` is still accepted from join pages
+  the optional admission details (see below), `terms`, the current `joinKey` and a server timestamp (`consent:true` is still accepted from join pages
   cached before the plan choice). Only allowlisted accounts can read or delete
   requests; nobody can change one. The page also has a hidden honeypot field for bots.
 - The join page needs the app deployed (it has no URL before that), and the service worker never

@@ -696,8 +696,16 @@ async def admission(b):
     await pg.click('dialog button.primary'); await pg.wait_for_timeout(150)
     check('9-digit phone blocks save with a message under the field', await pg.evaluate("document.getElementById('dlg').open")
           and 'Enter a 10-digit phone' in await pg.inner_text('#mf-err')
-          and await pg.evaluate("document.getElementById('mf-err').previousElementSibling.contains(document.querySelector('[name=phone]'))")
+          and await pg.evaluate("document.getElementById('mf-err').closest('label')===document.querySelector('[name=phone]').closest('label')")
           and await pg.get_attribute('[name=phone]', 'aria-invalid') == 'true')
+    pw = await pg.evaluate("[document.querySelector('[name=planId]').closest('label').getBoundingClientRect().width,document.querySelector('dialog form').getBoundingClientRect().width]")
+    check('plan select gets the full width on a phone', pw[0] >= pw[1] - 60, pw)
+    await pg.fill('[name=phone]', '98765 43219'); await pg.fill('[name=phone2]', '12345')
+    await pg.click('dialog button.primary'); await pg.wait_for_timeout(150)
+    check('bad second phone blocks save, message inside its own column', await pg.evaluate("document.getElementById('dlg').open")
+          and 'Enter a 10-digit phone' in await pg.inner_text('#mf-err')
+          and await pg.evaluate("document.getElementById('mf-err').closest('label')===document.querySelector('[name=phone2]').closest('label')"))
+    await pg.fill('[name=phone2]', '')
     await pg.fill('[name=phone]', '+91 91234-00001'); await pg.fill('[name=admissionNo]', '120'); await pg.fill('[name=age]', '27')
     await pg.select_option('[name=gender]', 'female'); await pg.fill('[name=guardianName]', 'Ravi Test'); await pg.fill('[name=guardianPhone]', '98765 00002')
     await pg.fill('[name=address]', 'Near the bus stand, Kalady'); await pg.fill('[name=health]', 'Knee injury 2024')
@@ -719,7 +727,16 @@ async def admission(b):
     await pg.locator('#s-list .item', has_text='Asha Test').click(); await pg.wait_for_timeout(150)
     prof = await pg.inner_text('main .card')
     check('member page shows the admission details', 'Admission no. 120' in prof and 'Age 27' in prof and 'Guardian Ravi Test, 98765 00002' in prof
-          and 'Knee injury 2024' in prof and 'Terms accepted' in prof and '(paper)' in prof, prof)
+          and 'Knee injury 2024' in prof and 'Terms accepted' in prof and '(paper)' in prof
+          and await pg.locator('[data-act=facts-more]').count() == 0, prof)
+    await pg.click('[data-act=member-edit]'); await pg.wait_for_timeout(150)
+    await pg.evaluate("document.querySelector('dialog details.more').open=true")
+    await pg.fill('[name=health]', 'Rotator cuff repair in 2025, no overhead pressing until cleared. Asthma, uses an inhaler before cardio. Mild hypertension on medication. Allergic to latex bands. ' * 2)
+    await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    h0 = await pg.evaluate("(()=>{const l=document.querySelector('.facts .clamp');return l&&[l.clientHeight,l.scrollHeight]})()")
+    check('long health note shows 3 lines and a Show all button', h0 and h0[1] > h0[0] and await pg.locator('[data-act=facts-more]', has_text='Show all').count() == 1, h0)
+    await pg.click('[data-act=facts-more]'); await pg.wait_for_timeout(100)
+    check('Show all reveals the whole note', await pg.locator('.facts .clamp').count() == 0 and await pg.locator('[data-act=facts-more]').count() == 0)
     await pg.click('[data-act=member-edit]'); await pg.wait_for_timeout(150)
     check('edit keeps details closed and tick reflects terms', await pg.locator('dialog details.more[open]').count() == 0 and await pg.is_checked('[name=termsPaper]'))
     await pg.evaluate("document.querySelector('dialog details.more').open=true")
@@ -755,7 +772,7 @@ async def scan(b):
     await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
     first = await pg.evaluate("document.querySelector('dialog form > :not(.dlg-head)').dataset.act")
     check('Scan button sits at the top of Add member', first == 'scan', first)
-    await pg.fill('textarea[name=notes]', 'typed note')
+    await pg.fill('textarea[name=notes]', 'typed note'); await pg.check('[name=termsPaper]')
     reply = {'name': 'Test Person', 'phone': '+91 98765 43210', 'age': '27', 'gender': 'Male', 'caste': 'x', 'religion': 'y', 'dob': '1999-01-01', 'joined': '2026-12-04'}
     await pg.evaluate(f"localStorage.setItem('fake-scan',{json.dumps(json.dumps(reply))})")
     async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
@@ -764,17 +781,20 @@ async def scan(b):
     check('scan fills the form and marks each scanned field', await pg.input_value('[name=name]') == 'Test Person' and await pg.input_value('[name=phone]') == '98765 43210'
           and await pg.input_value('[name=age]') == '27' and await pg.input_value('[name=gender]') == 'male' and await pg.input_value('[name=joined]') == '2026-12-04'
           and sorted(marks) == ['age', 'gender', 'joined', 'name', 'phone'] and await pg.inner_text('dialog .from-scan >> nth=0') == 'From scan, check', marks)
-    check('scan keeps what was typed', await pg.input_value('textarea[name=notes]') == 'typed note')
+    check('scan keeps what was typed, and the paper terms tick', await pg.input_value('textarea[name=notes]') == 'typed note' and await pg.is_checked('[name=termsPaper]'))
+    await pg.fill('[name=joined]', '2026-12-04'); await pg.wait_for_timeout(50)
+    check('editing a scanned field clears its mark', await pg.locator('dialog label:has([name=joined]) .from-scan').count() == 0
+          and await pg.locator('dialog label.scanned:has([name=joined])').count() == 0 and await pg.locator('dialog .from-scan').count() == 4)
     check('nothing saved before Add', len(members(await fs(pg))) == n0)
     img = await pg.evaluate('window.__aiImage')
     check('photo sent as a JPEG, at most 1600px', img and img['mimeType'] == 'image/jpeg'
           and await pg.evaluate("(async d=>{const i=new Image();i.src='data:image/jpeg;base64,'+d;await i.decode();return Math.max(i.naturalWidth,i.naturalHeight)})(window.__aiImage.data)") <= 1600)
     check('App Check started once, limited-use tokens, model from config', await pg.evaluate('window.__appCheck') == 1 and await pg.evaluate('window.__appCheckKey') == 'fake-site-key'
-          and await pg.evaluate('window.__aiOpts.useLimitedUseAppCheckTokens') is True and await pg.evaluate('window.__aiModel.model') == 'gemini-3.8-flash'
+          and await pg.evaluate('window.__aiOpts.useLimitedUseAppCheckTokens') is True and await pg.evaluate('window.__appCheckRefresh') is False and await pg.evaluate('window.__aiModel.model') == 'gemini-3.8-flash'
           and await pg.evaluate("window.__aiModel.generationConfig.responseMimeType") == 'application/json')
     await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
     d = await fs(pg); m = member_named(d, 'Test Person')[1]
-    check('scanned member saved without sensitive fields', m['age'] == 27 and m['phone'] == '98765 43210'
+    check('scanned member saved without sensitive fields', m['age'] == 27 and m['phone'] == '98765 43210' and m.get('termsHow') == 'paper'
           and not any(k in json.dumps(d) for k in ('religion', 'caste', 'dob', '"x"')), m)
     await pg.click('[data-act=member-new]'); await pg.fill('[name=name]', 'Kept Name')
     await pg.evaluate("localStorage.setItem('fake-scan','fail')")
