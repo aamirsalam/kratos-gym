@@ -95,6 +95,15 @@ dialog{border:1px solid var(--line);border-radius:18px;padding:0;width:min(480px
 dialog::backdrop{background:var(--scrim)}
 dialog form{padding:20px;display:flex;flex-direction:column;gap:14px}
 dialog h2{margin:0;font-family:var(--font-display);font-size:24px;font-weight:700}
+.dlg-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:-8px -10px -6px 0}
+.dlg-x{flex:none;width:44px;height:44px;border-radius:50%;border:0;background:var(--raise);color:var(--ink);display:grid;place-items:center;cursor:pointer;transition:background-color .15s var(--ease-out),transform .15s var(--ease-out)}
+.dlg-x svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.dlg-x:active{transform:scale(.94)}
+@media (hover:hover) and (pointer:fine){.dlg-x:hover{background:var(--line)}}
+.qr-url{margin:-6px 0 0;font-size:12px;color:var(--muted);text-align:center;overflow-wrap:anywhere;user-select:all}
+.qr-acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.qr-foot{margin:0;text-align:center;font-size:14px}
+.qr-foot .link{color:var(--muted)}
 dialog[open]{animation:dlg-in .18s var(--ease-out)}
 @keyframes dlg-in{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
 /* Join QR: a slower open with a small overshoot. Fade and movement run separately so the card is solid before it settles. */
@@ -103,7 +112,8 @@ dialog.pop[open]::backdrop{animation:dlg-fade .3s var(--ease-out)}
 /* Closing: a quick fade instead of vanishing (browsers without allow-discrete just close at once). */
 dialog.pop{opacity:0;transition:opacity .15s var(--ease-out),display .15s allow-discrete,overlay .15s allow-discrete}
 dialog.pop[open]{opacity:1}
-@keyframes dlg-pop{from{transform:translateY(18px) scale(.9)}to{transform:none}}
+/* Scales from the button that opened it (transform-origin is set in openDlg); centred when there is none. */
+@keyframes dlg-pop{from{transform:scale(.72)}to{transform:none}}
 .btn:active{transform:scale(.97)}
 .dlg-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .dlg-actions .left{margin-right:auto;display:flex;gap:8px}
@@ -166,12 +176,27 @@ nav[hidden]{display:none!important}
 .sect{font-family:var(--font-display);font-size:19px;font-weight:700;color:var(--ink);margin:24px 2px 10px}
 .sect .n{color:var(--muted);font-weight:400}
 .item.compact{padding:10px 14px}
+.reports-row{min-height:56px;transition:background-color .15s var(--ease-out),transform .12s var(--ease-out)}
+.reports-row:active{transform:scale(.98)}
+@media (hover:hover) and (pointer:fine){.reports-row:hover{background:var(--raise)}}
+.reports-row .chev{line-height:1}
 .item.compact .actions{width:auto!important;margin-left:auto!important}
 .back{display:inline-flex;align-items:center;gap:6px;margin:0 0 12px;font-size:15px;min-height:36px}
 details.adv{margin-top:4px}details.adv summary{cursor:pointer;color:var(--muted);font-weight:600;padding:6px 0;list-style:none}
 details.adv summary::before{content:"▸ ";}details.adv[open] summary::before{content:"▾ ";}
 details.adv summary::-webkit-details-marker{display:none}
 .rowline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.splashing header{display:none}
+body.unsplash header{animation:hdr-in .35s var(--ease-out)}
+@keyframes hdr-in{from{opacity:0}}
+.splash{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:5}
+.splash-logo{width:112px;height:112px;opacity:0;animation:splash-in .5s var(--ease-out) .15s forwards}
+@keyframes splash-in{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+.splash-by{position:absolute;left:0;right:0;bottom:max(28px,calc(env(safe-area-inset-bottom) + 16px));margin:0;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;color:var(--muted);opacity:0;animation:splash-in .5s var(--ease-out) .3s forwards}
+.splash-by b{color:var(--ink);font-size:13px;font-weight:600;letter-spacing:.02em}
+.splash-by img{width:18px;height:18px;margin-left:2px}
+@media (prefers-reduced-motion:reduce){.splash-logo,.splash-by{animation:splash-fade .3s linear .15s forwards}}
+@keyframes splash-fade{to{opacity:1}}
 .gate{max-width:420px;margin:48px auto;text-align:center;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:32px 22px}
 .gate img{width:72px;height:72px;border-radius:16px}
 .gate h2{margin:14px 0 6px}.gate p{color:var(--muted);margin:0 0 18px}
