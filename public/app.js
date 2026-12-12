@@ -426,7 +426,9 @@ function gate(){
   if(phase==='signedout')return card(`Welcome to ${esc(GYM)}`,'','<button class="btn primary" data-act="signin">Sign in with Google</button>');
   if(phase==='denied')return card('No access',`<b>${esc(user&&user.email||'This account')}</b> doesn't have access.`,'<button class="btn primary" data-act="signout">Use a different account</button>');
   if(phase==='loading'&&!navigator.onLine)return card("You're offline",'Connect once to load your data. After that it works offline.');
-  return card(phase==='loading'?'Loading your data…':'Starting…','');
+  // Starting and loading: just the logo, nothing to read.
+  return `<div class="splash" role="status"><img class="splash-logo" src="logo.svg" alt="" width="112" height="112"><span class="sr">Loading your data…</span>
+    <p class="splash-by"><span>Powered by</span><img src="durlin.svg" alt="" width="18" height="18"><b>Durlin</b></p></div>`;
 }
 function navBadge(id,n,say){
   const b=document.querySelector(`nav [data-id=${id}]`);let nb=b.querySelector('.nbadge');
@@ -436,7 +438,13 @@ function navBadge(id,n,say){
 function render(){
   const ready=phase==='ready';
   document.querySelector('nav').hidden=!ready;
-  if(!ready){document.getElementById('main').innerHTML=gate();return}
+  if(!ready){
+    const m=document.getElementById('main');m.innerHTML=gate();
+    const sp=m.querySelector('.splash');document.body.classList.toggle('splashing',!!sp);
+    // Durlin mark is optional: drop the image if public/durlin.svg isn't there yet.
+    sp?.querySelector('.splash-by img').addEventListener('error',e=>e.target.remove());
+    return}
+  document.body.classList.remove('splashing');
   const navTab=NAV_OF[tab]||tab;
   document.querySelectorAll('nav button').forEach(b=>{const on=b.dataset.id===navTab;b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   placePill(pillTab!==null&&pillTab!==navTab);pillTab=navTab;
