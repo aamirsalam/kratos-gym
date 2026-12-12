@@ -559,7 +559,7 @@ function memberForm(m,prefill={},scanned=new Set()){
   const mark=k=>scanned.has(k)?'<small class="from-scan">From scan, check</small>':'';
   const fl=(k,label,input,cls='')=>`<label class="field${cls}${scanned.has(k)?' scanned':''}"><span>${label}</span>${input}${mark(k)}</label>`;
   const tx=(k,label,max,extra='')=>fl(k,label,`<input name="${k}" maxlength="${max}" value="${val(k)}" autocomplete="off"${extra}>`);
-  const tel=(k,label)=>fl(k,label,`<input name="${k}" type="tel" inputmode="tel" maxlength="20" value="${esc(v[k]?fmtPhone(v[k]):'')}">`);
+  const tel=(k,label)=>fl(k,label,`<input name="${k}" type="tel" inputmode="tel" maxlength="20" autocomplete="off" value="${esc(v[k]?fmtPhone(v[k]):'')}">`);
   const terms=m.termsHow==='online'?`<p class="hint">Terms accepted on the join page, ${fmtDate(m.termsAt)}.</p>`
     :`<label class="tick"><input type="checkbox" name="termsPaper"${m.termsHow==='paper'?' checked':''}><span>Signed the paper terms</span></label>`;
   openDlg(`<h2>${isNew?'Add member':'Edit member'}</h2>
@@ -572,12 +572,12 @@ function memberForm(m,prefill={},scanned=new Set()){
     <p class="hint" style="margin:-6px 0 0">Only if they paid before you used this app.</p>`:''}
     <label class="field"><span>Notes (optional)</span><textarea name="notes" rows="2" maxlength="500">${val('notes')}</textarea></label>
     <details class="more"${isNew||scanned.size?' open':''}><summary>Admission details</summary>
-      <div class="pair">${tx('admissionNo','Admission no.',20)}${fl('age','Age when joining',`<input name="age" type="number" inputmode="numeric" min="5" max="100" value="${val('age')}">`)}</div>
+      <div class="pair">${tx('admissionNo','Admission no.',20)}${fl('age','Age when joining',`<input name="age" type="number" inputmode="numeric" min="5" max="100" autocomplete="off" value="${val('age')}">`)}</div>
       <div class="pair">${fl('gender','Gender',`<select name="gender"><option value="">Not given</option>${Object.entries(GENDER_LABEL).map(([k,l])=>`<option value="${k}"${v.gender===k?' selected':''}>${l}</option>`).join('')}</select>`)}${tel('phone2','Second phone')}</div>
-      ${fl('address','Address',`<textarea name="address" rows="2" maxlength="300">${val('address')}</textarea>`)}
+      ${fl('address','Address',`<textarea name="address" rows="2" maxlength="300" autocomplete="off">${val('address')}</textarea>`)}
       <div class="pair">${tx('guardianName','Guardian name',100)}${tel('guardianPhone','Guardian phone')}</div>
       <div class="pair">${tx('experience','Gym experience',100)}${tx('goal','Goal',200)}</div>
-      ${fl('health','Health notes',`<textarea name="health" rows="2" maxlength="500">${val('health')}</textarea>`)}
+      ${fl('health','Health notes',`<textarea name="health" rows="2" maxlength="500" autocomplete="off">${val('health')}</textarea>`)}
       ${terms}
     </details>
     <p class="warn" id="mf-dupe" role="status" aria-live="polite"></p>
@@ -595,7 +595,7 @@ function memberForm(m,prefill={},scanned=new Set()){
     if(isNew){state.members.push({id:uid(),active:true,...d,...prof});toast(d.name+' added')}
     else{const t=memberById(m.id)||m;Object.assign(t,d);PROFILE.forEach(f=>delete t[f.key]);if(terms)TERMS_KEYS.forEach(k=>delete t[k]);Object.assign(t,prof)}});
   const form=dlg.querySelector('form'),dupe=form.querySelector('#mf-dupe');
-  const upd=()=>{const w=dupesFor({name:form.elements.name.value,phone:form.elements.phone.value,admissionNo:form.elements.admissionNo.value},m.id);dupe.textContent=w.join(' ');dupe.hidden=!w.length};
+  const upd=()=>{const w=dupesFor({name:form.elements.name.value,phone:form.elements.phone.value,admissionNo:form.elements.admissionNo.value},m.id);dupe.textContent=w.join(' ')};
   form.addEventListener('input',e=>{if(['name','phone','admissionNo'].includes(e.target.name))upd()});upd();
 }
 

@@ -26,12 +26,12 @@ function start(){
   const err=el('p',{className:'err',id:'j-err',role:'alert'});err.hidden=true;
   const name=el('input',{type:'text',id:'j-name',maxLength:100,autocomplete:'name',autocapitalize:'words',spellcheck:false,required:true});
   const phone=el('input',{type:'tel',id:'j-phone',maxLength:20,autocomplete:'tel',inputMode:'tel',required:true});
-  const phone2=el('input',{type:'tel',id:'j-phone2',maxLength:20,inputMode:'tel'});
-  const gender=el('select',{id:'j-gender'},...[['','Prefer not to say'],['male','Male'],['female','Female'],['other','Other']].map(([v,t])=>el('option',{value:v,textContent:t})));
-  const age=el('input',{type:'number',id:'j-age',min:5,max:100,inputMode:'numeric'});
+  const phone2=el('input',{type:'tel',id:'j-phone2',maxLength:20,inputMode:'tel',autocomplete:'off'});
+  const gender=el('select',{id:'j-gender',autocomplete:'sex'},...[['','Prefer not to say'],['male','Male'],['female','Female'],['other','Other']].map(([v,t])=>el('option',{value:v,textContent:t})));
+  const age=el('input',{type:'number',id:'j-age',min:5,max:100,inputMode:'numeric',autocomplete:'off'});
   const address=el('textarea',{id:'j-address',rows:2,maxLength:300,autocomplete:'street-address'});
-  const guardian=el('input',{type:'text',id:'j-guardian',maxLength:100,autocapitalize:'words'});
-  const guardianPhone=el('input',{type:'tel',id:'j-guardian-phone',maxLength:20,inputMode:'tel'});
+  const guardian=el('input',{type:'text',id:'j-guardian',maxLength:100,autocapitalize:'words',autocomplete:'off'});
+  const guardianPhone=el('input',{type:'tel',id:'j-guardian-phone',maxLength:20,inputMode:'tel',autocomplete:'off'});
   const plan=el('select',{id:'j-plan'},el('option',{value:'',textContent:'Not sure yet, just asking',selected:true}));
   const experience=el('input',{type:'text',id:'j-experience',maxLength:100,placeholder:'For example: none, 1 year'});
   const goal=el('input',{type:'text',id:'j-goal',maxLength:200,placeholder:'For example: lose weight, build strength'});
