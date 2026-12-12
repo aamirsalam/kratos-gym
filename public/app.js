@@ -141,7 +141,7 @@ function subscribe(keep){
   // Not one of SOURCES: the app does not wait for it, and a missing rule only hides the requests.
   unsub.push(onSnapshot(collection(db,...BASE,'joinRequests'),opts,snap=>{
     const ms=x=>x&&typeof x.toMillis==='function'?x.toMillis():0;
-    joinReqs=snap.docs.map(x=>{const d=x.data()||{};return {id:x.id,name:String(d.name||'').slice(0,100),phone:String(d.phone||'').slice(0,20),planId:typeof d.planId==='string'?d.planId.slice(0,40):'',at:ms(d.createdAt)}})
+    joinReqs=snap.docs.map(x=>{const d=x.data()||{};return {id:x.id,name:String(d.name||'').slice(0,100),phone:String(d.phone||'').slice(0,20),planId:typeof d.planId==='string'?d.planId.slice(0,40):'',at:ms(d.createdAt),...cleanProfile({...d,termsAt:null}),terms:Number.isInteger(d.terms)?d.terms:0}})
       .filter(r=>!handledReqs.has(r.id)).sort((a,b)=>a.at-b.at);
     if(phase==='ready')softRender();
   },e=>{if(e.code==='permission-denied'){joinReqs=[];return}onErr(e)}));
@@ -225,12 +225,15 @@ const monthInput=id=>`<label class="field month"><span>Month</span><input type="
 const demoLink=()=>IS_PROD?'':'<p class="hint" style="margin-top:14px"><a href="#" data-act="demo">Load sample data</a></p>';
 
 /* ---------- To collect ---------- */
+// Age, gender and terms on a join request card, from the form the person filled in.
+function reqFacts(r){const g=GENDER_LABEL[r.gender],a=r.age?(g?`${g}, age ${r.age}`:`Age ${r.age}`):g;
+  const t=[a,r.terms?'Accepted the terms':''].filter(Boolean).join('. ');return t?`<small>${esc(t)}</small>`:''}
 function joinRequestsHtml(){
   if(!joinReqs.length)return'';
   const same=r=>{const n=waNumber(r.phone);return n&&state.members.find(m=>m.active&&waNumber(m.phone)===n)};
   const when=r=>r.at?new Date(r.at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'';
   return `<h2 class="sect" id="l-join">Join requests <span class="n">(${joinReqs.length})</span></h2><div class="list">${joinReqs.map(r=>{const m=same(r);
-    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small><small>${esc(planById(r.planId)?.name||'Not sure about the plan yet')}</small>${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
+    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small><small>${esc(planById(r.planId)?.name||'Not sure about the plan yet')}</small>${reqFacts(r)}${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
       <span class="actions"><button class="btn sm ghost" data-act="jr-delete" data-id="${esc(r.id)}" aria-label="Delete request from ${esc(r.name||'No name')}">Delete</button><button class="btn sm" data-act="jr-enquiry" data-id="${esc(r.id)}" aria-label="Move ${esc(r.name||'No name')} to enquiries">Enquiry</button><button class="btn primary sm" data-act="jr-approve" data-id="${esc(r.id)}" aria-label="Approve ${esc(r.name||'No name')}">Approve</button></span></div>`}).join('')}</div>`;
 }
 /* ---------- Enquiries ---------- */
@@ -718,7 +721,8 @@ const ACT={
   'jr-approve':id=>{
     const r=joinReqs.find(x=>x.id===id);if(!r||handledReqs.has(id))return;
     handledReqs.add(id);joinReqs=joinReqs.filter(x=>x.id!==id);
-    const m={id:uid(),name:r.name||'New member',phone:fmtPhone(r.phone),joined:today,planId:planIdOr(r.planId),paidUntil:null,notes:'',active:true};
+    const m={id:uid(),name:r.name||'New member',phone:fmtPhone(r.phone),joined:today,planId:planIdOr(r.planId),paidUntil:null,notes:'',active:true,
+      ...cleanProfile({...r,admissionNo:nextAdmissionNo(),termsAt:r.terms?(r.at?ymd(new Date(r.at)):today):null,termsVersion:r.terms,termsHow:'online'})};
     state.members.push(m);
     save([doc(db,...BASE,'joinRequests',id)]);render();toast(m.name+' added');payForm(m.id);
   },

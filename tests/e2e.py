@@ -437,8 +437,27 @@ async def join(b):
     opts = await pg.eval_on_selector_all('#j-plan option', 'e=>e.map(o=>[o.value,o.textContent])')
     check('join form lists plans with prices plus not sure', [o[0] for o in opts] == ['monthly', 'half', '']
           and '6 months' in opts[1][1] and '5,000' in opts[1][1] and 'Not sure' in opts[2][1], opts)
-    check('join form has no consent tick box', await pg.locator('#j-consent').count() == 0 and await pg.locator('input[type=checkbox]').count() == 0)
-    await pg.fill('#j-name', 'Meera Iyer'); await pg.fill('#j-phone', '123')
+    legends = await pg.eval_on_selector_all('form legend', 'e=>e.map(x=>x.textContent)')
+    check('join form groups: You, Guardian, Training, Terms', legends == ['You', 'Guardian', 'Training', 'Terms'], legends)
+    check('terms box lists 12 terms, scrolls and takes focus', await pg.locator('#j-terms-box li').count() == 12
+          and await pg.get_attribute('#j-terms-box', 'tabindex') == '0' and await pg.get_attribute('#j-terms-box', 'role') == 'region'
+          and await pg.evaluate("(e=>e.scrollHeight>e.clientHeight)(document.getElementById('j-terms-box'))")
+          and 'Kratos Gym' in await pg.inner_text('#j-terms-box'))
+    check('join form has one tick box, for the terms', await pg.locator('input[type=checkbox]').count() == 1 and await pg.locator('#j-terms').count() == 1)
+    sizes = await pg.eval_on_selector_all('form input:not([type=checkbox]),form select,form textarea', 'e=>e.filter(x=>x.offsetParent).map(x=>parseFloat(getComputedStyle(x).fontSize))')
+    check('join inputs are 16px or more', min(sizes) >= 16, sizes)
+    await pg.fill('#j-name', 'Meera Iyer'); await pg.fill('#j-phone', '98765 11111')
+    await pg.click('text=Send request'); await pg.wait_for_timeout(200)
+    check('terms tick is required', 'Tick to accept the terms' in await pg.inner_text('#j-err') and not reqs(await fs(pg)))
+    await pg.check('#j-terms'); await pg.fill('#j-guardian-phone', '12345')
+    await pg.click('text=Send request'); await pg.wait_for_timeout(200)
+    check('bad guardian phone blocks submit', 'Enter a 10-digit' in await pg.inner_text('#j-err') and not reqs(await fs(pg)))
+    await pg.fill('#j-guardian-phone', ''); await pg.fill('#j-age', '3')
+    await pg.click('text=Send request'); await pg.wait_for_timeout(200)
+    check('age out of range blocks submit', 'age' in (await pg.inner_text('#j-err')).lower() and not reqs(await fs(pg)))
+    await pg.fill('#j-age', '27'); await pg.select_option('#j-gender', 'female'); await pg.fill('#j-guardian', 'Ravi Iyer')
+    await pg.fill('#j-guardian-phone', '+91 98765 22222'); await pg.fill('#j-health', 'Asthma')
+    await pg.fill('#j-phone', '123')
     await pg.click('text=Send request'); await pg.wait_for_timeout(200)
     under = await pg.evaluate("document.getElementById('j-err').previousElementSibling.contains(document.getElementById('j-phone'))")
     check('join error sits under its field', under is True, under)
@@ -447,21 +466,22 @@ async def join(b):
     await pg.click('text=Send request'); await pg.wait_for_timeout(300)
     r = list(reqs(await fs(pg)).values())
     check('join page submits a request with the plan', await pg.locator('text=Show this screen at the desk').count() == 1 and len(r) == 1
-          and sorted(r[0]) == ['createdAt', 'key', 'name', 'phone', 'planId'] and r[0]['name'] == 'Meera Iyer' and r[0]['planId'] == 'half', r)
+          and sorted(r[0]) == ['age', 'createdAt', 'gender', 'guardianName', 'guardianPhone', 'health', 'key', 'name', 'phone', 'planId', 'terms']
+          and r[0]['name'] == 'Meera Iyer' and r[0]['planId'] == 'half' and r[0]['age'] == 27 and r[0]['guardianPhone'] == '9876522222' and r[0]['terms'] == 1, r)
     await pg.goto(URL + 'join.html?k=' + 'X' * 24); await pg.wait_for_timeout(300)
-    await pg.fill('#j-name', 'Old Code'); await pg.fill('#j-phone', '98765 22222')
+    await pg.fill('#j-name', 'Old Code'); await pg.fill('#j-phone', '98765 22222'); await pg.check('#j-terms')
     await pg.click('text=Send request'); await pg.wait_for_timeout(300)
     check('wrong key shows out-of-date message', await pg.locator('text=This code is out of date').count() == 1 and len(reqs(await fs(pg))) == 1
           and await pg.input_value('#j-name') == 'Old Code')
     await pg.goto(URL + 'join.html?k=' + KEY); await pg.wait_for_timeout(300)
-    await pg.fill('#j-name', 'Bot'); await pg.fill('#j-phone', '98765 33333')
+    await pg.fill('#j-name', 'Bot'); await pg.fill('#j-phone', '98765 33333'); await pg.check('#j-terms')
     await pg.evaluate("document.getElementById('j-web').value='http://spam'")
     await pg.click('text=Send request'); await pg.wait_for_timeout(300)
     check('honeypot writes nothing', len(reqs(await fs(pg))) == 1 and await pg.locator('text=Show this screen at the desk').count() == 1)
     await pg.evaluate("window.__fakeRemote('studios/kratos/public/plans',null)")
     await pg.goto(URL + 'join.html?k=' + KEY); await pg.wait_for_timeout(300)
     opts = await pg.eval_on_selector_all('#j-plan option', 'e=>e.map(o=>o.value)')
-    await pg.fill('#j-name', 'No Plans'); await pg.fill('#j-phone', '98765 44444')
+    await pg.fill('#j-name', 'No Plans'); await pg.fill('#j-phone', '98765 44444'); await pg.check('#j-terms')
     await pg.click('text=Send request'); await pg.wait_for_timeout(300)
     np = [v for v in reqs(await fs(pg)).values() if v['name'] == 'No Plans']
     check('without the plan list the form still sends, not sure', opts == [''] and len(np) == 1 and np[0]['planId'] == '', (opts, np))
@@ -532,6 +552,15 @@ async def joinapp(b):
           and 'studios/kratos/joinRequests/r1' not in d and await pg.locator('dialog #pay-amount').count() == 1)
     await pg.keyboard.press('Escape'); await req('r1', 'Meera Iyer', mem['phone']); await pg.wait_for_timeout(300)
     check('second approve does nothing', len(members(await fs(pg))) == n0 + 1 and await pg.locator('[data-act=jr-approve][data-id=r1]').count() == 0)
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos/joinRequests/r4',{json.dumps({'name': 'Form Filler', 'phone': '9876599999', 'key': key2, 'createdAt': {}, 'age': 27, 'gender': 'female', 'guardianName': 'Ravi', 'health': 'Asthma', 'terms': 1, 'caste': 'x'})})")
+    await pg.wait_for_timeout(200)
+    card = await pg.inner_text('#l-join + .list')
+    check('request card shows age, gender and terms', 'Female, age 27' in card and 'Accepted the terms' in card, card)
+    await pg.click('[data-act=jr-approve][data-id=r4]'); await pg.wait_for_timeout(300); await pg.keyboard.press('Escape')
+    ff = [v for v in members(await fs(pg)).values() if v['name'] == 'Form Filler']
+    check('approve copies the form and records online terms', len(ff) == 1 and ff[0].get('age') == 27 and ff[0].get('gender') == 'female'
+          and ff[0].get('health') == 'Asthma' and ff[0].get('termsHow') == 'online' and ff[0].get('termsVersion') == 1
+          and ff[0].get('termsAt') == dt.date.today().isoformat() and 'caste' not in ff[0] and ff[0].get('admissionNo') == '2', ff)  # Meera, approved above, got no. 1
     await req('r3', 'Typed Plain', '9876512345'); await pg.wait_for_timeout(200)
     await pg.click('[data-act=jr-approve][data-id=r3]'); await pg.wait_for_timeout(300); await pg.keyboard.press('Escape')
     typed = [v for v in members(await fs(pg)).values() if v['name'] == 'Typed Plain']
