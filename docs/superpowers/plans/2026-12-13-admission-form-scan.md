@@ -91,7 +91,7 @@
 - [ ] **Step 1: e2e tests**
   - Add member shows a "Admission details" group with all PROFILE fields; Admission no. prefilled with highest numeric + 1 (sample data has none → `'1'`).
   - Saving with phone `98765 4321` (9 digits) shows "Enter a 10-digit phone" and does not save.
-  - Duplicate phone or admission no. shows a warning line before Save; Save still works.
+  - Duplicate phone, name or admission no. shows a warning line before Save; Save still works.
   - "Signed the paper terms" tick sets `termsHow:'paper'`, `termsVersion:1`, `termsAt` today.
   - Existing sample member opened and saved unchanged gains no new keys in fakefs (Review Focus 3).
   - Member page shows filled fields only, terms line "Terms accepted 13 Dec 2026 (paper)" or "Terms: not recorded".
