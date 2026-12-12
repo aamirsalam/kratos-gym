@@ -187,6 +187,8 @@ details.adv summary::before{content:"▸ ";}details.adv[open] summary::before{co
 details.adv summary::-webkit-details-marker{display:none}
 .rowline{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .splashing header{display:none}
+body.unsplash header{animation:hdr-in .35s var(--ease-out)}
+@keyframes hdr-in{from{opacity:0}}
 .splash{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:5}
 .splash-logo{width:112px;height:112px;opacity:0;animation:splash-in .5s var(--ease-out) .15s forwards}
 @keyframes splash-in{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
