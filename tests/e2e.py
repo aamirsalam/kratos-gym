@@ -786,6 +786,8 @@ async def scan(b):
     check('scanner card shows photo, line, counter and Cancel', await pg.locator('dialog .scan-card img[src^="blob:"]').count() == 1
           and await pg.locator('dialog .scan-card .scan-line').count() == 1 and await pg.locator('dialog .scan-time').is_visible()
           and await pg.locator('dialog [data-act=scan-cancel]', has_text='Cancel scan').is_visible() and not await pg.locator('dialog [data-act=scan]').is_visible())
+    lh = await pg.evaluate("document.querySelector('.scan-text b').getBoundingClientRect().height")
+    check('Reading the form stays on one line on a phone', lh < 30, lh)
     check('focus moves to Cancel, which is 44px tall', await pg.evaluate("document.activeElement.dataset.act") == 'scan-cancel'
           and await pg.evaluate("document.querySelector('[data-act=scan-cancel]').getBoundingClientRect().height") >= 44)
     await pg.wait_for_timeout(1300)
