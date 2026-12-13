@@ -768,6 +768,7 @@ async def scan(b):
     check('empty account offers Scan a paper form', await pg.locator('[data-act=scan-new]', has_text='Scan a paper form').count() == 1)
     check('App Check not started before a scan', await pg.evaluate('window.__appCheck') is None)
     await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
+    await pg.evaluate("window.__beeps=[];const s=OscillatorNode.prototype.start;OscillatorNode.prototype.start=function(...a){window.__beeps.push(this.context.state+' '+this.frequency.value);return s.apply(this,a)};0")
     n0 = len(members(await fs(pg)))
     await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
     first = await pg.evaluate("document.querySelector('dialog form > :not(.dlg-head)').dataset.act")
@@ -781,6 +782,7 @@ async def scan(b):
     check('scan fills the form and marks each scanned field', await pg.input_value('[name=name]') == 'Test Person' and await pg.input_value('[name=phone]') == '98765 43210'
           and await pg.input_value('[name=age]') == '27' and await pg.input_value('[name=gender]') == 'male' and await pg.input_value('[name=joined]') == '2026-12-04'
           and sorted(marks) == ['age', 'gender', 'joined', 'name', 'phone'] and await pg.inner_text('dialog .from-scan >> nth=0') == 'From scan, check', marks)
+    check('successful scan beeps once', await pg.evaluate('window.__beeps.length') == 1, await pg.evaluate('window.__beeps'))
     check('scan keeps what was typed, and the paper terms tick', await pg.input_value('textarea[name=notes]') == 'typed note' and await pg.is_checked('[name=termsPaper]'))
     await pg.fill('[name=joined]', '2026-12-04'); await pg.wait_for_timeout(50)
     check('editing a scanned field clears its mark', await pg.locator('dialog label:has([name=joined]) .from-scan').count() == 0
@@ -811,6 +813,7 @@ async def scan(b):
     await (await fc.value).set_files(form); await pg.wait_for_timeout(500)
     check('empty reply says nothing was found', 'find any details' in await pg.inner_text('#toast') and await pg.input_value('[name=name]') == 'Kept Name')
     check('App Check still started only once', await pg.evaluate('window.__appCheck') == 1)
+    check('failed or empty scans do not beep', await pg.evaluate('window.__beeps.length') == 1)
     await pg.keyboard.press('Escape')
     check('no JS errors (scan)', not pg.errors, pg.errors[:2])
     await ctx.close()
