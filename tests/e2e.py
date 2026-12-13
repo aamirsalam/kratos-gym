@@ -812,8 +812,8 @@ async def scan(b):
     check('App Check started once, limited-use tokens, model from config', await pg.evaluate('window.__appCheck') == 1 and await pg.evaluate('window.__appCheckKey') == 'fake-site-key'
           and await pg.evaluate('window.__aiOpts.useLimitedUseAppCheckTokens') is True and await pg.evaluate('window.__appCheckRefresh') is False and await pg.evaluate('window.__aiModel.model') == 'gemini-3.8-flash'
           and await pg.evaluate("window.__aiModel.generationConfig.responseMimeType") == 'application/json')
-    check('thinking minimal, 60 s timeout', await pg.evaluate('window.__aiModel.generationConfig.thinkingConfig.thinkingLevel') == 'MINIMAL'
-          and await pg.evaluate('window.__aiReqOpts.timeout') == 60000)
+    check('thinking minimal, request can be stopped', await pg.evaluate('window.__aiModel.generationConfig.thinkingConfig.thinkingLevel') == 'MINIMAL'
+          and await pg.evaluate('window.__aiReqOpts.signal instanceof AbortSignal'))
     await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
     d = await fs(pg); m = member_named(d, 'Test Person')[1]
     check('scanned member saved without sensitive fields', m['age'] == 27 and m['phone'] == '98765 43210' and m.get('termsHow') == 'paper'
@@ -863,6 +863,46 @@ async def scan(b):
     await pg.evaluate("localStorage.removeItem('fake-scan-delay')")
     await pg.keyboard.press('Escape')
     check('no JS errors (scan)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+    # slow scan code: Cancel must still work at once; the status line is announced
+    ctx, pg = await new_page(b, mobile=True)
+    async def slow_ai(route):
+        await asyncio.sleep(2); await fake_sdk(route)
+    await ctx.route('**/firebase-ai.js', slow_ai)
+    await sign_in(pg); await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
+    await pg.evaluate("window.__statusEmpty=null;new MutationObserver(m=>m.forEach(r=>r.addedNodes.forEach(n=>{if(n.classList&&n.classList.contains('scan-card')&&window.__statusEmpty===null)window.__statusEmpty=n.querySelector('[role=status]').textContent===''}))).observe(document.getElementById('dlg'),{childList:true,subtree:true});0")
+    await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
+    await pg.evaluate(f"localStorage.setItem('fake-scan',{json.dumps(json.dumps(reply))})")
+    async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
+    await (await fc.value).set_files(form); await pg.wait_for_timeout(400)
+    check('status is added empty, then says Reading the form', await pg.evaluate('window.__statusEmpty') is True
+          and 'Reading the form' in (await pg.text_content('dialog .scan-card [role=status]') or ''))
+    await pg.click('[data-act=scan-cancel]'); await pg.wait_for_timeout(150)
+    check('Cancel works at once while the scan code is still loading', await pg.locator('dialog .scan-card').count() == 0 and await pg.locator('dialog [data-act=scan]').is_visible())
+    await pg.wait_for_timeout(2500)
+    check('a cancelled scan never fills the form', await pg.input_value('[name=name]') == '' and await pg.locator('dialog .from-scan').count() == 0)
+    await ctx.close()
+    # TEST timing message stays long enough to read; a scan past 60 s says so; offline is caught before loading
+    ctx, pg = await new_page(b, mobile=True)
+    await pg.clock.install()
+    await sign_in(pg); await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
+    await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
+    await pg.evaluate(f"localStorage.setItem('fake-scan',{json.dumps(json.dumps(reply))})")
+    async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
+    await (await fc.value).set_files(form); await pg.wait_for_timeout(4000)
+    check('TEST timing message still showing after 4 s', await pg.locator('#toast.show', has_text='Took ').count() == 1)
+    await pg.evaluate("localStorage.setItem('fake-scan-delay','120000')")
+    async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
+    await (await fc.value).set_files(form); await pg.wait_for_timeout(300)
+    await pg.clock.fast_forward(61000); await pg.wait_for_timeout(300)
+    t = await pg.inner_text('#toast')
+    check('a scan past 60 s says it took too long', 'took too long' in t and await pg.locator('dialog .scan-card').count() == 0, t)
+    await pg.evaluate("localStorage.removeItem('fake-scan-delay')"); await ctx.set_offline(True)
+    async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
+    await (await fc.value).set_files(form); await pg.wait_for_timeout(300)
+    t = await pg.inner_text('#toast')
+    check('offline scan says No internet, no card', 'No internet' in t and await pg.locator('dialog .scan-card').count() == 0, t)
+    check('no JS errors (scan edge cases)', not pg.errors, pg.errors[:2])
     await ctx.close()
     ctx, pg = await new_page(b)
     await ctx.route('**/config.js', lambda r: r.fulfill(status=200, body=config_js('{enabled:false}'), headers={'content-type': 'application/javascript'}))

@@ -57,17 +57,21 @@ export async function readForm(app, cfg, file, { signal, times = {} } = {}) {
   let data, t = performance.now();
   try { data = await shrink(file); } catch (e) { throw fail('That file isn’t a photo the app can open.', e); }
   times.photo = performance.now() - t; t = performance.now();
+  // one stop signal for both Cancel and the 60 s limit, so each gets its own message
+  const stop = new AbortController(), late = setTimeout(() => stop.abort(), TIMEOUT_MS);
+  if (signal) { if (signal.aborted) stop.abort(); signal.addEventListener('abort', () => stop.abort(), { once: true }); }
   let text;
   try {
-    const r = await model(app, cfg).generateContent([PROMPT, { inlineData: { mimeType: 'image/jpeg', data } }], { signal, timeout: TIMEOUT_MS });
+    const r = await model(app, cfg).generateContent([PROMPT, { inlineData: { mimeType: 'image/jpeg', data } }], { signal: stop.signal });
     text = r.response.text();
     times.model = performance.now() - t;
   } catch (e) {
     if (signal && signal.aborted) throw Object.assign(new Error('cancelled'), { cancelled: true });
+    if (stop.signal.aborted) throw fail('That took too long. Check the connection and try again.', e);
     const m = String(e && e.message || '');
     if (/429|quota|exhausted/i.test(m)) throw fail('Too many scans right now. Wait a minute and try again.', e);
     throw fail('Couldn’t read the form. Try a clearer photo.', e);
-  }
+  } finally { clearTimeout(late); }
   try { const o = JSON.parse(text); if (o && typeof o === 'object') return o; } catch {}
   throw fail('Couldn’t read the form. Try a clearer photo.');
 }

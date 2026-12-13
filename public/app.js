@@ -213,7 +213,7 @@ function collectLists(){
 
 /* ---------- UI bits ---------- */
 let toastT;
-function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),2400)}
+function toast(msg,ms=2400){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),ms)}
 const empty=(title,text,action)=>`<div class="empty"><h3>${title}</h3>${text?`<p>${text}</p>`:''}${action||''}</div>`;
 function backupBanner(){
   if(!state.members.length)return'';
@@ -555,17 +555,27 @@ function startScan(){
 const secs=ms=>(ms/1000).toFixed(1)+' s',clock=ms=>{const s=Math.floor(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 async function runScan(file){
   const form=dlg.querySelector('form'),b=form&&form.querySelector('[data-act=scan]');if(!b||scanCtl)return;
+  if(!navigator.onLine){toast('No internet. Scanning needs a connection.');return}   // before loading the scan code, which needs the network too
   const url=URL.createObjectURL(file),ctl=scanCtl=new AbortController(),t0=performance.now(),times={};
   // while the model reads: the photo with a scanner line, a seconds counter and Cancel; a chirp each second
   const card=document.createElement('div');card.className='scan-card';
   card.innerHTML=`<span class="scan-photo"><img src="${url}" alt=""><i class="scan-line"></i></span>
-    <span class="scan-text"><b role="status">Reading the form…</b><span class="scan-time" aria-hidden="true">0:00</span></span>
+    <span class="scan-text" aria-hidden="true"><b>Reading the form…</b><span class="scan-time">0:00</span></span>
+    <span class="sr" role="status"></span>
     <button type="button" class="btn sm" data-act="scan-cancel">Cancel scan</button>`;
   b.hidden=true;b.after(card);card.querySelector('button').focus();     // the Scan button had focus; keep it in the card
+  // screen readers announce a status area when its text changes, not when it arrives already filled
+  setTimeout(()=>{card.querySelector('[role=status]').textContent='Reading the form…'},100);
   chirp();const iv=setInterval(()=>{chirp();card.querySelector('.scan-time').textContent=clock(performance.now()-t0)},1000);
+  // Cancel (or closing the form) puts the Scan button back at once, even while the scan code is still loading
+  let ended=false;
+  const end=()=>{if(ended)return;ended=true;clearInterval(iv);URL.revokeObjectURL(url);if(scanCtl===ctl)scanCtl=null;
+    const hadFocus=card.contains(document.activeElement);card.remove();b.hidden=false;if(hadFocus&&b.isConnected)b.focus()};
+  ctl.signal.addEventListener('abort',end);
   try{
     const scan=await warmScan();times.setup=performance.now()-t0;
     const got=pickScan(await scan.readForm(fbApp,ENV.scan,file,{signal:ctl.signal,times}));
+    if(ctl.signal.aborted)return;                                  // cancelled after the reply was already on its way
     if(!Object.keys(got).length)throw Object.assign(new Error(),{userMsg:'Couldn’t find any details. Try a clearer photo.'});
     if(!dlg.open||dlg.querySelector('form')!==form)return;       // the owner closed the form meanwhile
     const typed=Object.fromEntries([...new FormData(form)].filter(([k,v])=>v!==''));     // termsPaper too: a ticked box stays ticked
@@ -573,15 +583,13 @@ async function runScan(file){
     memberForm(null,{...typed,...got},new Set(Object.keys(got)));
     beep();
     // TEST shows where the time went, to tune the scan; PROD keeps the short message
-    toast('Check the details, then tap Add'+(ENV.name==='test'?`. Took ${secs(performance.now()-t0)}: setup ${secs(times.setup)}, photo ${secs(times.photo)}, model ${secs(times.model)}`:''));
+    if(ENV.name==='test')toast(`Check the details, then tap Add. Took ${secs(performance.now()-t0)}: setup ${secs(times.setup)}, photo ${secs(times.photo)}, model ${secs(times.model)}`,6000);
+    else toast('Check the details, then tap Add');
   }catch(e){
     if(e.cancelled||ctl.signal.aborted)return;                    // Cancel scan, or the form was closed
     if(!e.userMsg)console.error(e);
     toast(e.userMsg||'Couldn’t read the form. Try a clearer photo.');
-  }finally{
-    clearInterval(iv);URL.revokeObjectURL(url);if(scanCtl===ctl)scanCtl=null;
-    const hadFocus=card.contains(document.activeElement);card.remove();b.hidden=false;if(hadFocus&&b.isConnected)b.focus();
-  }
+  }finally{end()}
 }
 
 // m: member to edit (none = new). prefill: values to put in the form (a scan). scanned: keys the scan filled.
