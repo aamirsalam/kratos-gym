@@ -561,7 +561,7 @@ async function runScan(file){
   card.innerHTML=`<span class="scan-photo"><img src="${url}" alt=""><i class="scan-line"></i></span>
     <span class="scan-text"><b role="status">Reading the form…</b><span class="scan-time" aria-hidden="true">0:00</span></span>
     <button type="button" class="btn sm" data-act="scan-cancel">Cancel scan</button>`;
-  b.hidden=true;b.after(card);
+  b.hidden=true;b.after(card);card.querySelector('button').focus();     // the Scan button had focus; keep it in the card
   chirp();const iv=setInterval(()=>{chirp();card.querySelector('.scan-time').textContent=clock(performance.now()-t0)},1000);
   try{
     const scan=await warmScan();times.setup=performance.now()-t0;
@@ -580,7 +580,7 @@ async function runScan(file){
     toast(e.userMsg||'Couldn’t read the form. Try a clearer photo.');
   }finally{
     clearInterval(iv);URL.revokeObjectURL(url);if(scanCtl===ctl)scanCtl=null;
-    card.remove();b.hidden=false;
+    const hadFocus=card.contains(document.activeElement);card.remove();b.hidden=false;if(hadFocus&&b.isConnected)b.focus();
   }
 }
 

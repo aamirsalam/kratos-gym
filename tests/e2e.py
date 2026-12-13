@@ -786,6 +786,8 @@ async def scan(b):
     check('scanner card shows photo, line, counter and Cancel', await pg.locator('dialog .scan-card img[src^="blob:"]').count() == 1
           and await pg.locator('dialog .scan-card .scan-line').count() == 1 and await pg.locator('dialog .scan-time').is_visible()
           and await pg.locator('dialog [data-act=scan-cancel]', has_text='Cancel scan').is_visible() and not await pg.locator('dialog [data-act=scan]').is_visible())
+    check('focus moves to Cancel, which is 44px tall', await pg.evaluate("document.activeElement.dataset.act") == 'scan-cancel'
+          and await pg.evaluate("document.querySelector('[data-act=scan-cancel]').getBoundingClientRect().height") >= 44)
     await pg.wait_for_timeout(1300)
     toast = await pg.inner_text('#toast')
     check('TEST toast shows timings', 'Took ' in toast and 'model ' in toast, toast)
@@ -839,7 +841,7 @@ async def scan(b):
           and await pg.is_enabled('[data-act=scan]') and await pg.input_value('[name=name]') == 'Kept Name' and await tones(1800) == 1
           and 'read the form' not in await pg.inner_text('#toast'))
     await pg.wait_for_timeout(1200)
-    check('no chirps after Cancel', await tones(2400) == c1)
+    check('no chirps after Cancel; focus back on Scan', await tones(2400) == c1 and await pg.evaluate("document.activeElement.dataset.act") == 'scan')
     await pg.evaluate("localStorage.setItem('fake-scan-delay','300')")
     async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
     await (await fc.value).set_files(form); await pg.wait_for_timeout(900)
