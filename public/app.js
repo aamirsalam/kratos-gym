@@ -532,7 +532,19 @@ function fieldErr(name,msg){
 // Form scan: on only where the env turns it on and an App Check site key is set (TEST, until we move to a paid tier).
 const scanOn=()=>!!(ENV&&ENV.scan&&ENV.scan.enabled===true&&ENV.scan.model&&ENV.scan.recaptchaKey&&!/^REPLACE/.test(ENV.scan.recaptchaKey));
 const SCAN_BTN=`<button type="button" class="btn scan-btn" data-act="scan"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 9h8M8 12h8M8 15h5"/></svg><span>Scan a paper form</span></button>`;
+// Scanner beep when a scan fills the form. Phones only play sound that a tap started, so the Scan tap
+// starts the audio and the beep plays when the reply comes back. An iPhone on silent stays silent.
+let audio=null;
+const primeBeep=()=>{try{audio=audio||new AudioContext();audio.resume()}catch(e){}};
+function beep(){
+  if(!audio)return;
+  const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;
+  o.type='square';o.frequency.value=1800;
+  g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.12,t+0.01);g.gain.exponentialRampToValueAtTime(0.0001,t+0.12);
+  o.connect(g).connect(audio.destination);o.start(t);o.stop(t+0.13);
+}
 function startScan(){
+  primeBeep();
   const inp=document.createElement('input');inp.type='file';inp.accept='image/*';
   inp.addEventListener('change',()=>{if(inp.files[0])runScan(inp.files[0])});inp.click();
 }
@@ -547,7 +559,7 @@ async function runScan(file){
     const typed=Object.fromEntries([...new FormData(form)].filter(([k,v])=>v!==''));     // termsPaper too: a ticked box stays ticked
     if(got.phone)got.phone=fmtPhone(got.phone);
     memberForm(null,{...typed,...got},new Set(Object.keys(got)));
-    toast('Check the details, then tap Add');
+    beep();toast('Check the details, then tap Add');
   }catch(e){
     if(!e.userMsg)console.error(e);
     toast(e.userMsg||'Couldn’t read the form. Try a clearer photo.');
