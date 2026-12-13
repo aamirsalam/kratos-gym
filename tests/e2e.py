@@ -690,6 +690,8 @@ async def admission(b):
     check('Add member has the admission details group, open', await pg.locator('dialog details.more[open] summary', has_text='Admission details').count() == 1
           and names == ['admissionNo', 'age', 'gender', 'phone2', 'address', 'guardianName', 'guardianPhone', 'experience', 'goal', 'health', 'termsPaper'], names)
     check('admission no. suggested as 1 when none exist', await pg.input_value('[name=admissionNo]') == '1')
+    tk = await pg.evaluate("[document.querySelector('label:has([name=termsPaper])').getBoundingClientRect().toJSON(),document.getElementById('mf-dupe').getBoundingClientRect().top]")
+    check('terms tick label is not squashed and does not overlap the warning', tk[0]['width'] > 100 and tk[0]['bottom'] <= tk[1] + 1, tk)
     sizes = await pg.eval_on_selector_all('dialog input:not([type=checkbox]),dialog select,dialog textarea', 'e=>e.map(x=>parseFloat(getComputedStyle(x).fontSize))')
     check('form inputs are 16px or more (no iOS zoom)', min(sizes) >= 16, sizes)
     await pg.fill('[name=name]', 'Asha Test'); await pg.fill('[name=phone]', '98765 4321')

@@ -99,8 +99,6 @@ details.more summary::after{content:"";width:8px;height:8px;border:solid var(--m
 details.more[open] summary::after{transform:rotate(-135deg)}
 @media (prefers-reduced-motion:reduce){details.more summary::after{transition:none}}
 .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:0 10px}
-.tick{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:600;cursor:pointer}
-.tick input{width:22px;height:22px;min-height:0;padding:0;accent-color:var(--accent);flex-shrink:0;margin:0}
 .err{display:block;color:var(--due);font-weight:600;font-size:14px;margin:2px 0 0}
 .from-scan{color:var(--up);font-weight:700;font-size:13px}
 .field.scanned input,.field.scanned select,.field.scanned textarea{border-color:var(--up)}
