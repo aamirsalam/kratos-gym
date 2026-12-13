@@ -501,7 +501,7 @@ function openDlg(html,onSubmit,pop){
 let downOnBackdrop=false;
 dlg.addEventListener('pointerdown',e=>{downOnBackdrop=e.target===dlg});
 dlg.addEventListener('click',e=>{if(e.target===dlg&&downOnBackdrop&&dlg.classList.contains('pop'))dlg.close()});
-dlg.addEventListener('close',()=>{queue=null;if(pendingRender){pendingRender=false;render()}});
+dlg.addEventListener('close',()=>{if(scanCtl)scanCtl.abort();queue=null;if(pendingRender){pendingRender=false;render()}});
 dlg.addEventListener('submit',e=>{e.preventDefault();if(dlgSubmit&&dlgSubmit(new FormData(e.target))!==false){dlg.close();save();render()}});
 const cancelBtns=label=>`<button type="button" class="btn ghost" data-act="dlg-close">Cancel</button><button class="btn primary">${label}</button>`;
 const planOptions=sel=>state.plans.map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)}, ${rupee(p.price)}, ${p.days} days</option>`).join('');
@@ -532,38 +532,55 @@ function fieldErr(name,msg){
 // Form scan: on only where the env turns it on and an App Check site key is set (TEST, until we move to a paid tier).
 const scanOn=()=>!!(ENV&&ENV.scan&&ENV.scan.enabled===true&&ENV.scan.model&&ENV.scan.recaptchaKey&&!/^REPLACE/.test(ENV.scan.recaptchaKey));
 const SCAN_BTN=`<button type="button" class="btn scan-btn" data-act="scan"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 9h8M8 12h8M8 15h5"/></svg><span>Scan a paper form</span></button>`;
-// Scanner beep when a scan fills the form. Phones only play sound that a tap started, so the Scan tap
-// starts the audio and the beep plays when the reply comes back. An iPhone on silent stays silent.
+// Scan sounds. Phones only play sound that a tap started, so the Scan tap starts the audio: a soft chirp
+// ticks once a second while the form is read, and the beep plays when it fills. An iPhone on silent stays silent.
 let audio=null;
 const primeBeep=()=>{try{audio=audio||new AudioContext();audio.resume()}catch(e){}};
-function beep(){
+function tone(freq,type,vol,len){
   if(!audio)return;
   const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;
-  o.type='square';o.frequency.value=1800;
-  g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.12,t+0.01);g.gain.exponentialRampToValueAtTime(0.0001,t+0.12);
-  o.connect(g).connect(audio.destination);o.start(t);o.stop(t+0.13);
+  o.type=type;o.frequency.value=freq;
+  g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+0.008);g.gain.exponentialRampToValueAtTime(0.0001,t+len);
+  o.connect(g).connect(audio.destination);o.start(t);o.stop(t+len+0.01);
 }
+const beep=()=>tone(1800,'square',0.12,0.12),chirp=()=>tone(2400,'sine',0.04,0.04);
+// The scan code, App Check and reCAPTCHA start loading on the Scan tap, while the camera is open.
+let scanMod=null,scanCtl=null;
+const warmScan=()=>scanMod=scanMod||import('./scan.js').then(s=>{s.warm(fbApp,ENV.scan);return s}).catch(e=>{scanMod=null;throw e});
 function startScan(){
-  primeBeep();
+  primeBeep();warmScan().catch(()=>{});
   const inp=document.createElement('input');inp.type='file';inp.accept='image/*';
   inp.addEventListener('change',()=>{if(inp.files[0])runScan(inp.files[0])});inp.click();
 }
+const secs=ms=>(ms/1000).toFixed(1)+' s',clock=ms=>{const s=Math.floor(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 async function runScan(file){
-  const form=dlg.querySelector('form'),b=form&&form.querySelector('[data-act=scan]');if(!b||b.disabled)return;
-  const label=b.querySelector('span');b.disabled=true;b.setAttribute('aria-busy','true');label.textContent='Reading the form…';
+  const form=dlg.querySelector('form'),b=form&&form.querySelector('[data-act=scan]');if(!b||scanCtl)return;
+  const url=URL.createObjectURL(file),ctl=scanCtl=new AbortController(),t0=performance.now(),times={};
+  // while the model reads: the photo with a scanner line, a seconds counter and Cancel; a chirp each second
+  const card=document.createElement('div');card.className='scan-card';
+  card.innerHTML=`<span class="scan-photo"><img src="${url}" alt=""><i class="scan-line"></i></span>
+    <span class="scan-text"><b role="status">Reading the form…</b><span class="scan-time" aria-hidden="true">0:00</span></span>
+    <button type="button" class="btn sm" data-act="scan-cancel">Cancel scan</button>`;
+  b.hidden=true;b.after(card);
+  chirp();const iv=setInterval(()=>{chirp();card.querySelector('.scan-time').textContent=clock(performance.now()-t0)},1000);
   try{
-    const {readForm}=await import('./scan.js');
-    const got=pickScan(await readForm(fbApp,ENV.scan,file));
+    const scan=await warmScan();times.setup=performance.now()-t0;
+    const got=pickScan(await scan.readForm(fbApp,ENV.scan,file,{signal:ctl.signal,times}));
     if(!Object.keys(got).length)throw Object.assign(new Error(),{userMsg:'Couldn’t find any details. Try a clearer photo.'});
     if(!dlg.open||dlg.querySelector('form')!==form)return;       // the owner closed the form meanwhile
     const typed=Object.fromEntries([...new FormData(form)].filter(([k,v])=>v!==''));     // termsPaper too: a ticked box stays ticked
     if(got.phone)got.phone=fmtPhone(got.phone);
     memberForm(null,{...typed,...got},new Set(Object.keys(got)));
-    beep();toast('Check the details, then tap Add');
+    beep();
+    // TEST shows where the time went, to tune the scan; PROD keeps the short message
+    toast('Check the details, then tap Add'+(ENV.name==='test'?`. Took ${secs(performance.now()-t0)}: setup ${secs(times.setup)}, photo ${secs(times.photo)}, model ${secs(times.model)}`:''));
   }catch(e){
+    if(e.cancelled||ctl.signal.aborted)return;                    // Cancel scan, or the form was closed
     if(!e.userMsg)console.error(e);
     toast(e.userMsg||'Couldn’t read the form. Try a clearer photo.');
-    b.disabled=false;b.removeAttribute('aria-busy');label.textContent='Scan a paper form';
+  }finally{
+    clearInterval(iv);URL.revokeObjectURL(url);if(scanCtl===ctl)scanCtl=null;
+    card.remove();b.hidden=false;
   }
 }
 
@@ -735,6 +752,7 @@ const ACT={
   'open-member':id=>{ui.member=id;tab='member';render();window.scrollTo(0,0)},
   'member-new':()=>memberForm(),
   'scan':startScan,
+  'scan-cancel':()=>scanCtl&&scanCtl.abort(),
   'scan-new':()=>{memberForm();startScan()},
   'member-edit':id=>memberForm(memberById(id)),
   'facts-more':()=>{const l=document.querySelector('.facts .clamp');l.classList.remove('clamp');l.nextElementSibling.remove()},
