@@ -782,7 +782,9 @@ async def scan(b):
     async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
     await pg.wait_for_timeout(300)
     check('Scan tap warms App Check before a photo is chosen', await pg.evaluate('window.__appCheck') == 1)
+    check('file picker is on the page while it is open (Safari drops an off-page one)', await pg.evaluate("document.querySelectorAll('input[type=file]').length") == 1)
     await (await fc.value).set_files(form); await pg.wait_for_timeout(500)
+    check('file picker removed once a photo is chosen', await pg.evaluate("document.querySelectorAll('input[type=file]').length") == 0)
     check('scanner card shows photo, line, counter and Cancel', await pg.locator('dialog .scan-card img[src^="blob:"]').count() == 1
           and await pg.locator('dialog .scan-card .scan-line').count() == 1 and await pg.locator('dialog .scan-time').is_visible()
           and await pg.locator('dialog [data-act=scan-cancel]', has_text='Cancel scan').is_visible() and not await pg.locator('dialog [data-act=scan]').is_visible())
@@ -917,6 +919,7 @@ async def scan(b):
     check('a scan is still running after 61 s', await pg.locator('dialog .scan-card').count() == 1)
     await pg.clock.fast_forward(30000); await pg.wait_for_timeout(300)
     t = await pg.inner_text('#toast')
+    check('TEST timeout message shows the thinking level', '(thinking LOW)' in t, t)
     check('a scan past 90 s says it took too long', 'took too long' in t and await pg.locator('dialog .scan-card').count() == 0, t)
     await pg.evaluate("localStorage.removeItem('fake-scan-delay')"); await ctx.set_offline(True)
     async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')

@@ -77,7 +77,7 @@ the console groups products under **Product categories** in the left sidebar.
 ## Admission form scan (TEST only)
 
 The Add member screen can read page 1 of a paper admission form from a photo. It uses Firebase AI Logic
-with the Gemini Developer API (free tier, model `gemini-3.8-flash`), protected by Firebase App Check.
+with the Gemini Developer API (free tier, model `gemini-3.5-flash-lite`, built for fast simple extraction; `gemini-3.8-flash` took 54-90 s per form), protected by Firebase App Check.
 On the free tier Google may use the photos to improve its products, so the scan stays off on PROD
 (`env/prod.js`) and is tried on TEST with the fake forms in `tests/fixtures/`. Until step 4 is done the
 Scan button does not appear on TEST either.
@@ -90,7 +90,7 @@ Scan button does not appear on TEST either.
 3. Firebase console > **App Check** > **Apps** > the web app > **reCAPTCHA Enterprise** > paste the
    site key > **Save**. Then under **APIs**, check that **Firebase AI Logic** is enforced.
 4. In `env/test.js` replace `REPLACE_ME` in `scan.recaptchaKey` with the site key, commit to `dev`.
-   `scan.thinking` sets how much the model thinks before answering: `'LOW'` (the default). Models
+   `scan.thinking` sets how much the model thinks before answering: `'MINIMAL'` on TEST (`'LOW'` if unset). Models
    differ in the levels they accept (gemini-3.8-flash refuses `'MINIMAL'`); a level the model refuses is
    dropped automatically. On TEST the message after a scan shows how long each step took, and a failed
    scan shows the real error.

@@ -553,10 +553,17 @@ const beep=()=>tone(1800,'square',0.12,0.12),chirp=()=>tone(2400,'sine',0.04,0.0
 // The scan code, App Check and reCAPTCHA start loading on the Scan tap, while the camera is open.
 let scanMod=null,scanCtl=null;
 const warmScan=()=>scanMod=scanMod||import('./scan.js').then(s=>{s.warm(fbApp,ENV.scan);return s}).catch(e=>{scanMod=null;throw e});
+// The picker sits in the page (inside the open dialog, so it is not inert) until a photo is chosen or the
+// picker is closed: iPhone Safari can drop an off-page file input while the owner browses the photo library.
+let pick=null;
 function startScan(){
   primeBeep();warmScan().catch(()=>{});
-  const inp=document.createElement('input');inp.type='file';inp.accept='image/*';
-  inp.addEventListener('change',()=>{if(inp.files[0])runScan(inp.files[0])});inp.click();
+  if(pick)pick.remove();
+  const inp=pick=document.createElement('input');inp.type='file';inp.accept='image/*';inp.hidden=true;
+  const done=()=>{inp.remove();if(pick===inp)pick=null};
+  inp.addEventListener('change',()=>{const f=inp.files[0];done();if(f)runScan(f)});
+  inp.addEventListener('cancel',done);
+  (dlg.open?dlg:document.body).append(inp);inp.click();
 }
 const secs=ms=>(ms/1000).toFixed(1)+' s',clock=ms=>{const s=Math.floor(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 async function runScan(file){
@@ -596,7 +603,8 @@ async function runScan(file){
     if(!e.userMsg)console.error(e);
     const msg=e.userMsg||'Couldn’t read the form. Try a clearer photo.',why=e.cause||e;
     // TEST adds the real error, so a failing scan on a phone can be diagnosed without a console
-    if(ENV.name==='test')toast(`${msg} Error: ${String(why&&why.message||why).slice(0,200)}`,10000);else toast(msg);
+    const took=times.tries&&times.tries.length?` model ${times.tries.map(secs).join(' + ')} (${times.note}).`:'';
+    if(ENV.name==='test')toast(`${msg}${took} Error: ${String(why&&why.message||why).slice(0,200)}`,10000);else toast(msg);
   }finally{end()}
 }
 
