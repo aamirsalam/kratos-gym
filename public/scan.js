@@ -6,7 +6,7 @@ import {initializeAppCheck,ReCaptchaEnterpriseProvider} from 'https://www.gstati
 import {getAI,getGenerativeModel,GoogleAIBackend,Schema} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-ai.js';
 import {SCAN_KEYS} from './fields.js';
 
-const MAX_SIDE = 1600, TIMEOUT_MS = 60000;
+const MAX_SIDE = 1600, TIMEOUT_MS = 90000;
 const PROMPT = `This photo is page 1 of a handwritten Kratos Gym membership form.
 Read only these fields and return them as JSON. Leave out any field that is blank or that you cannot read; never guess.
 - admissionNo: "Admin No"
@@ -61,16 +61,24 @@ export async function readForm(app, cfg, file, { signal, times = {} } = {}) {
   let data, t = performance.now();
   try { data = await shrink(file); } catch (e) { throw fail('That file isn’t a photo the app can open.', e); }
   times.photo = performance.now() - t; t = performance.now();
-  // one stop signal for both Cancel and the 60 s limit, so each gets its own message
+  // one stop signal for both Cancel and the 90 s limit, so each gets its own message
   const stop = new AbortController(), late = setTimeout(() => stop.abort(), TIMEOUT_MS);
   if (signal) { if (signal.aborted) stop.abort(); signal.addEventListener('abort', () => stop.abort(), { once: true }); }
   let text;
   try {
-    const ask = () => model(app, cfg).generateContent([PROMPT, { inlineData: { mimeType: 'image/jpeg', data } }], { signal: stop.signal });
+    // times.tries: ms per request; times.note: the thinking level used, for the TEST message
+    const level = cfg.thinking || 'LOW';
+    times.tries = []; times.note = thinking ? `thinking ${level}` : 'no thinking';
+    const ask = async () => {
+      const t1 = performance.now();
+      try { return await model(app, cfg).generateContent([PROMPT, { inlineData: { mimeType: 'image/jpeg', data } }], { signal: stop.signal }); }
+      finally { times.tries.push(performance.now() - t1); }
+    };
     let r;
     try { r = await ask(); } catch (e) {
       if (!thinking || !/thinking level/i.test(String(e && e.message))) throw e;
-      thinking = false; gm = null; r = await ask();                // this model refuses the level: ask once more without one
+      thinking = false; gm = null; times.note = `${level} refused, retried without thinking`;
+      r = await ask();                                             // this model refuses the level: ask once more without one
     }
     text = r.response.text();
     times.model = performance.now() - t;

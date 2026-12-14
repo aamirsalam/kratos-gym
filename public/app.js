@@ -589,7 +589,7 @@ async function runScan(file){
     memberForm(null,{...typed,...got},new Set(Object.keys(got)));
     beep();
     // TEST shows where the time went, to tune the scan; PROD keeps the short message
-    if(ENV.name==='test')toast(`Check the details, then tap Add. Took ${secs(performance.now()-t0)}: setup ${secs(times.setup)}, photo ${secs(times.photo)}, model ${secs(times.model)}`,6000);
+    if(ENV.name==='test')toast(`Check the details, then tap Add. Took ${secs(performance.now()-t0)}: setup ${secs(times.setup)}, photo ${secs(times.photo)}, model ${times.tries.map(secs).join(' + ')} (${times.note})`,8000);
     else toast('Check the details, then tap Add');
   }catch(e){
     if(e.cancelled||ctl.signal.aborted)return;                    // Cancel scan, or the form was closed
