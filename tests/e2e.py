@@ -825,6 +825,7 @@ async def scan(b):
     await pg.wait_for_timeout(300)
     top = await pg.evaluate("(()=>{const t=document.getElementById('toast'),r=t.getBoundingClientRect(),e=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return !!e&&t.contains(e)})()")
     check('scan message shows above the open form', top)
+    check('TEST shows the real error after a failed scan', 'fake failure' in await pg.inner_text('#toast'), await pg.inner_text('#toast'))
     check('failed scan: message, form untouched, button usable', 'read the form. Try a clearer photo' in await pg.inner_text('#toast')
           and await pg.input_value('[name=name]') == 'Kept Name' and await pg.is_enabled('[data-act=scan]') and await pg.locator('dialog .from-scan').count() == 0)
     await pg.evaluate("localStorage.setItem('fake-scan','429')")

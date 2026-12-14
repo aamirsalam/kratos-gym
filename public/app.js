@@ -594,7 +594,9 @@ async function runScan(file){
   }catch(e){
     if(e.cancelled||ctl.signal.aborted)return;                    // Cancel scan, or the form was closed
     if(!e.userMsg)console.error(e);
-    toast(e.userMsg||'Couldn’t read the form. Try a clearer photo.');
+    const msg=e.userMsg||'Couldn’t read the form. Try a clearer photo.',why=e.cause||e;
+    // TEST adds the real error, so a failing scan on a phone can be diagnosed without a console
+    if(ENV.name==='test')toast(`${msg} Error: ${String(why&&why.message||why).slice(0,200)}`,10000);else toast(msg);
   }finally{end()}
 }
 
