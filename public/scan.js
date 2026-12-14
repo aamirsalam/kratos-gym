@@ -20,16 +20,20 @@ Read only these fields and return them as JSON. Leave out any field that is blan
 - experience: "Previous Experience"; goal: "Target"
 Do not return religion, caste, date of birth, height, weight, chest, arms or the membership type.`;
 
-let gm = null;
-// Sets up App Check and the model once. Copying a form needs no reasoning, so thinking is kept minimal
-// (cfg.thinking can raise it to 'LOW' if a model refuses MINIMAL).
+let ai = null, gm = null, thinking = true;
+// Sets up App Check and the model once. Copying a form needs little reasoning, so thinking is kept low
+// (cfg.thinking, default 'LOW'). Models differ in the levels they accept: gemini-3.8-flash refuses
+// 'MINIMAL'. If a model refuses the level, readForm drops it and the model is built again without one.
 function model(app, cfg) {
-  if (!gm) {
+  if (!ai) {
     initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(cfg.recaptchaKey), isTokenAutoRefreshEnabled: false });
-    const ai = getAI(app, { backend: new GoogleAIBackend(), useLimitedUseAppCheckTokens: true });
+    ai = getAI(app, { backend: new GoogleAIBackend(), useLimitedUseAppCheckTokens: true });
+  }
+  if (!gm) {
     const s = Schema.string(), props = Object.fromEntries(SCAN_KEYS.map(k => [k, k === 'age' ? Schema.integer() : s]));
     gm = getGenerativeModel(ai, { model: cfg.model, generationConfig: {
-      responseMimeType: 'application/json', temperature: 0, thinkingConfig: { thinkingLevel: cfg.thinking || 'MINIMAL' },
+      responseMimeType: 'application/json', temperature: 0,
+      ...(thinking ? { thinkingConfig: { thinkingLevel: cfg.thinking || 'LOW' } } : {}),
       responseSchema: Schema.object({ properties: props, optionalProperties: SCAN_KEYS }) } });
   }
   return gm;
@@ -62,7 +66,12 @@ export async function readForm(app, cfg, file, { signal, times = {} } = {}) {
   if (signal) { if (signal.aborted) stop.abort(); signal.addEventListener('abort', () => stop.abort(), { once: true }); }
   let text;
   try {
-    const r = await model(app, cfg).generateContent([PROMPT, { inlineData: { mimeType: 'image/jpeg', data } }], { signal: stop.signal });
+    const ask = () => model(app, cfg).generateContent([PROMPT, { inlineData: { mimeType: 'image/jpeg', data } }], { signal: stop.signal });
+    let r;
+    try { r = await ask(); } catch (e) {
+      if (!thinking || !/thinking level/i.test(String(e && e.message))) throw e;
+      thinking = false; gm = null; r = await ask();                // this model refuses the level: ask once more without one
+    }
     text = r.response.text();
     times.model = performance.now() - t;
   } catch (e) {
