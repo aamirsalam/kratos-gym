@@ -8,3 +8,10 @@ test('TEST scans with gemini-3.5-flash-lite at MINIMAL thinking', () => {
   assert.match(src, /model: 'gemini-3\.5-flash-lite'/);
   assert.match(src, /thinking: 'MINIMAL'/);
 });
+
+// PROD uses the same scan setup as TEST (owner chose the Gemini free tier for PROD too). The Scan button
+// stays hidden until the PROD reCAPTCHA key replaces REPLACE_ME.
+test('PROD scan is on with the same model and thinking as TEST', () => {
+  const src = readFileSync(new URL('../env/prod.js', import.meta.url), 'utf8');
+  assert.match(src, /scan: \{ enabled: true, model: 'gemini-3\.5-flash-lite', thinking: 'MINIMAL', recaptchaKey: '[^']+' \}/);
+});
