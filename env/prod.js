@@ -20,7 +20,7 @@ window.KRATOS_ENV = {
   // Admission form scan (Firebase AI Logic, Gemini Developer API free tier, same as TEST). The owner accepted
   // that on the free tier Google may use the photos to improve its products. recaptchaKey: the PROD reCAPTCHA
   // Enterprise site key from Firebase App Check (public, see docs/SETUP.md). Scan stays off until it is set.
-  scan: { enabled: true, model: 'gemini-3.5-flash-lite', thinking: 'MINIMAL', recaptchaKey: 'REPLACE_ME' },
+  scan: { enabled: true, model: 'gemini-3.5-flash-lite', thinking: 'MINIMAL', recaptchaKey: '6LepJ0cuAAAAAHXWQMdqMLgW6Clxt5QLa62jBMG5' },
   theme: {
     name: 'Kratos Gym',
     accent: '#D7263D',

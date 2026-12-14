@@ -15,3 +15,9 @@ test('PROD scan is on with the same model and thinking as TEST', () => {
   const src = readFileSync(new URL('../env/prod.js', import.meta.url), 'utf8');
   assert.match(src, /scan: \{ enabled: true, model: 'gemini-3\.5-flash-lite', thinking: 'MINIMAL', recaptchaKey: '[^']+' \}/);
 });
+
+// The PROD site key is set, so the Scan button shows on PROD (it hides while the key is REPLACE_ME).
+test('PROD has its reCAPTCHA site key', () => {
+  const src = readFileSync(new URL('../env/prod.js', import.meta.url), 'utf8');
+  assert.match(src, /recaptchaKey: '6LepJ0cuAAAAAHXWQMdqMLgW6Clxt5QLa62jBMG5'/);
+});
