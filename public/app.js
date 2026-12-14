@@ -213,7 +213,13 @@ function collectLists(){
 
 /* ---------- UI bits ---------- */
 let toastT;
-function toast(msg,ms=2400){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),ms)}
+// An open modal dialog hides and silences everything outside it, so while one is open the toast moves
+// inside it. It is a popover, so it stays in the viewport's corner above the dialog wherever it sits.
+let toastEl;
+function toast(msg,ms=2400){const t=toastEl=toastEl||document.getElementById('toast'),host=dlg.open?dlg:document.body;
+  if(t.parentNode!==host)host.append(t);
+  if(t.showPopover&&!t.matches(':popover-open'))t.showPopover();
+  t.textContent=msg;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),ms)}
 const empty=(title,text,action)=>`<div class="empty"><h3>${title}</h3>${text?`<p>${text}</p>`:''}${action||''}</div>`;
 function backupBanner(){
   if(!state.members.length)return'';

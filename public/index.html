@@ -230,7 +230,7 @@ body.unsplash header{animation:hdr-in .35s var(--ease-out)}
 .gate img{width:72px;height:72px;border-radius:16px}
 .gate h2{margin:14px 0 6px}.gate p{color:var(--muted);margin:0 0 18px}
 .envtag{background:var(--up);color:var(--bg);font-family:var(--font-body);font-size:11px;font-weight:800;padding:2px 8px;border-radius:6px;margin-left:10px;vertical-align:middle;letter-spacing:.04em}
-#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,calc(100% + 140px));opacity:0;visibility:hidden;background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;transition:transform .18s var(--ease-out),opacity .15s,visibility 0s .18s;z-index:20;font-weight:600;max-width:calc(100vw - 32px)}
+#toast{position:fixed;top:auto;right:auto;left:50%;bottom:24px;margin:0;border:0;overflow:visible;width:max-content;transform:translate(-50%,calc(100% + 140px));opacity:0;visibility:hidden;background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;transition:transform .18s var(--ease-out),opacity .15s,visibility 0s .18s;z-index:20;font-weight:600;max-width:calc(100vw - 32px)}
 #toast.show{transform:translate(-50%,0);opacity:1;visibility:visible;transition:transform .25s var(--ease-out),opacity .2s,visibility 0s}
 @media (max-width:640px){#toast{bottom:calc(118px + env(safe-area-inset-bottom))}}
 @media (hover:hover) and (pointer:fine){.btn:hover,button.item:hover{border-color:var(--muted)}.btn.primary:hover{background:var(--accent-dark);border-color:var(--accent-dark)}}
@@ -271,7 +271,7 @@ body.unsplash header{animation:hdr-in .35s var(--ease-out)}
 </nav>
 <main id="main" tabindex="-1"></main>
 <dialog id="dlg"></dialog>
-<div id="toast" role="status"></div>
+<div id="toast" role="status" popover="manual"></div>
 <div id="print-qr"></div>
 
 <script src="config.js"></script>
