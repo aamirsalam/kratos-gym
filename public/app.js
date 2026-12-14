@@ -1,9 +1,10 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
+import {PROFILE,cleanProfile,normPhone,pickScan,TERMS_VERSION} from './fields.js';
 import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
-import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
+import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
 window.__booted=true;
 const ENV=window.KRATOS_ENV||null;
 const IS_PROD=!ENV||ENV.name==='prod';
@@ -47,7 +48,7 @@ const ui={month:thisMonth,search:'',status:'all',showArchived:false,lastMode:'UP
    paidUntil is stored on the member so a scheduled job can query it later.
    The app keeps one in-memory `state`. save() diffs it against what was last synced and writes only
    changed docs. Firestore's persistent cache gives offline use + queued writes. */
-let auth=null, db=null, user=null, phase='boot';   // phase: boot|noconfig|signedout|loading|denied|ready
+let fbApp=null, auth=null, db=null, user=null, phase='boot';   // phase: boot|noconfig|signedout|loading|denied|ready
 const BASE=['studios','kratos'];
 const COLS=['members','payments','enquiries'];
 const SOURCES=['settings',...COLS];
@@ -140,7 +141,7 @@ function subscribe(keep){
   // Not one of SOURCES: the app does not wait for it, and a missing rule only hides the requests.
   unsub.push(onSnapshot(collection(db,...BASE,'joinRequests'),opts,snap=>{
     const ms=x=>x&&typeof x.toMillis==='function'?x.toMillis():0;
-    joinReqs=snap.docs.map(x=>{const d=x.data()||{};return {id:x.id,name:String(d.name||'').slice(0,100),phone:String(d.phone||'').slice(0,20),planId:typeof d.planId==='string'?d.planId.slice(0,40):'',at:ms(d.createdAt)}})
+    joinReqs=snap.docs.map(x=>{const d=x.data()||{};return {id:x.id,name:String(d.name||'').slice(0,100),phone:String(d.phone||'').slice(0,20),planId:typeof d.planId==='string'?d.planId.slice(0,40):'',at:ms(d.createdAt),...cleanProfile({...d,termsAt:null}),terms:Number.isInteger(d.terms)?d.terms:0}})
       .filter(r=>!handledReqs.has(r.id)).sort((a,b)=>a.at-b.at);
     if(phase==='ready')softRender();
   },e=>{if(e.code==='permission-denied'){joinReqs=[];return}onErr(e)}));
@@ -212,7 +213,13 @@ function collectLists(){
 
 /* ---------- UI bits ---------- */
 let toastT;
-function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),2400)}
+// An open modal dialog hides and silences everything outside it, so while one is open the toast moves
+// inside it. It is a popover, so it stays in the viewport's corner above the dialog wherever it sits.
+let toastEl;
+function toast(msg,ms=2400){const t=toastEl=toastEl||document.getElementById('toast'),host=dlg.open?dlg:document.body;
+  if(t.parentNode!==host)host.append(t);
+  if(t.showPopover&&!t.matches(':popover-open'))t.showPopover();
+  t.textContent=msg;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),ms)}
 const empty=(title,text,action)=>`<div class="empty"><h3>${title}</h3>${text?`<p>${text}</p>`:''}${action||''}</div>`;
 function backupBanner(){
   if(!state.members.length)return'';
@@ -224,12 +231,15 @@ const monthInput=id=>`<label class="field month"><span>Month</span><input type="
 const demoLink=()=>IS_PROD?'':'<p class="hint" style="margin-top:14px"><a href="#" data-act="demo">Load sample data</a></p>';
 
 /* ---------- To collect ---------- */
+// Age, gender and terms on a join request card, from the form the person filled in.
+function reqFacts(r){const g=GENDER_LABEL[r.gender],a=r.age?(g?`${g}, age ${r.age}`:`Age ${r.age}`):g;
+  const t=[a,r.terms?'Accepted the terms':''].filter(Boolean).join('. ');return t?`<small>${esc(t)}</small>`:''}
 function joinRequestsHtml(){
   if(!joinReqs.length)return'';
   const same=r=>{const n=waNumber(r.phone);return n&&state.members.find(m=>m.active&&waNumber(m.phone)===n)};
   const when=r=>r.at?new Date(r.at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'';
   return `<h2 class="sect" id="l-join">Join requests <span class="n">(${joinReqs.length})</span></h2><div class="list">${joinReqs.map(r=>{const m=same(r);
-    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small><small>${esc(planById(r.planId)?.name||'Not sure about the plan yet')}</small>${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
+    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small><small>${esc(planById(r.planId)?.name||'Not sure about the plan yet')}</small>${reqFacts(r)}${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
       <span class="actions"><button class="btn sm ghost" data-act="jr-delete" data-id="${esc(r.id)}" aria-label="Delete request from ${esc(r.name||'No name')}">Delete</button><button class="btn sm" data-act="jr-enquiry" data-id="${esc(r.id)}" aria-label="Move ${esc(r.name||'No name')} to enquiries">Enquiry</button><button class="btn primary sm" data-act="jr-approve" data-id="${esc(r.id)}" aria-label="Approve ${esc(r.name||'No name')}">Approve</button></span></div>`}).join('')}</div>`;
 }
 /* ---------- Enquiries ---------- */
@@ -262,7 +272,7 @@ function qrDialog(){
   dlg.querySelector('[data-act=qr-copy]').focus();
 }
 function viewCollect(){
-  if(!state.members.length)return joinRequestsHtml()+empty('Add your first member','',`<button class="btn primary" data-act="member-new">Add a member</button>${demoLink()}`);
+  if(!state.members.length)return joinRequestsHtml()+empty('Add your first member','',`<button class="btn primary" data-act="member-new">Add a member</button>${scanOn()?SCAN_BTN.replace('data-act="scan"','data-act="scan-new"'):''}${demoLink()}`);
   const L=collectLists(), dueList=[...L.today,...L.soon,...L.expired], queue=dueList.filter(m=>waNumber(m.phone)), noPhone=dueList.length-queue.length;
   const due=dueList.reduce((t,m)=>t+Number(planOf(m).price||0),0);
   const inc=received(thisMonth).total;
@@ -307,6 +317,17 @@ function memberListHtml(){
   if(arch&&ui.status==='all')h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past members (${arch})</button></p>`;
   return h;
 }
+// The admission form details on the member page: only what is filled in, plus whether the terms were accepted.
+function factsHtml(m){
+  const g=GENDER_LABEL[m.gender],gp=[m.guardianName,m.guardianPhone&&fmtPhone(m.guardianPhone)].filter(Boolean).join(', ');
+  const rows=[m.admissionNo&&`Admission no. ${m.admissionNo}`,m.age?`Age ${m.age}${g?', '+g.toLowerCase():''}`:g,m.phone2&&`Second phone ${fmtPhone(m.phone2)}`,
+    m.address,gp&&`Guardian ${gp}`,m.experience&&`Gym experience: ${m.experience}`,m.goal&&`Goal: ${m.goal}`,
+    m.termsAt?`Terms accepted ${fmtDate(m.termsAt)} (${m.termsHow==='online'?'join page':'paper'})`:'Terms: not recorded'].filter(Boolean);
+  // a long health note shows 3 lines and Show all, so Take payment stays in reach; unclampFacts drops the button when it all fits
+  const health=m.health?`<li class="clamp">${esc('Health: '+m.health)}</li><li><button type="button" class="link u" data-act="facts-more">Show all</button></li>`:'';
+  return `<ul class="facts">${rows.slice(0,-1).map(r=>`<li>${esc(r)}</li>`).join('')}${health}<li>${esc(rows.at(-1))}</li></ul>`;
+}
+const unclampFacts=()=>document.querySelectorAll('.facts .clamp').forEach(l=>{if(l.scrollHeight<=l.clientHeight+1){l.classList.remove('clamp');l.nextElementSibling.remove()}});
 function viewMember(){
   const m=memberById(ui.member);
   if(!m){tab='members';return viewMembers()}
@@ -317,7 +338,7 @@ function viewMember(){
       <span class="actions">${x.kind==='plan'&&ph?`<button class="btn sm ghost" data-act="receipt" data-id="${esc(x.id)}">Receipt</button>`:''}${canUndo(state.payments,x.id)?`<button class="btn sm ghost" data-act="pay-undo" data-id="${esc(x.id)}">Undo</button>`:''}</span></div>`};
   return `<button class="link back" data-act="tab" data-id="members">Back to members</button>
     <div class="card"><div class="profile"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><div class="grow"><div class="rowline"><h2 class="pname">${esc(m.name)}</h2>${m.active?statusChip(m):'<span class="pill">left</span>'}<button class="btn sm" style="margin-left:auto" data-act="member-edit" data-id="${esc(m.id)}">Edit</button></div>
-      <small>${esc(p.name)}, ${rupee(p.price)} for ${p.days} days</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div></div>
+      <small>${esc(p.name)}, ${rupee(p.price)} for ${p.days} days</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div>${factsHtml(m)}</div>
     <div class="stats"><div class="stat ${{expired:'due',soon:'up',today:'up',active:'ok',new:''}[statusOf(m.paidUntil,today)]}"><small>Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b><small>${statusText(m)}</small></div></div>
     <div class="row" style="margin-bottom:16px"><button class="btn primary" data-act="pay" data-id="${esc(m.id)}">Take payment</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}</div>
     <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':'<p class="hint">No payments yet.</p>'}</div>`;
@@ -458,6 +479,7 @@ function render(){
   navBadge('enquiries',state.enquiries.filter(e=>!e.lastMessaged).length,n=>plural(n,'enquiry','enquiries')+' not messaged yet');
   document.getElementById('main').innerHTML=VIEWS[tab]();
   document.querySelectorAll('.tpl textarea').forEach(fitBox);
+  unclampFacts();
 }
 // Grow a message box to fit its text, so nothing hides behind a scrollbar.
 const fitBox=t=>{t.style.height='auto';t.style.height=t.scrollHeight+2+'px'};
@@ -485,28 +507,155 @@ function openDlg(html,onSubmit,pop){
 let downOnBackdrop=false;
 dlg.addEventListener('pointerdown',e=>{downOnBackdrop=e.target===dlg});
 dlg.addEventListener('click',e=>{if(e.target===dlg&&downOnBackdrop&&dlg.classList.contains('pop'))dlg.close()});
-dlg.addEventListener('close',()=>{queue=null;if(pendingRender){pendingRender=false;render()}});
+dlg.addEventListener('close',()=>{if(scanCtl)scanCtl.abort();queue=null;if(pendingRender){pendingRender=false;render()}});
 dlg.addEventListener('submit',e=>{e.preventDefault();if(dlgSubmit&&dlgSubmit(new FormData(e.target))!==false){dlg.close();save();render()}});
 const cancelBtns=label=>`<button type="button" class="btn ghost" data-act="dlg-close">Cancel</button><button class="btn primary">${label}</button>`;
 const planOptions=sel=>state.plans.map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)}, ${rupee(p.price)}, ${p.days} days</option>`).join('');
 
-function memberForm(m){
-  const isNew=!m; m=m||{name:'',phone:'',joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true};
+const GENDER_LABEL={male:'Male',female:'Female',other:'Other'};
+const TERMS_KEYS=['termsAt','termsVersion','termsHow'];
+// Suggested admission no.: the highest numeric one so far, plus 1.
+function nextAdmissionNo(){return String(Math.max(0,...state.members.map(m=>/^\d{1,9}$/.test(m.admissionNo||'')?+m.admissionNo:0))+1)}
+// Warning lines for a new or edited member that looks like someone already in the list. Saving still works.
+function dupesFor(d,selfId){
+  const out=[],others=state.members.filter(x=>x.id!==selfId),same=v=>String(v||'').trim().toLowerCase().replace(/\s+/g,' ');
+  const ph=normPhone(d.phone);let o;
+  if(ph&&(o=others.find(x=>normPhone(x.phone)===ph)))out.push(`Same phone as ${o.name}.`);
+  const no=String(d.admissionNo||'').trim();
+  if(no&&(o=others.find(x=>x.admissionNo===no)))out.push(`Admission no. ${no} is already ${o.name}’s.`);
+  if(same(d.name)&&(o=others.find(x=>same(x.name)===same(d.name))))out.push(`${o.name} is already a member with this name.`);
+  return out;
+}
+// Shows msg under the field `name` of the open dialog and keeps the dialog open.
+function fieldErr(name,msg){
+  const f=dlg.querySelector('form'),el=f.elements[name],lab=el.closest('label');
+  f.querySelectorAll('[aria-invalid]').forEach(x=>{x.removeAttribute('aria-invalid');x.removeAttribute('aria-describedby')});
+  let e=f.querySelector('#mf-err');if(!e){e=document.createElement('span');e.id='mf-err';e.className='err';e.setAttribute('role','alert')}
+  e.textContent=msg;lab.append(e);el.setAttribute('aria-invalid','true');el.setAttribute('aria-describedby','mf-err');
+  const det=el.closest('details');if(det)det.open=true;el.focus();return false;
+}
+
+// Form scan: on only where the env turns it on and an App Check site key is set (TEST, until we move to a paid tier).
+const scanOn=()=>!!(ENV&&ENV.scan&&ENV.scan.enabled===true&&ENV.scan.model&&ENV.scan.recaptchaKey&&!/^REPLACE/.test(ENV.scan.recaptchaKey));
+const SCAN_BTN=`<button type="button" class="btn scan-btn" data-act="scan"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 9h8M8 12h8M8 15h5"/></svg><span>Scan a paper form</span></button>`;
+// Scan sounds. Phones only play sound that a tap started, so the Scan tap starts the audio: a soft chirp
+// ticks once a second while the form is read, and the beep plays when it fills. An iPhone on silent stays silent.
+let audio=null;
+const primeBeep=()=>{try{audio=audio||new AudioContext();audio.resume()}catch(e){}};
+function tone(freq,type,vol,len){
+  if(!audio)return;
+  const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;
+  o.type=type;o.frequency.value=freq;
+  g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+0.008);g.gain.exponentialRampToValueAtTime(0.0001,t+len);
+  o.connect(g).connect(audio.destination);o.start(t);o.stop(t+len+0.01);
+}
+const beep=()=>tone(1800,'square',0.12,0.12),chirp=()=>tone(2400,'sine',0.04,0.04);
+// The scan code, App Check and reCAPTCHA start loading on the Scan tap, while the camera is open.
+let scanMod=null,scanCtl=null;
+const warmScan=()=>scanMod=scanMod||import('./scan.js').then(s=>{s.warm(fbApp,ENV.scan);return s}).catch(e=>{scanMod=null;throw e});
+// The picker sits in the page (inside the open dialog, so it is not inert) until a photo is chosen or the
+// picker is closed: iPhone Safari can drop an off-page file input while the owner browses the photo library.
+let pick=null;
+function startScan(){
+  primeBeep();warmScan().catch(()=>{});
+  if(pick)pick.remove();
+  const inp=pick=document.createElement('input');inp.type='file';inp.accept='image/*';inp.hidden=true;
+  const done=()=>{inp.remove();if(pick===inp)pick=null};
+  inp.addEventListener('change',()=>{const f=inp.files[0];done();if(f)runScan(f)});
+  inp.addEventListener('cancel',done);
+  (dlg.open?dlg:document.body).append(inp);inp.click();
+}
+const secs=ms=>(ms/1000).toFixed(1)+' s',clock=ms=>{const s=Math.floor(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+async function runScan(file){
+  const form=dlg.querySelector('form'),b=form&&form.querySelector('[data-act=scan]');if(!b||scanCtl)return;
+  if(!navigator.onLine){toast('No internet. Scanning needs a connection.');return}   // before loading the scan code, which needs the network too
+  const url=URL.createObjectURL(file),ctl=scanCtl=new AbortController(),t0=performance.now(),times={};
+  // while the model reads: the photo with a scanner line, a seconds counter and Cancel; a chirp each second
+  const card=document.createElement('div');card.className='scan-card';
+  card.innerHTML=`<span class="scan-photo"><img src="${url}" alt=""><i class="scan-line"></i></span>
+    <span class="scan-text" aria-hidden="true"><b>Reading the form…</b><span class="scan-time">0:00</span></span>
+    <span class="sr" role="status"></span>
+    <button type="button" class="btn sm" data-act="scan-cancel">Cancel scan</button>`;
+  b.hidden=true;b.after(card);card.querySelector('button').focus();     // the Scan button had focus; keep it in the card
+  // screen readers announce a status area when its text changes, not when it arrives already filled
+  setTimeout(()=>{card.querySelector('[role=status]').textContent='Reading the form…'},100);
+  chirp();const iv=setInterval(()=>{chirp();card.querySelector('.scan-time').textContent=clock(performance.now()-t0)},1000);
+  // Cancel (or closing the form) puts the Scan button back at once, even while the scan code is still loading
+  let ended=false;
+  const end=()=>{if(ended)return;ended=true;clearInterval(iv);URL.revokeObjectURL(url);if(scanCtl===ctl)scanCtl=null;
+    const hadFocus=card.contains(document.activeElement);card.remove();b.hidden=false;if(hadFocus&&b.isConnected)b.focus()};
+  ctl.signal.addEventListener('abort',end);
+  try{
+    const scan=await warmScan();times.setup=performance.now()-t0;
+    const got=pickScan(await scan.readForm(fbApp,ENV.scan,file,{signal:ctl.signal,times}));
+    if(ctl.signal.aborted)return;                                  // cancelled after the reply was already on its way
+    if(!Object.keys(got).length)throw Object.assign(new Error(),{userMsg:'Couldn’t find any details. Try a clearer photo.'});
+    if(!dlg.open||dlg.querySelector('form')!==form)return;       // the owner closed the form meanwhile
+    const typed=Object.fromEntries([...new FormData(form)].filter(([k,v])=>v!==''));     // termsPaper too: a ticked box stays ticked
+    if(got.phone)got.phone=fmtPhone(got.phone);
+    memberForm(null,{...typed,...got},new Set(Object.keys(got)));
+    beep();
+    // TEST shows where the time went, to tune the scan; PROD keeps the short message
+    if(ENV.name==='test')toast(`Check the details, then tap Add. Took ${secs(performance.now()-t0)}: setup ${secs(times.setup)}, photo ${secs(times.photo)}, model ${times.tries.map(secs).join(' + ')} (${times.note})`,8000);
+    else toast('Check the details, then tap Add');
+  }catch(e){
+    if(e.cancelled||ctl.signal.aborted)return;                    // Cancel scan, or the form was closed
+    if(!e.userMsg)console.error(e);
+    const msg=e.userMsg||'Couldn’t read the form. Try a clearer photo.',why=e.cause||e;
+    // TEST adds the real error, so a failing scan on a phone can be diagnosed without a console
+    const took=times.tries&&times.tries.length?` model ${times.tries.map(secs).join(' + ')} (${times.note}).`:'';
+    if(ENV.name==='test')toast(`${msg}${took} Error: ${String(why&&why.message||why).slice(0,200)}`,10000);else toast(msg);
+  }finally{end()}
+}
+
+// m: member to edit (none = new). prefill: values to put in the form (a scan). scanned: keys the scan filled.
+function memberForm(m,prefill={},scanned=new Set()){
+  const isNew=!m; m=m||{name:'',phone:'',joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true,admissionNo:nextAdmissionNo()};
+  const v={...m,...prefill},val=k=>esc(v[k]??'');
   const canSetPaid=isNew||!hasPlanPayment(m.id);
+  const mark=k=>scanned.has(k)?'<small class="from-scan">From scan, check</small>':'';
+  const fl=(k,label,input,cls='')=>`<label class="field${cls}${scanned.has(k)?' scanned':''}"><span>${label}</span>${input}${mark(k)}</label>`;
+  const tx=(k,label,max,extra='')=>fl(k,label,`<input name="${k}" maxlength="${max}" value="${val(k)}" autocomplete="off"${extra}>`);
+  const tel=(k,label)=>fl(k,label,`<input name="${k}" type="tel" inputmode="tel" maxlength="20" autocomplete="off" value="${esc(v[k]?fmtPhone(v[k]):'')}">`);
+  const terms=m.termsHow==='online'?`<p class="hint">Terms accepted on the join page, ${fmtDate(m.termsAt)}.</p>`
+    :`<label class="tickl"><input type="checkbox" class="tick" name="termsPaper"${m.termsHow==='paper'||v.termsPaper?' checked':''}><span>Signed the paper terms</span></label>`;
   openDlg(`<h2>${isNew?'Add member':'Edit member'}</h2>
-    <label class="field"><span>Name</span><input name="name" required maxlength="100" value="${esc(m.name)}" autocomplete="off"></label>
-    <label class="field"><span>Phone, for WhatsApp reminders</span><input name="phone" type="tel" maxlength="20" value="${esc(m.phone)}" placeholder="98765 43210"></label>
-    <div class="bar" style="margin:0"><label class="field grow"><span>Plan</span><select name="planId">${planOptions(m.planId)}</select></label>
-    <label class="field grow"><span>Joined on</span><input name="joined" type="date" required value="${esc(m.joined||'')}"></label></div>
-    ${canSetPaid?`<label class="field"><span>Already paid until (optional)</span><input name="paidUntil" type="date" value="${esc(m.paidUntil||'')}"></label>
+    ${isNew&&scanOn()?SCAN_BTN:''}
+    ${fl('name','Name',`<input name="name" required maxlength="100" value="${val('name')}" autocomplete="off">`)}
+    ${fl('phone','Phone, for WhatsApp reminders',`<input name="phone" type="tel" inputmode="tel" maxlength="20" value="${val('phone')}" placeholder="98765 43210">`)}
+    <label class="field"><span>Plan</span><select name="planId">${planOptions(v.planId)}</select></label>
+    ${fl('joined','Joined on',`<input name="joined" type="date" required value="${val('joined')}">`)}
+    ${canSetPaid?`<label class="field"><span>Already paid until (optional)</span><input name="paidUntil" type="date" value="${esc(v.paidUntil||'')}"></label>
     <p class="hint" style="margin:-6px 0 0">Only if they paid before you used this app.</p>`:''}
-    <label class="field"><span>Notes (optional)</span><textarea name="notes" rows="2" maxlength="500">${esc(m.notes)}</textarea></label>
+    <label class="field"><span>Notes (optional)</span><textarea name="notes" rows="2" maxlength="500">${val('notes')}</textarea></label>
+    <details class="more"${isNew||scanned.size?' open':''}><summary>Admission details</summary>
+      <div class="pair">${tx('admissionNo','Admission no.',20)}${fl('age','Age when joining',`<input name="age" type="number" inputmode="numeric" min="5" max="100" autocomplete="off" value="${val('age')}">`)}</div>
+      <div class="pair">${fl('gender','Gender',`<select name="gender"><option value="">Not given</option>${Object.entries(GENDER_LABEL).map(([k,l])=>`<option value="${k}"${v.gender===k?' selected':''}>${l}</option>`).join('')}</select>`)}${tel('phone2','Second phone')}</div>
+      ${fl('address','Address',`<textarea name="address" rows="2" maxlength="300" autocomplete="off">${val('address')}</textarea>`)}
+      <div class="pair">${tx('guardianName','Guardian name',100)}${tel('guardianPhone','Guardian phone')}</div>
+      <div class="pair">${tx('experience','Gym experience',100)}${tx('goal','Goal',200)}</div>
+      ${fl('health','Health notes',`<textarea name="health" rows="2" maxlength="500" autocomplete="off">${val('health')}</textarea>`)}
+      ${terms}
+    </details>
+    <p class="warn" id="mf-dupe" role="status" aria-live="polite"></p>
     <div class="dlg-actions">${isNew?'':`<span class="left"><button type="button" class="btn sm" data-act="member-archive" data-id="${esc(m.id)}">${m.active?'Mark as left':'Re-join'}</button><button type="button" class="btn danger sm" data-act="member-delete" data-id="${esc(m.id)}">Delete</button></span>`}${cancelBtns(isNew?'Add':'Save')}</div>`,
-  fd=>{const d={name:fd.get('name').trim(),phone:fd.get('phone').trim(),planId:fd.get('planId'),joined:fd.get('joined'),notes:fd.get('notes').trim()};
+  fd=>{const phoneIn=fd.get('phone').trim(),np=normPhone(phoneIn);
+    if(np===null&&(isNew||phoneIn!==(m.phone||'')))return fieldErr('phone','Enter a 10-digit phone, or leave it empty.');
+    const d={name:fd.get('name').trim(),phone:phoneIn===(m.phone||'')?phoneIn:np?fmtPhone(np):'',planId:fd.get('planId'),joined:fd.get('joined'),notes:fd.get('notes').trim()};
     if(!d.name||!isRealDate(d.joined))return false;
+    const raw=Object.fromEntries(PROFILE.map(f=>[f.key,(fd.get(f.key)??'').trim()]));
+    for(const k of ['phone2','guardianPhone'])if(normPhone(raw[k])===null)return fieldErr(k,'Enter a 10-digit phone, or leave it empty.');
     if(canSetPaid){const pu=fd.get('paidUntil')||'';if(pu&&!isRealDate(pu)){toast('Check the paid-until date');return false}d.paidUntil=pu||null}
-    if(isNew){state.members.push({id:uid(),active:true,...d});toast(d.name+' added')}
-    else Object.assign(memberById(m.id)||m,d)});
+    // terms: a tick keeps or records paper acceptance; untick removes it. Online acceptance is never touched here.
+    const terms=m.termsHow==='online'?null:fd.get('termsPaper')?(m.termsHow==='paper'?{termsAt:m.termsAt,termsVersion:m.termsVersion,termsHow:'paper'}:{termsAt:today,termsVersion:TERMS_VERSION,termsHow:'paper'}):{};
+    const prof=cleanProfile({...raw,...terms});
+    if(isNew){state.members.push({id:uid(),active:true,...d,...prof});toast(d.name+' added')}
+    else{const t=memberById(m.id)||m;Object.assign(t,d);PROFILE.forEach(f=>delete t[f.key]);if(terms)TERMS_KEYS.forEach(k=>delete t[k]);Object.assign(t,prof)}});
+  const form=dlg.querySelector('form'),dupe=form.querySelector('#mf-dupe');
+  const upd=()=>{const w=dupesFor({name:form.elements.name.value,phone:form.elements.phone.value,admissionNo:form.elements.admissionNo.value},m.id);dupe.textContent=w.join(' ')};
+  form.addEventListener('input',e=>{
+    const l=e.target.closest('label.scanned');if(l){l.classList.remove('scanned');l.querySelector('.from-scan').remove()}   // checked now
+    if(['name','phone','admissionNo'].includes(e.target.name))upd()});upd();
 }
 
 function planForm(p){
@@ -626,7 +775,11 @@ const ACT={
   'toggle-arch':()=>{ui.showArchived=!ui.showArchived;render()},
   'open-member':id=>{ui.member=id;tab='member';render();window.scrollTo(0,0)},
   'member-new':()=>memberForm(),
+  'scan':startScan,
+  'scan-cancel':()=>scanCtl&&scanCtl.abort(),
+  'scan-new':()=>{memberForm();startScan()},
   'member-edit':id=>memberForm(memberById(id)),
+  'facts-more':()=>{const l=document.querySelector('.facts .clamp');l.classList.remove('clamp');l.nextElementSibling.remove()},
   'member-archive':id=>{const m=memberById(id);m.active=!m.active;if(m.active)delete m.left;else m.left=today;dlg.close();save();render();toast(m.name+(m.active?' is back':' marked as left, history kept'))},
   'member-delete':id=>{
     const m=memberById(id);
@@ -658,7 +811,8 @@ const ACT={
   'jr-approve':id=>{
     const r=joinReqs.find(x=>x.id===id);if(!r||handledReqs.has(id))return;
     handledReqs.add(id);joinReqs=joinReqs.filter(x=>x.id!==id);
-    const m={id:uid(),name:r.name||'New member',phone:fmtPhone(r.phone),joined:today,planId:planIdOr(r.planId),paidUntil:null,notes:'',active:true};
+    const m={id:uid(),name:r.name||'New member',phone:fmtPhone(r.phone),joined:today,planId:planIdOr(r.planId),paidUntil:null,notes:'',active:true,
+      ...cleanProfile({...r,admissionNo:nextAdmissionNo(),termsAt:r.terms?(r.at?ymd(new Date(r.at)):today):null,termsVersion:r.terms,termsHow:'online'})};
     state.members.push(m);
     save([doc(db,...BASE,'joinRequests',id)]);render();toast(m.name+' added');payForm(m.id);
   },
@@ -708,8 +862,10 @@ const ACT={
     download('kratos-payments.csv',csv(out),'text/csv');
   },
   'csv-members':()=>{
-    const out=[['Name','Phone','Plan','Joined','Paid until','Status','Current member']];
-    [...state.members].sort(byName).forEach(m=>out.push([m.name,m.phone,planOf(m).name,m.joined,m.paidUntil||'',STATUS_LABEL[statusOf(m.paidUntil,today)],m.active?'Yes':'No']));
+    const out=[['Name','Phone','Plan','Joined','Paid until','Status','Current member','Admission no','Address','Second phone','Gender','Age','Guardian','Guardian phone','Experience','Goal','Health notes','Terms']];
+    const ph=x=>x?fmtPhone(x):'',terms=m=>m.termsAt?`${m.termsHow==='online'?'Online':'Paper'} ${m.termsAt}`:'';
+    [...state.members].sort(byName).forEach(m=>out.push([m.name,m.phone,planOf(m).name,m.joined,m.paidUntil||'',STATUS_LABEL[statusOf(m.paidUntil,today)],m.active?'Yes':'No',
+      m.admissionNo,m.address,ph(m.phone2),GENDER_LABEL[m.gender]||'',m.age,m.guardianName,ph(m.guardianPhone),m.experience,m.goal,m.health,terms(m)]));
     download('kratos-members.csv',csv(out),'text/csv');
   },
   backup:()=>{state.lastBackup=new Date().toISOString();save();const {joinKey,...file}=state;download(`kratos-backup-${today}.json`,JSON.stringify(file,null,1),'application/json');render();toast('Backup downloaded. Keep it somewhere safe.')},
@@ -772,7 +928,7 @@ window.addEventListener('offline',()=>{if(phase!=='ready')render();else if(tab==
   const cfg={...ENV.firebase};
   // Sign in through this site's own /__/auth handler (Firebase Hosting) so redirects work in Safari/iOS PWAs
   if(!/^(localhost|127\.0\.0\.1)$/.test(location.hostname))cfg.authDomain=location.hostname;
-  const app=initializeApp(cfg);
+  const app=fbApp=initializeApp(cfg);
   auth=getAuth(app);
   db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
   render();

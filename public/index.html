@@ -90,6 +90,35 @@ button.item{cursor:pointer}
 .profile{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 .profile .av{width:56px;height:56px;font-size:20px}
 .profile small{display:block;color:var(--muted)}
+.facts{list-style:none;margin:14px 0 0;padding:12px 0 0;border-top:1px solid var(--line);display:grid;gap:4px;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+.facts li:last-child{color:var(--ink)}.facts .clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
+details.more{border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
+details.more summary{cursor:pointer;font:700 16px var(--font-display);color:var(--ink);padding:10px 0;list-style:none;min-height:44px;display:flex;align-items:center;gap:8px}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary::after{content:"";width:8px;height:8px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 4px 0 auto;transition:transform .2s cubic-bezier(.23,1,.32,1)}
+details.more[open] summary::after{transform:rotate(-135deg)}
+@media (prefers-reduced-motion:reduce){details.more summary::after{transition:none}}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:0 10px}
+.err{display:block;color:var(--due);font-weight:600;font-size:14px;margin:2px 0 0}
+.from-scan{color:var(--up);font-weight:700;font-size:13px}
+.field.scanned input,.field.scanned select,.field.scanned textarea{border-color:var(--up)}
+#mf-dupe{color:var(--up);margin:4px 0 8px}#mf-dupe:empty{margin:0}
+.scan-btn{width:100%;justify-content:center;gap:10px;min-height:52px;margin:0 0 14px;border-style:dashed}
+.scan-btn[hidden]{display:none}
+.scan-card{--ph:84px;display:grid;grid-template-columns:64px minmax(0,1fr) auto;align-items:center;column-gap:14px;row-gap:10px;padding:12px;margin:0 0 14px;background:var(--raise);border:1px solid var(--line);border-radius:14px;transition:opacity .18s cubic-bezier(.23,1,.32,1),transform .18s cubic-bezier(.23,1,.32,1)}
+@starting-style{.scan-card{opacity:0;transform:scale(.98)}}
+.scan-photo{position:relative;width:64px;height:var(--ph);border-radius:10px;overflow:hidden;background:var(--card)}
+.scan-photo img{display:block;width:100%;height:100%;object-fit:cover;opacity:.85}
+.scan-line{position:absolute;left:0;right:0;top:0;height:2px;background:var(--accent);box-shadow:0 0 8px 2px color-mix(in srgb,var(--accent) 60%,transparent);animation:scan-sweep 1s cubic-bezier(.65,0,.35,1) infinite alternate}
+@keyframes scan-sweep{to{transform:translateY(calc(var(--ph) - 2px))}}
+.scan-text{display:grid;gap:2px}
+.scan-text b{font-size:16px}
+.scan-time{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+.scan-card .btn{min-height:44px}
+@media (max-width:480px){.scan-card{grid-template-columns:64px minmax(0,1fr)}.scan-photo{grid-row:span 2}.scan-card .btn{grid-column:2;justify-self:start}}
+@media (prefers-reduced-motion:reduce){.scan-line{animation:none;top:calc(var(--ph)/2 - 1px)}.scan-card{animation:scan-pulse 1.2s ease-in-out infinite alternate}}
+@keyframes scan-pulse{to{opacity:.7}}
+.empty .scan-btn{width:auto;margin:0}
 .pname{font-family:var(--font-display);font-size:24px;font-weight:700;margin:0;overflow-wrap:break-word;min-width:0}
 dialog{border:1px solid var(--line);border-radius:18px;padding:0;width:min(480px,calc(100vw - 32px));background:var(--card);color:var(--ink);box-shadow:0 20px 60px color-mix(in srgb,var(--shadow) 60%,transparent)}
 dialog::backdrop{background:var(--scrim)}
@@ -201,7 +230,7 @@ body.unsplash header{animation:hdr-in .35s var(--ease-out)}
 .gate img{width:72px;height:72px;border-radius:16px}
 .gate h2{margin:14px 0 6px}.gate p{color:var(--muted);margin:0 0 18px}
 .envtag{background:var(--up);color:var(--bg);font-family:var(--font-body);font-size:11px;font-weight:800;padding:2px 8px;border-radius:6px;margin-left:10px;vertical-align:middle;letter-spacing:.04em}
-#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,calc(100% + 140px));opacity:0;visibility:hidden;background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;transition:transform .18s var(--ease-out),opacity .15s,visibility 0s .18s;z-index:20;font-weight:600;max-width:calc(100vw - 32px)}
+#toast{position:fixed;top:auto;right:auto;left:50%;bottom:24px;margin:0;border:0;overflow:visible;width:max-content;transform:translate(-50%,calc(100% + 140px));opacity:0;visibility:hidden;background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;transition:transform .18s var(--ease-out),opacity .15s,visibility 0s .18s;z-index:20;font-weight:600;max-width:calc(100vw - 32px)}
 #toast.show{transform:translate(-50%,0);opacity:1;visibility:visible;transition:transform .25s var(--ease-out),opacity .2s,visibility 0s}
 @media (max-width:640px){#toast{bottom:calc(118px + env(safe-area-inset-bottom))}}
 @media (hover:hover) and (pointer:fine){.btn:hover,button.item:hover{border-color:var(--muted)}.btn.primary:hover{background:var(--accent-dark);border-color:var(--accent-dark)}}
@@ -242,7 +271,7 @@ body.unsplash header{animation:hdr-in .35s var(--ease-out)}
 </nav>
 <main id="main" tabindex="-1"></main>
 <dialog id="dlg"></dialog>
-<div id="toast" role="status"></div>
+<div id="toast" role="status" popover="manual"></div>
 <div id="print-qr"></div>
 
 <script src="config.js"></script>

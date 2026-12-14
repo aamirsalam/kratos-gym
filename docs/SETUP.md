@@ -74,6 +74,34 @@ the console groups products under **Product categories** in the left sidebar.
     is out of date. `tests/rules.emu.mjs` checks the rules in the emulator; this step checks the
     real project.
 
+## Admission form scan
+
+The Add member screen can read page 1 of a paper admission form from a photo. It uses Firebase AI Logic
+with the Gemini Developer API (free tier, model `gemini-3.5-flash-lite`, built for fast simple extraction; `gemini-3.8-flash` took 54-90 s per form), protected by Firebase App Check.
+On the free tier Google may use the photos to improve its products; the owner accepted this for TEST and
+PROD. Until step 4 is done for a project, the Scan button does not appear there.
+
+1. Firebase console, project **kratos-gym-test** > **AI Logic** > **Get started** > choose
+   **Gemini Developer API**. It stays on the free Spark plan; no billing account is needed.
+2. Google Cloud console for the same project > **Security** > **reCAPTCHA** > **Create key**:
+   type **Website**, domains `kratos-gym-test.web.app` and `kratos-gym-test.firebaseapp.com`.
+   Copy the key ID (the site key). It is public, like the Firebase config.
+3. Firebase console > **App Check** > **Apps** > the web app > **reCAPTCHA Enterprise** > paste the
+   site key > **Save**. Then under **APIs**, check that **Firebase AI Logic** is enforced.
+4. In `env/test.js` replace `REPLACE_ME` in `scan.recaptchaKey` with the site key, commit to `dev`.
+   `scan.thinking` sets how much the model thinks before answering: `'MINIMAL'` on TEST (`'LOW'` if unset). Models
+   differ in the levels they accept (gemini-3.8-flash refuses `'MINIMAL'`); a level the model refuses is
+   dropped automatically. On TEST the message after a scan shows how long each step took, and a failed
+   scan shows the real error.
+   After the TEST deploy, Members > Add member shows **Scan a paper form**.
+5. Try it with `tests/fixtures/fake-form-1.jpg` .. `-3.jpg` (open one on a laptop screen and photograph
+   it). Check that religion, caste, date of birth and measurements never appear.
+
+PROD: repeat steps 1 to 3 for project **kratos-gym-e5cf4**, with the domains `kratosgym.web.app`,
+`kratos-gym-e5cf4.web.app` and `kratos-gym-e5cf4.firebaseapp.com`. Then put the PROD site key in
+`scan.recaptchaKey` in `env/prod.js` and release `dev` to `main`. PROD shows only the short messages: no
+timings and no raw errors.
+
 ## Gotchas we hit setting up TEST
 
 - **Can't find Authentication:** it moved under **Security** in the sidebar.

@@ -2,6 +2,7 @@
 // A backup is untrusted input: anyone can edit the JSON, and a restore writes it to the database.
 // Throws an Error with a plain message if the file is not usable.
 import { isRealDate, SEED_PLANS, todayStr as today } from './billing.js';
+import { cleanProfile } from './fields.js';
 
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const MAX = { members: 5000, payments: 200000, plans: 20, enquiries: 5000 };
@@ -42,7 +43,7 @@ export function sanitizeBackup(d, defaults) {
       active: m.active !== false,
     };
     if (m.left) r.left = date(m.left, 'left');
-    return r;
+    return { ...r, ...cleanProfile(m) };
   });
   const memberIds = new Set(out.members.map(m => m.id));
 

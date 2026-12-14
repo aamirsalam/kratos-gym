@@ -1,8 +1,9 @@
 // Public join page (join.html?k=<joinKey>). No sign-in: it only creates a join request, which
 // firestore.rules accept when the key matches the gym's current joinKey. The owner approves it in the app.
-import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-import {initializeFirestore,doc,getDoc,setDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
+import {initializeFirestore,doc,getDoc,setDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
 import {waNumber,randomKey} from './billing.js';
+import {normPhone,cleanProfile,TERMS,TERMS_VERSION} from './fields.js';
 
 const STUDIO='kratos';
 const ENV=window.KRATOS_ENV||null;
@@ -25,15 +26,33 @@ function start(){
   const err=el('p',{className:'err',id:'j-err',role:'alert'});err.hidden=true;
   const name=el('input',{type:'text',id:'j-name',maxLength:100,autocomplete:'name',autocapitalize:'words',spellcheck:false,required:true});
   const phone=el('input',{type:'tel',id:'j-phone',maxLength:20,autocomplete:'tel',inputMode:'tel',required:true});
+  const phone2=el('input',{type:'tel',id:'j-phone2',maxLength:20,inputMode:'tel',autocomplete:'off'});
+  const gender=el('select',{id:'j-gender',autocomplete:'sex'},...[['','Prefer not to say'],['male','Male'],['female','Female'],['other','Other']].map(([v,t])=>el('option',{value:v,textContent:t})));
+  const age=el('input',{type:'number',id:'j-age',min:5,max:100,inputMode:'numeric',autocomplete:'off'});
+  const address=el('textarea',{id:'j-address',rows:2,maxLength:300,autocomplete:'street-address'});
+  const guardian=el('input',{type:'text',id:'j-guardian',maxLength:100,autocapitalize:'words',autocomplete:'off'});
+  const guardianPhone=el('input',{type:'tel',id:'j-guardian-phone',maxLength:20,inputMode:'tel',autocomplete:'off'});
   const plan=el('select',{id:'j-plan'},el('option',{value:'',textContent:'Not sure yet, just asking',selected:true}));
+  const experience=el('input',{type:'text',id:'j-experience',maxLength:100,placeholder:'For example: none, 1 year'});
+  const goal=el('input',{type:'text',id:'j-goal',maxLength:200,placeholder:'For example: lose weight, build strength'});
+  const health=el('textarea',{id:'j-health',rows:2,maxLength:500});
+  const terms=el('input',{type:'checkbox',id:'j-terms',required:true});
   const trap=el('input',{type:'text',id:'j-web',tabIndex:-1,autocomplete:'off'});
   const btn=el('button',{type:'submit',textContent:'Send request'});
+  const field=(label,input,hint)=>el('label',{className:'field'},el('span',{textContent:label}),input,...(hint?[el('small',{textContent:hint})]:[]));
+  const group=(legend,...kids)=>el('fieldset',{},el('legend',{textContent:legend}),...kids);
+  const pair=(...kids)=>el('div',{className:'pair'},...kids);
+  const box=el('div',{className:'terms',id:'j-terms-box',role:'region',ariaLabel:'Terms',tabIndex:0},el('ol',{},...TERMS.map(t=>el('li',{textContent:t}))));
   const form=el('form',{noValidate:true},
     el('h1',{textContent:'Join Kratos Gym'}),
-    el('p',{textContent:'Send your name, number and plan. The desk adds you and takes your first payment.'}),
-    el('label',{className:'field'},el('span',{textContent:'Full name'}),name),
-    el('label',{className:'field'},el('span',{textContent:'Mobile number'}),phone),
-    el('label',{className:'field'},el('span',{textContent:'Plan'}),plan),
+    el('p',{textContent:'Your name, mobile number and the tick at the end are all we need. The rest helps your trainer. The desk adds you and takes your first payment.'}),
+    group('You',field('Full name',name),field('Mobile number',phone),
+      pair(field('Gender (optional)',gender),field('Age (optional)',age)),field('Second phone (optional)',phone2),field('Address (optional)',address)),
+    group('Guardian',el('p',{className:'note',textContent:'A parent or someone the gym can call.'}),
+      field('Name (optional)',guardian),field('Mobile number (optional)',guardianPhone)),
+    group('Training',field('Plan',plan),field('Gym experience (optional)',experience),field('Goal (optional)',goal),
+      field('Health notes (optional)',health,'Injuries, conditions or medicines your trainer should know about.')),
+    group('Terms',box,el('label',{className:'tick'},terms,el('span',{textContent:'I have read and agree to these terms.'}))),
     el('div',{className:'trap',ariaHidden:'true'},el('label',{},'Website',trap)),
     err,btn);
   main.append(form);
@@ -44,7 +63,7 @@ function start(){
     plan.prepend(...list.filter(x=>x&&typeof x.id==='string'&&x.id).slice(0,20).map(x=>el('option',{value:x.id,textContent:`${String(x.name||'').slice(0,50)}, ${rupee(x.price)}`})));
   }).catch(()=>{});
 
-  const fields=[name,phone,plan];
+  const fields=[name,phone,phone2,gender,age,address,guardian,guardianPhone,plan,experience,goal,health,terms];
   const fail=(text,bad)=>{err.textContent=text;err.hidden=false;(bad?bad.closest('label'):btn).insertAdjacentElement(bad?'afterend':'beforebegin',err);btn.disabled=false;btn.textContent='Send request';
     fields.forEach(f=>{if(f===bad){f.setAttribute('aria-invalid','true');f.setAttribute('aria-describedby','j-err')}else{f.removeAttribute('aria-invalid');f.removeAttribute('aria-describedby')}});bad?.focus()};
   const done=n=>{
@@ -60,11 +79,16 @@ function start(){
     const n=name.value.trim().replace(/\s+/g,' '),p=phone.value.trim();
     if(!n)return fail('Enter your name.',name);
     if(!waNumber(p))return fail('Enter a 10-digit mobile number.',phone);
+    if(normPhone(phone2.value)===null)return fail('Enter a 10-digit mobile number, or leave it empty.',phone2);
+    const a=age.value.trim();
+    if(a&&!(/^\d{1,3}$/.test(a)&&+a>=5&&+a<=100))return fail('Enter your age, from 5 to 100.',age);
+    if(normPhone(guardianPhone.value)===null)return fail('Enter a 10-digit mobile number, or leave it empty.',guardianPhone);
+    if(!terms.checked)return fail('Tick to accept the terms.',terms);
     if(trap.value)return done(n);                       // bots fill the hidden field; people never see it
     if(!navigator.onLine)return fail('No internet. Try again.');
     err.hidden=true;btn.disabled=true;btn.textContent='Sending…';
     try{
-      const write=setDoc(doc(db,'studios',STUDIO,'joinRequests',randomKey(20)),{name:n,phone:p,planId:plan.value,key,createdAt:serverTimestamp()});
+      const write=setDoc(doc(db,'studios',STUDIO,'joinRequests',randomKey(20)),{name:n,phone:p,planId:plan.value,...cleanProfile({address:address.value,phone2:phone2.value,gender:gender.value,age:a,guardianName:guardian.value,guardianPhone:guardianPhone.value,experience:experience.value,goal:goal.value,health:health.value}),terms:TERMS_VERSION,key,createdAt:serverTimestamp()});
       await Promise.race([write,new Promise((_,r)=>setTimeout(()=>r({code:'timeout'}),15000))]);
       done(n);
     }catch(x){
