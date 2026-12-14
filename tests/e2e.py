@@ -812,7 +812,7 @@ async def scan(b):
     check('App Check started once, limited-use tokens, model from config', await pg.evaluate('window.__appCheck') == 1 and await pg.evaluate('window.__appCheckKey') == 'fake-site-key'
           and await pg.evaluate('window.__aiOpts.useLimitedUseAppCheckTokens') is True and await pg.evaluate('window.__appCheckRefresh') is False and await pg.evaluate('window.__aiModel.model') == 'gemini-3.8-flash'
           and await pg.evaluate("window.__aiModel.generationConfig.responseMimeType") == 'application/json')
-    check('thinking minimal, request can be stopped', await pg.evaluate('window.__aiModel.generationConfig.thinkingConfig.thinkingLevel') == 'MINIMAL'
+    check('thinking low, request can be stopped', await pg.evaluate('window.__aiModel.generationConfig.thinkingConfig.thinkingLevel') == 'LOW'
           and await pg.evaluate('window.__aiReqOpts.signal instanceof AbortSignal'))
     await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
     d = await fs(pg); m = member_named(d, 'Test Person')[1]
@@ -867,6 +867,19 @@ async def scan(b):
     await pg.evaluate("localStorage.removeItem('fake-scan-delay')")
     await pg.keyboard.press('Escape')
     check('no JS errors (scan)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+    # a model that refuses the thinking level: retried once without it, and the scan still fills the form
+    ctx, pg = await new_page(b, mobile=True)
+    await sign_in(pg); await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
+    await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
+    await pg.evaluate(f"localStorage.setItem('fake-scan',{json.dumps(json.dumps(reply))});localStorage.setItem('fake-no-thinking','1')")
+    async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
+    await (await fc.value).set_files(form); await pg.wait_for_timeout(800)
+    check('model refusing the thinking level: retried without it, form filled', await pg.input_value('[name=name]') == 'Test Person'
+          and 'thinkingConfig' not in await pg.evaluate('window.__aiModel.generationConfig'), await pg.inner_text('#toast'))
+    async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
+    await (await fc.value).set_files(form); await pg.wait_for_timeout(800)
+    check('the next scan goes straight to the model without thinking', await pg.evaluate('window.__aiModels') == 2 and await pg.locator('dialog .from-scan').count() >= 1)
     await ctx.close()
     # slow scan code: Cancel must still work at once; the status line is announced
     ctx, pg = await new_page(b, mobile=True)

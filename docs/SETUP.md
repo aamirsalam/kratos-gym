@@ -90,9 +90,10 @@ Scan button does not appear on TEST either.
 3. Firebase console > **App Check** > **Apps** > the web app > **reCAPTCHA Enterprise** > paste the
    site key > **Save**. Then under **APIs**, check that **Firebase AI Logic** is enforced.
 4. In `env/test.js` replace `REPLACE_ME` in `scan.recaptchaKey` with the site key, commit to `dev`.
-   `scan.thinking` sets how much the model thinks before answering: `'MINIMAL'` (fastest, the default)
-   or `'LOW'` if the model refuses `MINIMAL` or misreads forms. On TEST the message after a scan shows
-   how long each step took.
+   `scan.thinking` sets how much the model thinks before answering: `'LOW'` (the default). Models
+   differ in the levels they accept (gemini-3.8-flash refuses `'MINIMAL'`); a level the model refuses is
+   dropped automatically. On TEST the message after a scan shows how long each step took, and a failed
+   scan shows the real error.
    After the TEST deploy, Members > Add member shows **Scan a paper form**.
 5. Try it with `tests/fixtures/fake-form-1.jpg` .. `-3.jpg` (open one on a laptop screen and photograph
    it). Check that religion, caste, date of birth and measurements never appear.
