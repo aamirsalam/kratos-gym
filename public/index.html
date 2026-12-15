@@ -104,7 +104,8 @@ details.more[open] summary::after{transform:rotate(-135deg)}
 .field.scanned input,.field.scanned select,.field.scanned textarea{border-color:var(--up)}
 #mf-dupe{color:var(--up);margin:4px 0 8px}#mf-dupe:empty{margin:0}
 .scan-btn{width:100%;justify-content:center;gap:10px;min-height:52px;margin:0 0 14px;border-style:dashed}
-.scan-btn[hidden]{display:none}
+.scan-btn[hidden],.scan-card~.scan-pick{display:none}
+.scan-btn+.scan-pick{margin-top:-6px;min-height:44px;border-style:solid}
 .scan-card{--ph:84px;display:grid;grid-template-columns:64px minmax(0,1fr) auto;align-items:center;column-gap:14px;row-gap:10px;padding:12px;margin:0 0 14px;background:var(--raise);border:1px solid var(--line);border-radius:14px;transition:opacity .18s cubic-bezier(.23,1,.32,1),transform .18s cubic-bezier(.23,1,.32,1)}
 @starting-style{.scan-card{opacity:0;transform:scale(.98)}}
 .scan-photo{position:relative;width:64px;height:var(--ph);border-radius:10px;overflow:hidden;background:var(--card)}

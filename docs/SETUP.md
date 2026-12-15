@@ -102,6 +102,9 @@ PROD: repeat steps 1 to 3 for project **kratos-gym-e5cf4**, with the domains `kr
 `scan.recaptchaKey` in `env/prod.js` and release `dev` to `main`. PROD shows only the short messages: no
 timings and no raw errors.
 
+If a scan never finishes or says "Scanning isn't working", check the key's domain list first. A missing
+domain makes reCAPTCHA answer "Invalid domain for site key", and no scan on that address can work.
+
 ## Gotchas we hit setting up TEST
 
 - **Can't find Authentication:** it moved under **Security** in the sidebar.

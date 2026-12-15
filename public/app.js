@@ -538,6 +538,10 @@ function fieldErr(name,msg){
 // Form scan: on only where the env turns it on and an App Check site key is set (TEST, until we move to a paid tier).
 const scanOn=()=>!!(ENV&&ENV.scan&&ENV.scan.enabled===true&&ENV.scan.model&&ENV.scan.recaptchaKey&&!/^REPLACE/.test(ENV.scan.recaptchaKey));
 const SCAN_BTN=`<button type="button" class="btn scan-btn" data-act="scan"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 9h8M8 12h8M8 15h5"/></svg><span>Scan a paper form</span></button>`;
+// Android's photo picker offers no camera, so there Scan opens the camera and a second button opens the gallery.
+// iPhone's own menu has both.
+const ANDROID=/Android/.test(navigator.userAgent);
+const SCAN_PICK=ANDROID?'<button type="button" class="btn scan-btn scan-pick" data-act="scan-pick">Choose from gallery</button>':'';
 // Scan sounds. Phones only play sound that a tap started, so the Scan tap starts the audio: a soft chirp
 // ticks once a second while the form is read, and the beep plays when it fills. An iPhone on silent stays silent.
 let audio=null;
@@ -556,10 +560,10 @@ const warmScan=()=>scanMod=scanMod||import('./scan.js').then(s=>{s.warm(fbApp,EN
 // The picker sits in the page (inside the open dialog, so it is not inert) until a photo is chosen or the
 // picker is closed: iPhone Safari can drop an off-page file input while the owner browses the photo library.
 let pick=null;
-function startScan(){
+function startScan(camera){
   primeBeep();warmScan().catch(()=>{});
   if(pick)pick.remove();
-  const inp=pick=document.createElement('input');inp.type='file';inp.accept='image/*';inp.hidden=true;
+  const inp=pick=document.createElement('input');inp.type='file';inp.accept='image/*';inp.hidden=true;if(camera)inp.setAttribute('capture','environment');
   const done=()=>{inp.remove();if(pick===inp)pick=null};
   inp.addEventListener('change',()=>{const f=inp.files[0];done();if(f)runScan(f)});
   inp.addEventListener('cancel',done);
@@ -620,7 +624,7 @@ function memberForm(m,prefill={},scanned=new Set()){
   const terms=m.termsHow==='online'?`<p class="hint">Terms accepted online, ${fmtDate(m.termsAt)}.</p>`
     :`<label class="tickl"><input type="checkbox" class="tick" name="termsPaper"${m.termsHow==='paper'||v.termsPaper?' checked':''}><span>Signed paper terms</span></label>`;
   openDlg(`<h2>${isNew?'Add member':'Edit member'}</h2>
-    ${isNew&&scanOn()?SCAN_BTN:''}
+    ${isNew&&scanOn()?SCAN_BTN+SCAN_PICK:''}
     ${fl('name','Name',`<input name="name" required maxlength="100" value="${val('name')}" autocomplete="off">`)}
     ${fl('phone','Phone, for WhatsApp reminders',`<input name="phone" type="tel" inputmode="tel" maxlength="20" value="${val('phone')}" placeholder="98765 43210">`)}
     <label class="field"><span>Plan</span><select name="planId">${planOptions(v.planId)}</select></label>
@@ -775,9 +779,10 @@ const ACT={
   'toggle-arch':()=>{ui.showArchived=!ui.showArchived;render()},
   'open-member':id=>{ui.member=id;tab='member';render();window.scrollTo(0,0)},
   'member-new':()=>memberForm(),
-  'scan':startScan,
+  'scan':()=>startScan(ANDROID),
+  'scan-pick':()=>startScan(false),
   'scan-cancel':()=>scanCtl&&scanCtl.abort(),
-  'scan-new':()=>{memberForm();startScan()},
+  'scan-new':()=>{memberForm();startScan(ANDROID)},
   'member-edit':id=>memberForm(memberById(id)),
   'facts-more':()=>{const l=document.querySelector('.facts .clamp');l.classList.remove('clamp');l.nextElementSibling.remove()},
   'member-archive':id=>{const m=memberById(id);m.active=!m.active;if(m.active)delete m.left;else m.left=today;dlg.close();save();render();toast(m.name+(m.active?' is back':' marked as left, history kept'))},
