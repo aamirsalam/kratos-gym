@@ -64,6 +64,11 @@ export async function readForm(app, cfg, file, { signal, times = {} } = {}) {
   // one stop signal for both Cancel and the 90 s limit, so each gets its own message
   const stop = new AbortController(), late = setTimeout(() => stop.abort(), TIMEOUT_MS);
   if (signal) { if (signal.aborted) stop.abort(); signal.addEventListener('abort', () => stop.abort(), { once: true }); }
+  // the SDK ignores the signal while it waits for an App Check token, so stopping must also end our own wait
+  const stopped = new Promise((_, no) => {
+    const end = () => no(new Error('stopped'));
+    if (stop.signal.aborted) end(); else stop.signal.addEventListener('abort', end, { once: true });
+  });
   let text;
   try {
     // times.tries: ms per request; times.note: the thinking level used, for the TEST message
@@ -71,7 +76,7 @@ export async function readForm(app, cfg, file, { signal, times = {} } = {}) {
     times.tries = []; times.note = thinking ? `thinking ${level}` : 'no thinking';
     const ask = async () => {
       const t1 = performance.now();
-      try { return await model(app, cfg).generateContent([PROMPT, { inlineData: { mimeType: 'image/jpeg', data } }], { signal: stop.signal }); }
+      try { return await Promise.race([stopped, model(app, cfg).generateContent([PROMPT, { inlineData: { mimeType: 'image/jpeg', data } }], { signal: stop.signal })]); }
       finally { times.tries.push(performance.now() - t1); }
     };
     let r;
@@ -86,6 +91,7 @@ export async function readForm(app, cfg, file, { signal, times = {} } = {}) {
     if (signal && signal.aborted) throw Object.assign(new Error('cancelled'), { cancelled: true });
     if (stop.signal.aborted) throw fail('Took too long. Check your internet and try again.', e);
     const m = String(e && e.message || '');
+    if (/appCheck|App Check/i.test(m)) throw fail('Scanning isn’t working. Type the details instead.', e);
     if (/429|quota|exhausted/i.test(m)) throw fail('Too many scans. Wait a minute and try again.', e);
     throw fail('Couldn’t read the form. Try a clearer photo.', e);
   } finally { clearTimeout(late); }
