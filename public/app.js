@@ -233,13 +233,13 @@ const demoLink=()=>IS_PROD?'':'<p class="hint" style="margin-top:14px"><a href="
 /* ---------- To collect ---------- */
 // Age, gender and terms on a join request card, from the form the person filled in.
 function reqFacts(r){const g=GENDER_LABEL[r.gender],a=r.age?(g?`${g}, age ${r.age}`:`Age ${r.age}`):g;
-  const t=[a,r.terms?'Accepted the terms':''].filter(Boolean).join('. ');return t?`<small>${esc(t)}</small>`:''}
+  const t=[a,r.terms?'Terms accepted':''].filter(Boolean).join('. ');return t?`<small>${esc(t)}</small>`:''}
 function joinRequestsHtml(){
   if(!joinReqs.length)return'';
   const same=r=>{const n=waNumber(r.phone);return n&&state.members.find(m=>m.active&&waNumber(m.phone)===n)};
   const when=r=>r.at?new Date(r.at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'';
   return `<h2 class="sect" id="l-join">Join requests <span class="n">(${joinReqs.length})</span></h2><div class="list">${joinReqs.map(r=>{const m=same(r);
-    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small><small>${esc(planById(r.planId)?.name||'Not sure about the plan yet')}</small>${reqFacts(r)}${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
+    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small><small>${esc(planById(r.planId)?.name||'No plan chosen')}</small>${reqFacts(r)}${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
       <span class="actions"><button class="btn sm ghost" data-act="jr-delete" data-id="${esc(r.id)}" aria-label="Delete request from ${esc(r.name||'No name')}">Delete</button><button class="btn sm" data-act="jr-enquiry" data-id="${esc(r.id)}" aria-label="Move ${esc(r.name||'No name')} to enquiries">Enquiry</button><button class="btn primary sm" data-act="jr-approve" data-id="${esc(r.id)}" aria-label="Approve ${esc(r.name||'No name')}">Approve</button></span></div>`}).join('')}</div>`;
 }
 /* ---------- Enquiries ---------- */
@@ -523,7 +523,7 @@ function dupesFor(d,selfId){
   if(ph&&(o=others.find(x=>normPhone(x.phone)===ph)))out.push(`Same phone as ${o.name}.`);
   const no=String(d.admissionNo||'').trim();
   if(no&&(o=others.find(x=>x.admissionNo===no)))out.push(`Admission no. ${no} is already ${o.name}’s.`);
-  if(same(d.name)&&(o=others.find(x=>same(x.name)===same(d.name))))out.push(`${o.name} is already a member with this name.`);
+  if(same(d.name)&&(o=others.find(x=>same(x.name)===same(d.name))))out.push(`Same name as ${o.name}.`);
   return out;
 }
 // Shows msg under the field `name` of the open dialog and keeps the dialog open.
@@ -568,7 +568,7 @@ function startScan(){
 const secs=ms=>(ms/1000).toFixed(1)+' s',clock=ms=>{const s=Math.floor(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 async function runScan(file){
   const form=dlg.querySelector('form'),b=form&&form.querySelector('[data-act=scan]');if(!b||scanCtl)return;
-  if(!navigator.onLine){toast('No internet. Scanning needs a connection.');return}   // before loading the scan code, which needs the network too
+  if(!navigator.onLine){toast('Scanning needs internet.');return}   // before loading the scan code, which needs the network too
   const url=URL.createObjectURL(file),ctl=scanCtl=new AbortController(),t0=performance.now(),times={};
   // while the model reads: the photo with a scanner line, a seconds counter and Cancel; a chirp each second
   const card=document.createElement('div');card.className='scan-card';
@@ -589,7 +589,7 @@ async function runScan(file){
     const scan=await warmScan();times.setup=performance.now()-t0;
     const got=pickScan(await scan.readForm(fbApp,ENV.scan,file,{signal:ctl.signal,times}));
     if(ctl.signal.aborted)return;                                  // cancelled after the reply was already on its way
-    if(!Object.keys(got).length)throw Object.assign(new Error(),{userMsg:'Couldn’t find any details. Try a clearer photo.'});
+    if(!Object.keys(got).length)throw Object.assign(new Error(),{userMsg:'No details found. Try a clearer photo.'});
     if(!dlg.open||dlg.querySelector('form')!==form)return;       // the owner closed the form meanwhile
     const typed=Object.fromEntries([...new FormData(form)].filter(([k,v])=>v!==''));     // termsPaper too: a ticked box stays ticked
     if(got.phone)got.phone=fmtPhone(got.phone);
@@ -617,8 +617,8 @@ function memberForm(m,prefill={},scanned=new Set()){
   const fl=(k,label,input,cls='')=>`<label class="field${cls}${scanned.has(k)?' scanned':''}"><span>${label}</span>${input}${mark(k)}</label>`;
   const tx=(k,label,max,extra='')=>fl(k,label,`<input name="${k}" maxlength="${max}" value="${val(k)}" autocomplete="off"${extra}>`);
   const tel=(k,label)=>fl(k,label,`<input name="${k}" type="tel" inputmode="tel" maxlength="20" autocomplete="off" value="${esc(v[k]?fmtPhone(v[k]):'')}">`);
-  const terms=m.termsHow==='online'?`<p class="hint">Terms accepted on the join page, ${fmtDate(m.termsAt)}.</p>`
-    :`<label class="tickl"><input type="checkbox" class="tick" name="termsPaper"${m.termsHow==='paper'||v.termsPaper?' checked':''}><span>Signed the paper terms</span></label>`;
+  const terms=m.termsHow==='online'?`<p class="hint">Terms accepted online, ${fmtDate(m.termsAt)}.</p>`
+    :`<label class="tickl"><input type="checkbox" class="tick" name="termsPaper"${m.termsHow==='paper'||v.termsPaper?' checked':''}><span>Signed paper terms</span></label>`;
   openDlg(`<h2>${isNew?'Add member':'Edit member'}</h2>
     ${isNew&&scanOn()?SCAN_BTN:''}
     ${fl('name','Name',`<input name="name" required maxlength="100" value="${val('name')}" autocomplete="off">`)}
@@ -640,11 +640,11 @@ function memberForm(m,prefill={},scanned=new Set()){
     <p class="warn" id="mf-dupe" role="status" aria-live="polite"></p>
     <div class="dlg-actions">${isNew?'':`<span class="left"><button type="button" class="btn sm" data-act="member-archive" data-id="${esc(m.id)}">${m.active?'Mark as left':'Re-join'}</button><button type="button" class="btn danger sm" data-act="member-delete" data-id="${esc(m.id)}">Delete</button></span>`}${cancelBtns(isNew?'Add':'Save')}</div>`,
   fd=>{const phoneIn=fd.get('phone').trim(),np=normPhone(phoneIn);
-    if(np===null&&(isNew||phoneIn!==(m.phone||'')))return fieldErr('phone','Enter a 10-digit phone, or leave it empty.');
+    if(np===null&&(isNew||phoneIn!==(m.phone||'')))return fieldErr('phone','Enter a 10-digit phone or leave empty.');
     const d={name:fd.get('name').trim(),phone:phoneIn===(m.phone||'')?phoneIn:np?fmtPhone(np):'',planId:fd.get('planId'),joined:fd.get('joined'),notes:fd.get('notes').trim()};
     if(!d.name||!isRealDate(d.joined))return false;
     const raw=Object.fromEntries(PROFILE.map(f=>[f.key,(fd.get(f.key)??'').trim()]));
-    for(const k of ['phone2','guardianPhone'])if(normPhone(raw[k])===null)return fieldErr(k,'Enter a 10-digit phone, or leave it empty.');
+    for(const k of ['phone2','guardianPhone'])if(normPhone(raw[k])===null)return fieldErr(k,'Enter a 10-digit phone or leave empty.');
     if(canSetPaid){const pu=fd.get('paidUntil')||'';if(pu&&!isRealDate(pu)){toast('Check the paid-until date');return false}d.paidUntil=pu||null}
     // terms: a tick keeps or records paper acceptance; untick removes it. Online acceptance is never touched here.
     const terms=m.termsHow==='online'?null:fd.get('termsPaper')?(m.termsHow==='paper'?{termsAt:m.termsAt,termsVersion:m.termsVersion,termsHow:'paper'}:{termsAt:today,termsVersion:TERMS_VERSION,termsHow:'paper'}):{};

@@ -45,13 +45,13 @@ function start(){
   const box=el('div',{className:'terms',id:'j-terms-box',role:'region',ariaLabel:'Terms',tabIndex:0},el('ol',{},...TERMS.map(t=>el('li',{textContent:t}))));
   const form=el('form',{noValidate:true},
     el('h1',{textContent:'Join Kratos Gym'}),
-    el('p',{textContent:'Your name, mobile number and the tick at the end are all we need. The rest helps your trainer. The desk adds you and takes your first payment.'}),
+    el('p',{textContent:'Send your details, then pay at the desk.'}),
     group('You',field('Full name',name),field('Mobile number',phone),
       pair(field('Gender (optional)',gender),field('Age (optional)',age)),field('Second phone (optional)',phone2),field('Address (optional)',address)),
-    group('Guardian',el('p',{className:'note',textContent:'A parent or someone the gym can call.'}),
+    group('Guardian',el('p',{className:'note',textContent:'A parent or someone we can call.'}),
       field('Name (optional)',guardian),field('Mobile number (optional)',guardianPhone)),
     group('Training',field('Plan',plan),field('Gym experience (optional)',experience),field('Goal (optional)',goal),
-      field('Health notes (optional)',health,'Injuries, conditions or medicines your trainer should know about.')),
+      field('Health notes (optional)',health,'Injuries, conditions or medicines.')),
     group('Terms',box,el('label',{className:'tick'},terms,el('span',{textContent:'I have read and agree to these terms.'}))),
     el('div',{className:'trap',ariaHidden:'true'},el('label',{},'Website',trap)),
     err,btn);
@@ -79,10 +79,10 @@ function start(){
     const n=name.value.trim().replace(/\s+/g,' '),p=phone.value.trim();
     if(!n)return fail('Enter your name.',name);
     if(!waNumber(p))return fail('Enter a 10-digit mobile number.',phone);
-    if(normPhone(phone2.value)===null)return fail('Enter a 10-digit mobile number, or leave it empty.',phone2);
+    if(normPhone(phone2.value)===null)return fail('Enter a 10-digit mobile number or leave empty.',phone2);
     const a=age.value.trim();
     if(a&&!(/^\d{1,3}$/.test(a)&&+a>=5&&+a<=100))return fail('Enter your age, from 5 to 100.',age);
-    if(normPhone(guardianPhone.value)===null)return fail('Enter a 10-digit mobile number, or leave it empty.',guardianPhone);
+    if(normPhone(guardianPhone.value)===null)return fail('Enter a 10-digit mobile number or leave empty.',guardianPhone);
     if(!terms.checked)return fail('Tick to accept the terms.',terms);
     if(trap.value)return done(n);                       // bots fill the hidden field; people never see it
     if(!navigator.onLine)return fail('No internet. Try again.');

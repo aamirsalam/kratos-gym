@@ -57,9 +57,9 @@ const fail = (msg, cause) => Object.assign(new Error(msg), { userMsg: msg, cause
 // Returns the model's JSON object. Throws an Error whose userMsg can be shown to the owner, or with
 // cancelled:true when signal aborted. Fills times.photo and times.model (ms) when given.
 export async function readForm(app, cfg, file, { signal, times = {} } = {}) {
-  if (!navigator.onLine) throw fail('No internet. Scanning needs a connection.');
+  if (!navigator.onLine) throw fail('Scanning needs internet.');
   let data, t = performance.now();
-  try { data = await shrink(file); } catch (e) { throw fail('That file isn’t a photo the app can open.', e); }
+  try { data = await shrink(file); } catch (e) { throw fail('Can’t open that photo. Try another.', e); }
   times.photo = performance.now() - t; t = performance.now();
   // one stop signal for both Cancel and the 90 s limit, so each gets its own message
   const stop = new AbortController(), late = setTimeout(() => stop.abort(), TIMEOUT_MS);
@@ -84,9 +84,9 @@ export async function readForm(app, cfg, file, { signal, times = {} } = {}) {
     times.model = performance.now() - t;
   } catch (e) {
     if (signal && signal.aborted) throw Object.assign(new Error('cancelled'), { cancelled: true });
-    if (stop.signal.aborted) throw fail('That took too long. Check the connection and try again.', e);
+    if (stop.signal.aborted) throw fail('Took too long. Check your internet and try again.', e);
     const m = String(e && e.message || '');
-    if (/429|quota|exhausted/i.test(m)) throw fail('Too many scans right now. Wait a minute and try again.', e);
+    if (/429|quota|exhausted/i.test(m)) throw fail('Too many scans. Wait a minute and try again.', e);
     throw fail('Couldn’t read the form. Try a clearer photo.', e);
   } finally { clearTimeout(late); }
   try { const o = JSON.parse(text); if (o && typeof o === 'object') return o; } catch {}
