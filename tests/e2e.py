@@ -885,6 +885,31 @@ async def scan(b):
     await (await fc.value).set_files(form); await pg.wait_for_timeout(800)
     check('the next scan goes straight to the model without thinking', await pg.evaluate('window.__aiModels') == 2 and await pg.locator('dialog .from-scan').count() >= 1)
     await ctx.close()
+    # Android's photo picker has no camera in it, so Android gets the camera on Scan and the gallery on its own button
+    cap = "document.querySelector('input[type=file]').getAttribute('capture')"
+    ctx, pg = await new_page(b, mobile=True)
+    await sign_in(pg); await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
+    await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
+    async with pg.expect_file_chooser(): await pg.click('[data-act=scan]')
+    check('iPhone and desktop: one Scan button, camera not forced', await pg.evaluate(cap) is None and await pg.locator('[data-act=scan-pick]').count() == 0)
+    await ctx.close()
+    ctx, pg = await new_page(b, mobile=True, user_agent='Mozilla/5.0 (Linux; Android 14; SM-A145F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36')
+    await sign_in(pg); await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
+    await pg.evaluate(f"localStorage.setItem('fake-scan',{json.dumps(json.dumps(reply))});localStorage.setItem('fake-scan-delay','800')")
+    await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
+    async with pg.expect_file_chooser(): await pg.click('[data-act=scan]')
+    check('Android: Scan opens the back camera', await pg.evaluate(cap) == 'environment')
+    pk = pg.locator('dialog [data-act=scan-pick]', has_text='Choose from gallery')
+    check('Android: gallery button, 44px tall', await pk.count() == 1 and (await pk.bounding_box())['height'] >= 44)
+    if await pk.count():
+        async with pg.expect_file_chooser() as fc: await pk.click()
+        check('Android: gallery button does not force the camera', await pg.evaluate(cap) is None)
+        await (await fc.value).set_files(form); await pg.wait_for_timeout(300)
+        check('Android: gallery button hidden while scanning', await pg.locator('dialog .scan-card').count() == 1 and not await pk.is_visible())
+        await pg.wait_for_timeout(1200)
+        check('Android: gallery photo fills the form', await pg.input_value('[name=name]') == 'Test Person')
+    check('no JS errors (scan on Android)', not pg.errors, pg.errors[:2])
+    await ctx.close()
     # slow scan code: Cancel must still work at once; the status line is announced
     ctx, pg = await new_page(b, mobile=True)
     async def slow_ai(route):
