@@ -543,25 +543,25 @@ const SCAN_BTN=`<button type="button" class="btn scan-btn" data-act="scan"><svg 
 const ANDROID=/Android/.test(navigator.userAgent);
 const SCAN_PICK=ANDROID?'<button type="button" class="btn scan-btn scan-pick" data-act="scan-pick">Choose from gallery</button>':'';
 // Scan sounds. Phones only play sound that a tap started, so the Scan tap starts the audio: a soft chirp
-// ticks once a second while the form is read, and the beep plays when it fills. An iPhone on silent stays silent.
+// ticks once a second while the form is read, and two rising notes play with the tick. An iPhone on silent stays silent.
 let audio=null;
 const primeBeep=()=>{try{audio=audio||new AudioContext();audio.resume()}catch(e){}};
-function tone(freq,type,vol,len){
+function tone(freq,type,vol,len,wait=0){
   if(!audio)return;
-  const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime;
+  const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+wait;
   o.type=type;o.frequency.value=freq;
   g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+0.008);g.gain.exponentialRampToValueAtTime(0.0001,t+len);
   o.connect(g).connect(audio.destination);o.start(t);o.stop(t+len+0.01);
 }
-const beep=()=>tone(1800,'square',0.12,0.12),chirp=()=>tone(2400,'sine',0.04,0.04);
+const success=()=>{tone(1200,'sine',0.14,0.14,0.2);tone(1800,'sine',0.14,0.3,0.34)},chirp=()=>tone(2400,'sine',0.04,0.04);
 // The scan code, App Check and reCAPTCHA start loading on the Scan tap, while the camera is open.
-let scanMod=null,scanCtl=null;
+let scanMod=null,scanCtl=null,scanCam=false;
 const warmScan=()=>scanMod=scanMod||import('./scan.js').then(s=>{s.warm(fbApp,ENV.scan);return s}).catch(e=>{scanMod=null;throw e});
 // The picker sits in the page (inside the open dialog, so it is not inert) until a photo is chosen or the
 // picker is closed: iPhone Safari can drop an off-page file input while the owner browses the photo library.
 let pick=null;
 function startScan(camera){
-  primeBeep();warmScan().catch(()=>{});
+  scanCam=camera;primeBeep();warmScan().catch(()=>{});
   if(pick)pick.remove();
   const inp=pick=document.createElement('input');inp.type='file';inp.accept='image/*';inp.hidden=true;if(camera)inp.setAttribute('capture','environment');
   const done=()=>{inp.remove();if(pick===inp)pick=null};
@@ -571,45 +571,56 @@ function startScan(camera){
 }
 const secs=ms=>(ms/1000).toFixed(1)+' s',clock=ms=>{const s=Math.floor(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 async function runScan(file){
-  const form=dlg.querySelector('form'),b=form&&form.querySelector('[data-act=scan]');if(!b||scanCtl)return;
+  const form=dlg.querySelector('form');if(!form||!form.querySelector('[data-act=scan]')||scanCtl)return;
   if(!navigator.onLine){toast('Scanning needs internet.');return}   // before loading the scan code, which needs the network too
   const url=URL.createObjectURL(file),ctl=scanCtl=new AbortController(),t0=performance.now(),times={};
-  // while the model reads: the photo with a scanner line, a seconds counter and Cancel; a chirp each second
-  const card=document.createElement('div');card.className='scan-card';
-  card.innerHTML=`<span class="scan-photo"><img src="${url}" alt=""><i class="scan-line"></i></span>
-    <span class="scan-text" aria-hidden="true"><b>Reading the form…</b><span class="scan-time">0:00</span></span>
-    <span class="sr" role="status"></span>
-    <button type="button" class="btn sm" data-act="scan-cancel">Cancel scan</button>`;
-  b.hidden=true;b.after(card);card.querySelector('button').focus();     // the Scan button had focus; keep it in the card
+  // Full screen over the form: the photo with a scanner line while the model reads, then a tick, or the reason it failed.
+  const view=document.createElement('dialog');view.className='scan-view';view.setAttribute('aria-label','Scan a paper form');
+  view.innerHTML=`<div class="scan-stage"><span class="scan-photo"><img src="${url}" alt=""><i class="scan-line"></i></span>
+      <svg class="scan-tick" viewBox="0 0 96 96" aria-hidden="true"><circle cx="48" cy="48" r="44" pathLength="1"/><path d="M29 49.5l13 13 25-27" pathLength="1"/></svg></div>
+    <div class="scan-foot"><b class="scan-title" aria-hidden="true">Reading the form…</b><span class="scan-sub scan-time" aria-hidden="true">0:00</span>
+      <span class="sr" role="status"></span>
+      <div class="scan-acts"><button type="button" class="btn" data-act="scan-cancel">Cancel scan</button></div></div>`;
+  const q=sel=>view.querySelector(sel),say=t=>{q('[role=status]').textContent=t};
+  document.body.append(view);view.showModal();q('button').focus();
   // screen readers announce a status area when its text changes, not when it arrives already filled
-  setTimeout(()=>{card.querySelector('[role=status]').textContent='Reading the form…'},100);
-  chirp();const iv=setInterval(()=>{chirp();card.querySelector('.scan-time').textContent=clock(performance.now()-t0)},1000);
-  // Cancel (or closing the form) puts the Scan button back at once, even while the scan code is still loading
+  setTimeout(()=>{if(!view.classList.contains('done')&&!view.classList.contains('failed'))say('Reading the form…')},100);
+  chirp();const iv=setInterval(()=>{chirp();q('.scan-time').textContent=clock(performance.now()-t0)},1000);
+  // Cancel, Escape and the back button all land here, at once, even while the scan code is still loading
   let ended=false;
-  const end=()=>{if(ended)return;ended=true;clearInterval(iv);URL.revokeObjectURL(url);if(scanCtl===ctl)scanCtl=null;
-    const hadFocus=card.contains(document.activeElement);card.remove();b.hidden=false;if(hadFocus&&b.isConnected)b.focus()};
-  ctl.signal.addEventListener('abort',end);
+  const end=()=>{if(ended)return;ended=true;clearInterval(iv);if(scanCtl===ctl)scanCtl=null;
+    view.close();view.remove();URL.revokeObjectURL(url);dlg.querySelector('[data-act=scan]')?.focus({preventScroll:true})};
+  ctl.signal.addEventListener('abort',end);view.addEventListener('close',()=>ctl.abort());
+  const show=(state,title,sub)=>{clearInterval(iv);view.classList.add(state);q('.scan-title').textContent=title;
+    const el=q('.scan-sub');el.classList.remove('scan-time');el.textContent=sub;say(`${title} ${state==='done'?sub:''}`)};
   try{
     const scan=await warmScan();times.setup=performance.now()-t0;
     const got=pickScan(await scan.readForm(fbApp,ENV.scan,file,{signal:ctl.signal,times}));
     if(ctl.signal.aborted)return;                                  // cancelled after the reply was already on its way
-    if(!Object.keys(got).length)throw Object.assign(new Error(),{userMsg:'No details found. Try a clearer photo.'});
-    if(!dlg.open||dlg.querySelector('form')!==form)return;       // the owner closed the form meanwhile
+    const n=Object.keys(got).length;
+    if(!n)throw Object.assign(new Error(),{userMsg:'No details found. Try a clearer photo.'});
+    if(!dlg.open||dlg.querySelector('form')!==form)return end();   // the form underneath is gone
+    const took=performance.now()-t0;
+    // the form is filled behind the tick, so it is ready the moment the scan screen goes
     const typed=Object.fromEntries([...new FormData(form)].filter(([k,v])=>v!==''));     // termsPaper too: a ticked box stays ticked
     if(got.phone)got.phone=fmtPhone(got.phone);
     memberForm(null,{...typed,...got},new Set(Object.keys(got)));
-    beep();
+    show('done','Scan complete',`${plural(n,'detail')} found`);success();
+    await new Promise(r=>{setTimeout(r,1200);ctl.signal.addEventListener('abort',r)});
+    end();
     // TEST shows where the time went, to tune the scan; PROD keeps the short message
-    if(ENV.name==='test')toast(`Check the details, then tap Add. Took ${secs(performance.now()-t0)}: setup ${secs(times.setup)}, photo ${secs(times.photo)}, model ${times.tries.map(secs).join(' + ')} (${times.note})`,8000);
+    if(ENV.name==='test')toast(`Check the details, then tap Add. Took ${secs(took)}: setup ${secs(times.setup)}, photo ${secs(times.photo)}, model ${times.tries.map(secs).join(' + ')} (${times.note})`,8000);
     else toast('Check the details, then tap Add');
   }catch(e){
-    if(e.cancelled||ctl.signal.aborted)return;                    // Cancel scan, or the form was closed
+    if(e.cancelled||ctl.signal.aborted)return;                    // Cancel scan
     if(!e.userMsg)console.error(e);
     const msg=e.userMsg||'Couldn’t read the form. Try a clearer photo.',why=e.cause||e;
     // TEST adds the real error, so a failing scan on a phone can be diagnosed without a console
-    const took=times.tries&&times.tries.length?` model ${times.tries.map(secs).join(' + ')} (${times.note}).`:'';
-    if(ENV.name==='test')toast(`${msg}${took} Error: ${String(why&&why.message||why).slice(0,200)}`,10000);else toast(msg);
-  }finally{end()}
+    const tries=times.tries&&times.tries.length?`model ${times.tries.map(secs).join(' + ')} (${times.note}). `:'';
+    show('failed',msg,ENV.name==='test'?`${tries}Error: ${String(why&&why.message||why).slice(0,200)}`:'');
+    q('.scan-acts').innerHTML='<button type="button" class="btn" data-act="scan-cancel">Type it instead</button><button type="button" class="btn primary" data-act="scan-retry">'+(ANDROID&&!scanCam?'Choose another':'Retake')+'</button>';
+    q('[data-act=scan-retry]').focus();
+  }
 }
 
 // m: member to edit (none = new). prefill: values to put in the form (a scan). scanned: keys the scan filled.
@@ -782,6 +793,7 @@ const ACT={
   'scan':()=>startScan(ANDROID),
   'scan-pick':()=>startScan(false),
   'scan-cancel':()=>scanCtl&&scanCtl.abort(),
+  'scan-retry':()=>{if(scanCtl)scanCtl.abort();startScan(scanCam)},
   'scan-new':()=>{memberForm();startScan(ANDROID)},
   'member-edit':id=>memberForm(memberById(id)),
   'facts-more':()=>{const l=document.querySelector('.facts .clamp');l.classList.remove('clamp');l.nextElementSibling.remove()},
