@@ -104,21 +104,7 @@ details.more[open] summary::after{transform:rotate(-135deg)}
 .field.scanned input,.field.scanned select,.field.scanned textarea{border-color:var(--up)}
 #mf-dupe{color:var(--up);margin:4px 0 8px}#mf-dupe:empty{margin:0}
 .scan-btn{width:100%;justify-content:center;gap:10px;min-height:52px;margin:0 0 14px;border-style:dashed}
-.scan-btn[hidden],.scan-card~.scan-pick{display:none}
 .scan-btn+.scan-pick{margin-top:-6px;min-height:44px;border-style:solid}
-.scan-card{--ph:84px;display:grid;grid-template-columns:64px minmax(0,1fr) auto;align-items:center;column-gap:14px;row-gap:10px;padding:12px;margin:0 0 14px;background:var(--raise);border:1px solid var(--line);border-radius:14px;transition:opacity .18s cubic-bezier(.23,1,.32,1),transform .18s cubic-bezier(.23,1,.32,1)}
-@starting-style{.scan-card{opacity:0;transform:scale(.98)}}
-.scan-photo{position:relative;width:64px;height:var(--ph);border-radius:10px;overflow:hidden;background:var(--card)}
-.scan-photo img{display:block;width:100%;height:100%;object-fit:cover;opacity:.85}
-.scan-line{position:absolute;left:0;right:0;top:0;height:2px;background:var(--accent);box-shadow:0 0 8px 2px color-mix(in srgb,var(--accent) 60%,transparent);animation:scan-sweep 1s cubic-bezier(.65,0,.35,1) infinite alternate}
-@keyframes scan-sweep{to{transform:translateY(calc(var(--ph) - 2px))}}
-.scan-text{display:grid;gap:2px}
-.scan-text b{font-size:16px}
-.scan-time{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
-.scan-card .btn{min-height:44px}
-@media (max-width:480px){.scan-card{grid-template-columns:64px minmax(0,1fr)}.scan-photo{grid-row:span 2}.scan-card .btn{grid-column:2;justify-self:start}}
-@media (prefers-reduced-motion:reduce){.scan-line{animation:none;top:calc(var(--ph)/2 - 1px)}.scan-card{animation:scan-pulse 1.2s ease-in-out infinite alternate}}
-@keyframes scan-pulse{to{opacity:.7}}
 .empty .scan-btn{width:auto;margin:0}
 .pname{font-family:var(--font-display);font-size:24px;font-weight:700;margin:0;overflow-wrap:break-word;min-width:0}
 dialog{border:1px solid var(--line);border-radius:18px;padding:0;width:min(480px,calc(100vw - 32px));background:var(--card);color:var(--ink);box-shadow:0 20px 60px color-mix(in srgb,var(--shadow) 60%,transparent)}
@@ -173,6 +159,33 @@ input[type=date],input[type=month]{-webkit-appearance:none;appearance:none;displ
 .bar>.field{min-width:0}
 ::-webkit-date-and-time-value{text-align:left}
 dialog{max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain}
+/* Scan screen: the photo, whole, with the line moving over it. Text and buttons keep their place below in every state. */
+.scan-view{inset:0;width:100%;max-width:none;height:100dvh;max-height:none;margin:0;border:0;border-radius:0;background:var(--bg);box-shadow:none;overflow:hidden}
+.scan-view[open]{display:grid;grid-template-rows:minmax(0,1fr) auto;animation:dlg-fade .2s var(--ease-out)}
+.scan-stage{container-type:size;display:grid;place-items:center;margin:max(16px,env(safe-area-inset-top)) 16px 0}
+.scan-stage>*{grid-area:1/1}
+.scan-photo{position:relative;display:block;overflow:hidden;border-radius:12px}
+.scan-photo img{display:block;max-width:100cqw;max-height:100cqh;transition:opacity .25s var(--ease-out)}
+.scan-line{position:absolute;inset:0;animation:scan-sweep 2s cubic-bezier(.65,0,.35,1) infinite alternate}
+.scan-line::before{content:"";position:absolute;inset:-1px 0 auto;height:3px;background:var(--accent);box-shadow:0 0 18px 5px color-mix(in srgb,var(--accent) 60%,transparent)}
+@keyframes scan-sweep{to{transform:translateY(100%)}}
+.scan-tick{display:none;position:relative;width:112px;height:112px;fill:none;stroke:var(--ok);stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+.scan-tick circle{fill:var(--ok-bg)}
+.scan-tick *{stroke-dasharray:1;stroke-dashoffset:1;animation:tick-draw .34s var(--ease-out) forwards}
+.scan-tick path{animation-duration:.26s;animation-delay:.28s}
+@keyframes tick-draw{to{stroke-dashoffset:0}}
+.scan-foot{display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px;min-height:156px;padding:16px 16px max(20px,env(safe-area-inset-bottom))}
+.scan-title{font:700 22px/1.25 var(--font-display);max-width:24em;text-wrap:balance}
+.scan-sub{color:var(--muted);font-size:15px;max-width:34em;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.scan-acts{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:auto;padding-top:12px}
+.scan-acts .btn{min-height:48px}
+.done .scan-photo img,.failed .scan-photo img{opacity:.35}
+.done .scan-line,.failed .scan-line{display:none}
+.done .scan-tick{display:block}
+.done .scan-acts{visibility:hidden}
+@media (prefers-reduced-motion:reduce){.scan-line{animation:none;transform:translateY(50%)}.scan-photo img{animation:scan-pulse 1.2s ease-in-out infinite alternate}
+  .done .scan-photo img,.failed .scan-photo img{animation:none}.scan-tick *{animation:none;stroke-dashoffset:0}}
+@keyframes scan-pulse{to{opacity:.7}}
 @media (max-width:640px){
   header{padding:10px 16px;padding-top:max(10px,env(safe-area-inset-top))}header img{width:34px;height:34px}header h1{font-size:19px}
   nav{position:fixed;top:auto;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));padding:6px;border-radius:32px;overflow:visible;touch-action:none;
