@@ -105,6 +105,7 @@ details.more[open] summary::after{transform:rotate(-135deg)}
 #mf-dupe{color:var(--up);margin:4px 0 8px}#mf-dupe:empty{margin:0}
 .scan-btn{width:100%;justify-content:center;gap:10px;min-height:52px;margin:0 0 14px;border-style:dashed}
 .scan-btn+.scan-pick{margin-top:-6px;min-height:44px;border-style:solid}
+.scan-note{margin:-8px 0 0;color:var(--muted);font-size:14px;outline:none}
 .empty .scan-btn{width:auto;margin:0}
 .pname{font-family:var(--font-display);font-size:24px;font-weight:700;margin:0;overflow-wrap:break-word;min-width:0}
 dialog{border:1px solid var(--line);border-radius:18px;padding:0;width:min(480px,calc(100vw - 32px));background:var(--card);color:var(--ink);box-shadow:0 20px 60px color-mix(in srgb,var(--shadow) 60%,transparent)}
@@ -273,10 +274,10 @@ body.unsplash header{animation:hdr-in .35s var(--ease-out)}
 }
 </style>
 </head>
-<body>
+<body class="splashing">
 <a class="skip" href="#main">Skip to content</a>
 <header><img src="icon-192.png" alt="" width="40" height="40"><div><h1><span id="brand">KRATOS</span><span id="envtag"></span></h1><small>Members &amp; renewals</small></div></header>
-<nav aria-label="Main">
+<nav aria-label="Main" hidden>
   <button data-act="tab" data-id="collect"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a5 5 0 0 0 0-10"/></svg><span>To collect</span></button>
   <button data-act="tab" data-id="members"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 20v-2a4 4 0 0 0-3-3.9M16 2.1a4 4 0 0 1 0 7.8"/></svg><span>Members</span></button>
   <button class="navqr" data-act="join-qr" aria-label="Join QR code"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 15h2v2h-2zM19 15h2M15 19v2M19 19h2v2M6 6h0M18 6h0M6 18h0"/></svg><span>Join QR</span></button>
