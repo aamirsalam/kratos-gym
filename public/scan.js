@@ -79,11 +79,16 @@ export async function readForm(app, cfg, file, { signal, times = {} } = {}) {
       try { return await Promise.race([stopped, model(app, cfg).generateContent([PROMPT, { inlineData: { mimeType: 'image/jpeg', data } }], { signal: stop.signal })]); }
       finally { times.tries.push(performance.now() - t1); }
     };
-    let r;
-    try { r = await ask(); } catch (e) {
-      if (!thinking || !/thinking level/i.test(String(e && e.message))) throw e;
-      thinking = false; gm = null; times.note = `${level} refused, retried without thinking`;
-      r = await ask();                                             // this model refuses the level: ask once more without one
+    // Ask again, once for each reason: reCAPTCHA can fail on the first scan and work a moment later, and a
+    // model may refuse the thinking level.
+    let r, recheck = true;
+    while (!r) {
+      try { r = await ask(); } catch (e) {
+        const m = String(e && e.message);
+        if (recheck && /recaptcha-error/.test(m)) { recheck = false; times.note += ', reCAPTCHA retried'; }
+        else if (thinking && /thinking level/i.test(m)) { thinking = false; gm = null; times.note = `${level} refused, retried without thinking`; }
+        else throw e;
+      }
     }
     text = r.response.text();
     times.model = performance.now() - t;
