@@ -1,7 +1,7 @@
 // Stand-in for Firebase AI Logic, used only by tests/e2e.py. The reply comes from localStorage 'fake-scan':
 // a JSON string is returned as the model's answer; 'fail' throws; '429' throws a quota error.
 // 'fake-scan-delay' (ms) makes the reply slow; aborting opts.signal rejects like the real SDK.
-// 'fake-appcheck': 'hang' never answers and ignores opts.signal, 'error' throws, like the real SDK while it
+// 'fake-appcheck': 'hang' never answers and ignores opts.signal, 'error' throws, 'once' throws the first time only, like the real SDK while it
 // waits for the App Check token (it only looks at the signal once it has the token).
 // 'fake-no-thinking': a model built with a thinking level fails with the real API's 400.
 export class GoogleAIBackend{}
@@ -14,7 +14,8 @@ export function getGenerativeModel(ai,cfg){window.__aiModel=cfg;window.__aiModel
   window.__aiImage=parts.find(p=>p&&p.inlineData)?.inlineData;window.__aiReqOpts=opts;
   const ac=localStorage.getItem('fake-appcheck');
   if(ac==='hang')await new Promise(()=>{});
-  if(ac==='error')throw new Error('AppCheck: ReCAPTCHA error. (appCheck/recaptcha-error).');
+  if(ac==='once')localStorage.removeItem('fake-appcheck');
+  if(ac==='error'||ac==='once')throw new Error('AppCheck: ReCAPTCHA error. (appCheck/recaptcha-error).');
   const ms=+localStorage.getItem('fake-scan-delay')||0;
   if(ms)await new Promise((ok,no)=>{const t=setTimeout(ok,ms);opts.signal?.addEventListener('abort',()=>{clearTimeout(t);window.__aiAborted=true;no(new DOMException('Aborted','AbortError'))})});
   const r=localStorage.getItem('fake-scan');
