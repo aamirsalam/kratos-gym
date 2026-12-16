@@ -458,13 +458,13 @@ function navBadge(id,n,say){
 }
 // Durlin's mark beside "Powered by" (null hides it).
 const DURLIN_MARK='durlin.svg';
+// The page starts with body.splashing (index.html), so the header never shows before the splash.
 // Leaving the splash: the header fades in instead of popping.
 function endSplash(done){
   const b=document.body,was=b.classList.contains('splashing');
   b.classList.toggle('splashing',!done);
   if(done&&was)b.classList.add('unsplash');
 }
-document.body.classList.add('splashing');
 function render(){
   const ready=phase==='ready';
   document.querySelector('nav').hidden=!ready;
@@ -542,8 +542,8 @@ const SCAN_BTN=`<button type="button" class="btn scan-btn" data-act="scan"><svg 
 // iPhone's own menu has both.
 const ANDROID=/Android/.test(navigator.userAgent);
 const SCAN_PICK=ANDROID?'<button type="button" class="btn scan-btn scan-pick" data-act="scan-pick">Choose from gallery</button>':'';
-// Scan sounds. Phones only play sound that a tap started, so the Scan tap starts the audio: a soft chirp
-// ticks once a second while the form is read, and two rising notes play with the tick. An iPhone on silent stays silent.
+// Scan sounds. Phones only play sound that a tap started, so the Scan tap starts the audio: harp notes run up
+// and down with the scanner line while the form is read, and a rising roll plays with the tick. An iPhone on silent stays silent.
 let audio=null;
 const primeBeep=()=>{try{audio=audio||new AudioContext();audio.resume()}catch(e){}};
 function tone(freq,type,vol,len,wait=0){
@@ -553,7 +553,10 @@ function tone(freq,type,vol,len,wait=0){
   g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+0.008);g.gain.exponentialRampToValueAtTime(0.0001,t+len);
   o.connect(g).connect(audio.destination);o.start(t);o.stop(t+len+0.01);
 }
-const success=()=>{tone(1200,'sine',0.14,0.14,0.2);tone(1800,'sine',0.14,0.3,0.34)},chirp=()=>tone(2400,'sine',0.04,0.04);
+// a plucked string: the note, plus a quiet octave above that fades sooner
+const pluck=(f,vol,wait=0)=>{tone(f,'triangle',vol,1.1,wait);tone(2*f,'sine',vol/4,0.5,wait)};
+const HARP=[523,659,784,880,1047,1319,1568,1760],NOTE_MS=250;       // 8 notes = one 2 s pass of .scan-line
+const harp=i=>pluck(HARP[i%16<8?i%16:15-i%16],0.06),success=()=>[784,1047,1319,1568,2093].forEach((f,i)=>pluck(f,0.08,0.2+i*0.07));
 // The scan code, App Check and reCAPTCHA start loading on the Scan tap, while the camera is open.
 let scanMod=null,scanCtl=null,scanCam=false;
 const warmScan=()=>scanMod=scanMod||import('./scan.js').then(s=>{s.warm(fbApp,ENV.scan);return s}).catch(e=>{scanMod=null;throw e});
@@ -585,11 +588,11 @@ async function runScan(file){
   document.body.append(view);view.showModal();q('button').focus();
   // screen readers announce a status area when its text changes, not when it arrives already filled
   setTimeout(()=>{if(!view.classList.contains('done')&&!view.classList.contains('failed'))say('Reading the form…')},100);
-  chirp();const iv=setInterval(()=>{chirp();q('.scan-time').textContent=clock(performance.now()-t0)},1000);
+  let i=0;harp(i);const iv=setInterval(()=>{harp(++i);q('.scan-time').textContent=clock(performance.now()-t0)},NOTE_MS);
   // Cancel, Escape and the back button all land here, at once, even while the scan code is still loading
   let ended=false;
   const end=()=>{if(ended)return;ended=true;clearInterval(iv);if(scanCtl===ctl)scanCtl=null;
-    view.close();view.remove();URL.revokeObjectURL(url);dlg.querySelector('[data-act=scan]')?.focus({preventScroll:true})};
+    view.close();view.remove();URL.revokeObjectURL(url);(dlg.querySelector('.scan-note')||dlg.querySelector('[data-act=scan]'))?.focus({preventScroll:true})};
   ctl.signal.addEventListener('abort',end);view.addEventListener('close',()=>ctl.abort());
   const show=(state,title,sub)=>{clearInterval(iv);view.classList.add(state);q('.scan-title').textContent=title;
     const el=q('.scan-sub');el.classList.remove('scan-time');el.textContent=sub;say(`${title} ${state==='done'?sub:''}`)};
@@ -604,13 +607,12 @@ async function runScan(file){
     // the form is filled behind the tick, so it is ready the moment the scan screen goes
     const typed=Object.fromEntries([...new FormData(form)].filter(([k,v])=>v!==''));     // termsPaper too: a ticked box stays ticked
     if(got.phone)got.phone=fmtPhone(got.phone);
-    memberForm(null,{...typed,...got},new Set(Object.keys(got)));
+    // TEST shows where the time went, to tune the scan; PROD keeps the short line
+    memberForm(null,{...typed,...got},new Set(Object.keys(got)),'Check these against the paper form, then tap Add.'
+      +(ENV.name==='test'?` Took ${secs(took)}: setup ${secs(times.setup)}, photo ${secs(times.photo)}, model ${times.tries.map(secs).join(' + ')} (${times.note})`:''));
     show('done','Scan complete',`${plural(n,'detail')} found`);success();
     await new Promise(r=>{setTimeout(r,1200);ctl.signal.addEventListener('abort',r)});
     end();
-    // TEST shows where the time went, to tune the scan; PROD keeps the short message
-    if(ENV.name==='test')toast(`Check the details, then tap Add. Took ${secs(took)}: setup ${secs(times.setup)}, photo ${secs(times.photo)}, model ${times.tries.map(secs).join(' + ')} (${times.note})`,8000);
-    else toast('Check the details, then tap Add');
   }catch(e){
     if(e.cancelled||ctl.signal.aborted)return;                    // Cancel scan
     if(!e.userMsg)console.error(e);
@@ -623,8 +625,8 @@ async function runScan(file){
   }
 }
 
-// m: member to edit (none = new). prefill: values to put in the form (a scan). scanned: keys the scan filled.
-function memberForm(m,prefill={},scanned=new Set()){
+// m: member to edit (none = new). prefill: values to put in the form (a scan). scanned: keys the scan filled. note: line shown above them.
+function memberForm(m,prefill={},scanned=new Set(),note=''){
   const isNew=!m; m=m||{name:'',phone:'',joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true,admissionNo:nextAdmissionNo()};
   const v={...m,...prefill},val=k=>esc(v[k]??'');
   const canSetPaid=isNew||!hasPlanPayment(m.id);
@@ -635,7 +637,7 @@ function memberForm(m,prefill={},scanned=new Set()){
   const terms=m.termsHow==='online'?`<p class="hint">Terms accepted online, ${fmtDate(m.termsAt)}.</p>`
     :`<label class="tickl"><input type="checkbox" class="tick" name="termsPaper"${m.termsHow==='paper'||v.termsPaper?' checked':''}><span>Signed paper terms</span></label>`;
   openDlg(`<h2>${isNew?'Add member':'Edit member'}</h2>
-    ${isNew&&scanOn()?SCAN_BTN+SCAN_PICK:''}
+    ${isNew&&scanOn()?SCAN_BTN+SCAN_PICK:''}${note?`<p class="scan-note" tabindex="-1">${esc(note)}</p>`:''}
     ${fl('name','Name',`<input name="name" required maxlength="100" value="${val('name')}" autocomplete="off">`)}
     ${fl('phone','Phone, for WhatsApp reminders',`<input name="phone" type="tel" inputmode="tel" maxlength="20" value="${val('phone')}" placeholder="98765 43210">`)}
     <label class="field"><span>Plan</span><select name="planId">${planOptions(v.planId)}</select></label>
