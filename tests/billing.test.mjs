@@ -203,3 +203,13 @@ test('marketing queue keeps list order, drops unknown ids and people without a v
   assert.deepEqual(marketingQueue(list, ['d', 'x', 'b', 'a', 'c']), ['a', 'd']);
   assert.deepEqual(marketingQueue(list, []), []);
 });
+
+test('monthly plan: the joining fee is charged on the first month only', () => {
+  const m = { id: 'mj', paidUntil: null }, all = [];
+  for (const d of ['2026-01-01', '2026-01-31', '2026-03-02']) {
+    const recs = pay(m, MONTHLY, all, d);
+    all.push(...recs); m.paidUntil = recs[recs.length - 1].coverEnd;
+  }
+  assert.deepEqual(all.map(p => p.kind), ['join', 'plan', 'plan', 'plan']);
+  assert.equal(all.reduce((t, p) => t + p.amount, 0), 1000 + 3 * 1000);
+});

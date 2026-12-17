@@ -29,7 +29,7 @@ a{color:var(--accent-text);font-weight:600}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--font-body);-webkit-tap-highlight-color:transparent}
 :focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
 header{background:var(--bg);color:var(--ink);padding:12px max(20px,calc((100% - 1000px)/2 + 16px));display:flex;align-items:center;gap:12px;border-bottom:3px solid var(--accent)}
-header img{width:40px;height:40px;border-radius:10px}
+header img{width:56px;height:56px;border-radius:14px}
 header h1{font-family:var(--font-display);font-size:24px;margin:0;font-weight:700;letter-spacing:.12em;line-height:1.1}
 header small{color:var(--muted);font-size:13px}
 nav{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);display:flex;overflow-x:auto;padding-inline:max(0px,calc((100% - 1000px)/2))}
@@ -188,7 +188,7 @@ dialog{max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain}
   .done .scan-photo img,.failed .scan-photo img{animation:none}.scan-tick *{animation:none;stroke-dashoffset:0}}
 @keyframes scan-pulse{to{opacity:.7}}
 @media (max-width:640px){
-  header{padding:10px 16px;padding-top:max(10px,env(safe-area-inset-top))}header img{width:34px;height:34px}header h1{font-size:19px}
+  header{padding:10px 16px;padding-top:max(10px,env(safe-area-inset-top))}header img{width:48px;height:48px}header h1{font-size:19px}
   nav{position:fixed;top:auto;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));padding:6px;border-radius:32px;overflow:visible;touch-action:none;
     border:1px solid color-mix(in srgb,var(--line) 80%,transparent);
     background:color-mix(in srgb,var(--card) 78%,transparent);
@@ -242,7 +242,7 @@ details.adv summary::-webkit-details-marker{display:none}
 body.unsplash header{animation:hdr-in .35s var(--ease-out)}
 @keyframes hdr-in{from{opacity:0}}
 .splash{position:fixed;inset:0;display:grid;place-items:center;background:var(--bg);z-index:5}
-.splash-logo{width:112px;height:112px;opacity:0;animation:splash-in .5s var(--ease-out) .15s forwards}
+.splash-logo{width:168px;height:168px;opacity:0;animation:splash-in .5s var(--ease-out) .15s forwards}
 @keyframes splash-in{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
 .splash-by{position:absolute;left:0;right:0;bottom:max(28px,calc(env(safe-area-inset-bottom) + 16px));margin:0;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;color:var(--muted);opacity:0;animation:splash-in .5s var(--ease-out) .3s forwards}
 .splash-by b{color:var(--ink);font-size:13px;font-weight:600;letter-spacing:.02em}
@@ -284,7 +284,7 @@ body.unsplash header{animation:hdr-in .35s var(--ease-out)}
 </head>
 <body class="splashing">
 <a class="skip" href="#main">Skip to content</a>
-<header><img src="icon-192.png" alt="" width="40" height="40"><div><h1><span id="brand">KRATOS</span><span id="envtag"></span></h1><small>Members &amp; renewals</small></div></header>
+<header><img src="icon-192.png" alt="" width="56" height="56"><div><h1><span id="brand">KRATOS</span><span id="envtag"></span></h1><small>Members &amp; renewals</small></div></header>
 <nav aria-label="Main" hidden>
   <button data-act="tab" data-id="collect"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a5 5 0 0 0 0-10"/></svg><span>To collect</span></button>
   <button data-act="tab" data-id="members"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 20v-2a4 4 0 0 0-3-3.9M16 2.1a4 4 0 0 1 0 7.8"/></svg><span>Members</span></button>

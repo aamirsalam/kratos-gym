@@ -494,7 +494,7 @@ function gate(){
   if(phase==='denied')return card('No access',`<b>${esc(user&&user.email||'This account')}</b> doesn't have access.`,'<button class="btn primary" data-act="signout">Use a different account</button>');
   if(phase==='loading'&&!navigator.onLine)return card("You're offline",'Connect once to load your data. After that it works offline.');
   // Starting and loading: just the logo, nothing to read.
-  return `<div class="splash" role="status"><img class="splash-logo" src="logo.svg" alt="" width="112" height="112"><span class="sr">Loading your data…</span>
+  return `<div class="splash" role="status"><img class="splash-logo" src="logo.svg" alt="" width="168" height="168"><span class="sr">Loading your data…</span>
     <p class="splash-by"><span>Powered by</span>${DURLIN_MARK?`<img src="${DURLIN_MARK}" alt="" width="18" height="18">`:''}<b>Durlin</b></p></div>`;
 }
 function navBadge(id,n,say){

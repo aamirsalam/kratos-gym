@@ -89,6 +89,8 @@ async def core(b):
     meta = await pg.evaluate("document.querySelector('meta[name=theme-color]').content")
     check('theme accent applied to meta theme-color', meta.lower() == TEST_ACCENT.lower(), meta)
     check('logo text from theme', (await pg.inner_text('#brand')) == 'KRATOS')
+    hw = await pg.evaluate("document.querySelector('header img').getBoundingClientRect().width")
+    check('header logo is large enough to read', hw >= 52, hw)
     await pg.click('text=Sign in with Google'); await pg.wait_for_timeout(400)
     check('empty account -> add first member', await pg.locator('text=Add your first member').count() == 1)
     check('no attendance or batch screens', await pg.locator('nav button').count() == 5
@@ -313,6 +315,8 @@ async def resilience(b):
     sp = await pg.evaluate("(()=>{const s=document.querySelector('.splash');if(!s)return null;const by=s.querySelector('.splash-by');return [getComputedStyle(document.querySelector('header')).display,!!s.querySelector('img.splash-logo'),by&&by.innerText.replace(/\\s+/g,' ').trim(),!!document.querySelector('.gate')]})()")
     dm = await pg.evaluate("(()=>{const i=document.querySelector('.splash-by img');return i&&[i.complete&&i.naturalWidth>0,i.getBoundingClientRect().width]})()")
     check('splash shows the Durlin mark at 18px', dm is not None and dm[0] and 16 <= dm[1] <= 18, dm)
+    sw_ = await pg.evaluate("(()=>{const i=document.querySelector('.splash-logo');return i&&i.getBoundingClientRect().width})()")
+    check('splash logo is large', sw_ is not None and sw_ >= 150, sw_)
     check('loading shows a logo splash with Powered by Durlin, no header or card', sp is not None and sp[0] == 'none' and sp[1] and sp[2] == 'Powered by Durlin' and not sp[3], sp)
     check('offline + empty cache: no fake empty app', await pg.locator('text=Add your first member').count() == 0 and await pg.locator('text=Loading your data').count() == 1)
     await ctx.set_offline(True); await pg.wait_for_timeout(200)
@@ -543,6 +547,9 @@ async def checkin(b):
           and isinstance(v[f'{today}_9876543210']['at'], (int, float)), v)
     txt = await pg.inner_text('main')
     check('done screen shows the last 4 digits, not the whole number', '3210' in txt and '98765' not in txt, txt)
+    cheer = await pg.evaluate("(()=>{const c=document.querySelector('.done .cheer');return c&&c.textContent})()")
+    check('done screen ends with a short line for the workout', cheer in ('Have a strong session.', 'You showed up. The hard part is done.',
+          'One more day in the book.', 'Train well, and drink water between sets.'), cheer)
     await pg.goto(URL + 'checkin.html?k=' + CKEY); await pg.wait_for_timeout(300)
     check('the phone remembers the number', await pg.input_value('#c-phone') == '9876543210')
     await pg.click('form button'); await pg.wait_for_timeout(300)
