@@ -13,10 +13,15 @@ export function initializeFirestore(){return {}}
 export const persistentLocalCache=()=>({}),persistentMultipleTabManager=()=>({});
 export function doc(db,...s){return{type:'doc',path:s.join('/')}}
 export function collection(db,...s){return{type:'col',path:s.join('/')}}
+// Only what the app uses: where(field,'>=',value) on a time field.
+export const where=(field,op,value)=>({field,op,value});
+export function query(ref,...filters){return{...ref,filters}}
+const ms=v=>v instanceof Date?v.getTime():v&&typeof v.toMillis==='function'?v.toMillis():typeof v==='string'?Date.parse(v):v;
+const stamp=d=>Object.fromEntries(Object.entries(d).map(([k,v])=>[k,v&&v.__serverTimestamp?Date.now():v]));
 function snapFor(ref,fromCache){const st=fromCache&&localStorage.getItem('fake-offline')&&localStorage.getItem('fake-empty-cache')?{}:store();
   if(ref.type==='doc'){const d=st[ref.path];return{exists:()=>!!d,data:()=>rev(structuredClone(d)),metadata:{fromCache,hasPendingWrites:false}}}
   const pre=ref.path+'/';
-  const docs=Object.keys(st).filter(p=>p.startsWith(pre)&&!p.slice(pre.length).includes('/')).sort().map(p=>({id:p.slice(pre.length),data:()=>rev(structuredClone(st[p]))}));
+  const docs=Object.keys(st).filter(p=>p.startsWith(pre)&&!p.slice(pre.length).includes('/')).filter(p=>(ref.filters||[]).every(f=>ms(st[p][f.field])>=ms(f.value))).sort().map(p=>({id:p.slice(pre.length),data:()=>rev(structuredClone(st[p]))}));
   return{docs,metadata:{fromCache,hasPendingWrites:false}}}
 export function onSnapshot(ref,opts,next,err){
   if(localStorage.getItem('fake-deny')){setTimeout(()=>err({code:'permission-denied'}),20);return()=>{}}
@@ -27,7 +32,7 @@ export function onSnapshot(ref,opts,next,err){
   return()=>listeners.delete(l)}
 function notify(){listeners.forEach(l=>l.next(snapFor(l.ref,false)))}
 export function writeBatch(){const ops=[];return{set(r,d){ops.push(['s',r.path,d])},delete(r){ops.push(['d',r.path])},
-  commit(){const st=store();ops.forEach(([t,p,d])=>{window.__ops++;if(t==='s')st[p]=structuredClone(d);else delete st[p]});persist();setTimeout(notify,0);return Promise.resolve()}}}
+  commit(){const st=store();ops.forEach(([t,p,d])=>{window.__ops++;if(t==='s')st[p]=structuredClone(stamp(d));else delete st[p]});persist();setTimeout(notify,0);return Promise.resolve()}}}
 export async function terminate(){}
 export async function clearIndexedDbPersistence(){}
 export async function waitForPendingWrites(){}
@@ -40,6 +45,11 @@ export async function setDoc(ref,data){
     const s=st[ref.path.split('/joinRequests/')[0]]||{};
     if(!s.joinKey||data.key!==s.joinKey)throw Object.assign(new Error('Missing or insufficient permissions.'),{code:'permission-denied'});
   }
-  window.__ops++;st[ref.path]=structuredClone(data);persist();setTimeout(notify,0);
+  // check-in page: the current check-in key, and one visit per number per day (an existing id is an update, which the rules refuse)
+  if(/\/visits\/[^/]+$/.test(ref.path)){
+    const s=st[ref.path.split('/visits/')[0]]||{};
+    if(!s.checkinKey||data.key!==s.checkinKey||st[ref.path])throw Object.assign(new Error('Missing or insufficient permissions.'),{code:'permission-denied'});
+  }
+  window.__ops++;st[ref.path]=structuredClone(stamp(data));persist();setTimeout(notify,0);
 }
 export async function getDoc(ref){return snapFor(ref,false)}
