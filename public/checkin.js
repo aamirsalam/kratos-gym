@@ -1,0 +1,74 @@
+// Public check-in page (checkin.html?k=<checkinKey>), opened from the QR code at the gym door. No sign-in:
+// it only adds today's visit for a mobile number, which firestore.rules accept with the current check-in key.
+// It never reads member data, so it cannot show names; the owner matches numbers to members in the app.
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
+import {initializeFirestore,doc,getDoc,setDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
+import {visitId,phone10,dayOf,keyHash} from './visits.js';
+
+const STUDIO='kratos',SAVED='kratos-checkin-phone';
+const ENV=window.KRATOS_ENV||null;
+const main=document.getElementById('main');
+const key=new URLSearchParams(location.search).get('k')||'';
+const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
+const time=()=>el('time',{textContent:new Date().toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'})});
+
+function screen(title,...text){
+  main.querySelector('form,.done')?.remove();
+  main.append(el('div',{className:'done',role:'status'},el('h1',{textContent:title}),...text));
+}
+const oldCode=()=>screen('Scan the code at the door',el('p',{textContent:'This link has expired. Scan the QR code at the gym door to check in.'}));
+const last4=n=>el('b',{textContent:'••••'+n.slice(-4)});
+
+async function start(){
+  if(!ENV||!ENV.firebase||!ENV.firebase.apiKey||ENV.firebase.apiKey.startsWith('REPLACE'))
+    return screen('Not set up yet',el('p',{textContent:'Sign the book at the desk today.'}));
+  if(!/^[A-Za-z0-9]{24}$/.test(key))return oldCode();
+  const db=initializeFirestore(initializeApp(ENV.firebase),{});
+  // The gym publishes a hash of the current key, so an old printed code is caught before anyone types,
+  // and a refused write with a current key can only mean "already in today". null: couldn't check.
+  let current=null;
+  try{
+    const snap=await Promise.race([getDoc(doc(db,'studios',STUDIO,'public','checkin')),new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),5000))]);
+    current=snap.exists()&&snap.data().keyHash===await keyHash(key);
+  }catch(e){}
+  if(current===false)return oldCode();
+
+  const err=el('p',{className:'err',id:'c-err',role:'alert'});err.hidden=true;
+  const phone=el('input',{type:'tel',id:'c-phone',maxLength:20,autocomplete:'tel',inputMode:'tel',required:true,value:localStorage.getItem(SAVED)||''});
+  const btn=el('button',{type:'submit',textContent:"I'm here"});
+  const label=el('label',{className:'field'},el('span',{textContent:'Mobile number'}),phone);
+  const form=el('form',{noValidate:true},
+    el('h1',{textContent:'Check in'}),
+    el('p',{textContent:'This phone remembers your number for next time.'}),
+    label,err,btn);
+  main.append(form);
+  if(!phone.value)phone.focus();
+
+  const fail=(text,bad)=>{err.textContent=text;err.hidden=false;btn.disabled=false;btn.textContent="I'm here";
+    if(bad){phone.setAttribute('aria-invalid','true');phone.setAttribute('aria-describedby','c-err');phone.focus()}
+    else{phone.removeAttribute('aria-invalid');phone.removeAttribute('aria-describedby')}};
+
+  form.addEventListener('submit',async e=>{
+    e.preventDefault();
+    if(btn.disabled)return;
+    const n=phone10(phone.value);
+    if(!n)return fail('Enter your 10-digit mobile number.',true);
+    if(!navigator.onLine)return fail('No internet. Connect and try again.');
+    err.hidden=true;btn.disabled=true;btn.textContent='Checking in…';
+    try{
+      const write=setDoc(doc(db,'studios',STUDIO,'visits',visitId(dayOf(Date.now()),n)),{phone:n,at:serverTimestamp(),how:'qr',key});
+      await Promise.race([write,new Promise((_,r)=>setTimeout(()=>r({code:'timeout'}),15000))]);
+      localStorage.setItem(SAVED,n);
+      screen("You're in",el('p',{},'Checked in with ',last4(n),'.'),time());
+    }catch(x){
+      if(x&&x.code==='permission-denied'){
+        if(current===null)return fail('Couldn’t check you in. Scan the code at the door again.');
+        localStorage.setItem(SAVED,n);
+        main.querySelector('form')?.remove();
+        screen('Already in today',el('p',{},'You checked in today with ',last4(n),'.'));
+        main.querySelector('.done').classList.add('again');
+      }else fail('No internet. Connect and try again.');
+    }
+  });
+}
+start();
