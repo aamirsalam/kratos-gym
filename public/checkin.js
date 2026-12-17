@@ -12,6 +12,10 @@ const key=new URLSearchParams(location.search).get('k')||'';
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
 const time=()=>el('time',{textContent:new Date().toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'})});
 
+// one short line under a successful check-in; it changes daily so regulars don't read the same one every visit
+const CHEERS=['Have a strong session.','You showed up. The hard part is done.','One more day in the book.','Train well, and drink water between sets.'];
+const cheer=()=>el('p',{className:'cheer',textContent:CHEERS[Math.floor(Date.now()/864e5)%CHEERS.length]});
+
 // ok: green heading for a successful check-in; other screens keep a plain heading
 function screen(title,ok,...text){
   main.querySelector('form,.done')?.remove();
@@ -60,7 +64,7 @@ async function start(){
       const write=setDoc(doc(db,'studios',STUDIO,'visits',visitId(dayOf(Date.now()),n)),{phone:n,at:serverTimestamp(),how:'qr',key});
       await Promise.race([write,new Promise((_,r)=>setTimeout(()=>r({code:'timeout'}),15000))]);
       localStorage.setItem(SAVED,n);
-      screen("You're in",true,el('p',{},'Checked in with ',last4(n),'.'),time());
+      screen("You're in",true,el('p',{},'Checked in with ',last4(n),'.'),time(),cheer());
     }catch(x){
       if(x&&x.code==='permission-denied'){
         if(current===null)return fail('Couldn’t check you in. Scan the code at the door again.');
