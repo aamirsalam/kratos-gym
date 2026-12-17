@@ -591,7 +591,7 @@ async def checkinapp(b):
     await pg.click('[data-act=mark-in]'); await pg.wait_for_timeout(300)
     d = (await fs(pg)).get(f'studios/kratos/visits/{today}_9000000002')
     check('Mark in saves a desk visit for today', d and d['how'] == 'desk' and d['phone'] == '9000000002' and 'key' not in d
-          and await pg.locator('[data-act=mark-in]').count() == 0 and 'by desk' in (await pg.inner_text('#visits')).lower(), d)
+          and await pg.locator('[data-act=mark-in]').count() == 0 and 'at the desk' in (await pg.inner_text('#visits')).lower(), d)
     await pg.click('text=Back to members'); await pg.wait_for_timeout(100)
     await pg.locator('[data-act=open-member]', has_text='No Phone Nia').click(); await pg.wait_for_timeout(150)
     check('no Mark in for a member without a number', await pg.locator('[data-act=mark-in]').count() == 0 and await pg.locator('#visits').count() == 1)

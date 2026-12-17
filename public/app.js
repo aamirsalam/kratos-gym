@@ -276,7 +276,7 @@ function viewEnquiries(){
 const refreshEnqBar=()=>{const b=document.getElementById('enq-bar');if(b)b.outerHTML=enqBar();const l=document.getElementById('enq-live');if(l)l.textContent=ui.enqSel.size+' selected'};
 const QR={
   join:{key:'joinKey',page:'join.html',title:'Join QR code',hint:'Requests appear in To collect.',print:['Join Kratos Gym','Scan with your phone camera and send your name and number.']},
-  checkin:{key:'checkinKey',page:'checkin.html',title:'Check-in QR code',hint:'Put it at the door. Members scan it each time they come in.',print:['Check in','Scan with your phone camera each time you come in.']}};
+  checkin:{key:'checkinKey',page:'checkin.html',title:'Check-in QR code',hint:'Put it at the door. Members scan it each visit.',print:['Check in','Scan with your phone camera each time you come in.']}};
 let qrKind='join';
 const qrUrl=()=>new URL(QR[qrKind].page+'?k='+encodeURIComponent(state[QR[qrKind].key]||''),location.href).href;
 function qrDialog(kind=qrKind){
@@ -319,17 +319,17 @@ const dayLabel=ms=>{const d=dayOf(ms);return d===today?'Today':d===addDays(today
 function inTodayRow(){
   if(!state.checkinKey&&!visits.length)return '';
   const n=todayVisits(visits,state.members,today).length;
-  return `<button class="item compact intoday" data-act="in-today"><span class="grow"><b>In today: ${n}</b><small>${n?'See who checked in':'No one has checked in yet'}</small></span><span class="chev" aria-hidden="true">›</span></button>`;
+  return `<button class="item compact intoday" data-act="in-today"><span class="grow"><b>In today: ${n}</b>${n?'':'<small>No one yet</small>'}</span><span class="chev" aria-hidden="true">›</span></button>`;
 }
 function inTodayDlg(){
   const list=todayVisits(visits,state.members,today);
   openDlg(`<h2>In today</h2>
-    ${list.length?`<p class="hint">${plural(list.length,'person','people')}, latest first.</p><ul class="vlist">${list.map(v=>`<li><time class="vt">${timeOf(v.at)}</time><span class="grow"><b>${v.member?esc(v.member.name):'Not a member'}</b>${v.member?'':`<small>${esc(fmtPhone(v.phone))}</small>`}${v.how==='desk'?'<small>By desk</small>':''}</span>${v.member&&v.member.active?statusChip(v.member):''}</li>`).join('')}</ul>`:'<p class="hint">No one has checked in yet today.</p>'}`,()=>false,true);
+    ${list.length?`<p class="hint">${plural(list.length,'person','people')}</p><ul class="vlist">${list.map(v=>`<li><time class="vt">${timeOf(v.at)}</time><span class="grow"><b>${v.member?esc(v.member.name):'Not a member'}</b>${v.member?'':`<small>${esc(fmtPhone(v.phone))}</small>`}${v.how==='desk'?'<small>At the desk</small>':''}</span>${v.member&&v.member.active?statusChip(v.member):''}</li>`).join('')}</ul>`:'<p class="hint">No one yet today.</p>'}`,()=>false,true);
 }
 function visitsCard(m){
   const n=phone10(m.phone), list=memberVisits(visits,m), inToday=list.some(v=>dayOf(v.at)===today);
-  const act=!n?'':inToday?'<span class="chip ok">In today</span>':`<button class="btn sm" data-act="mark-in" data-id="${esc(m.id)}">Mark in</button>`;
-  const body=!n?'<p class="hint">Add a mobile number to track visits.</p>':list.length?`<ul class="vlist">${list.map(v=>`<li><span class="grow"><b>${dayLabel(v.at)}</b></span><time class="vt">${timeOf(v.at)}${v.how==='desk'?', by desk':''}</time></li>`).join('')}</ul>`:'<p class="hint">No visits in the last 30 days.</p>';
+  const act=!n?'':inToday?'<span class="chip ok">In today</span>':`<button class="btn sm" data-act="mark-in" data-id="${esc(m.id)}">Check in</button>`;
+  const body=!n?'<p class="hint">Add a mobile number to track visits.</p>':list.length?`<ul class="vlist">${list.map(v=>`<li><span class="grow"><b>${dayLabel(v.at)}</b></span><time class="vt">${timeOf(v.at)}${v.how==='desk'?', at the desk':''}</time></li>`).join('')}</ul>`:'<p class="hint">No visits in the last 30 days.</p>';
   return `<div class="card" id="visits"><div class="rowline card-head"><h2>Visits</h2>${act}</div>${body}</div>`;
 }
 
@@ -425,7 +425,7 @@ function viewSettings(){
     <p class="warn" id="mkt-warn"${state.marketingTemplate.includes('{name}')?' hidden':''}>This message has no <code>{name}</code>, so it won't greet people by name.</p>
     <p class="hint">Keep <code>{name}</code>. It fills in automatically. Send it from the Enquiries page. <button class="link u" data-act="reset-mkt">Reset</button></p></div></div>
   <button class="item" data-act="join-qr" style="margin-bottom:12px"><span class="grow"><b>Join QR code</b><small>New members scan it to send their details</small></span><span class="chev" aria-hidden="true">›</span></button>
-  <button class="item" data-act="checkin-qr" style="margin-bottom:12px"><span class="grow"><b>Check-in QR code</b><small>Members scan it at the door each time they come in</small></span><span class="chev" aria-hidden="true">›</span></button>
+  <button class="item" data-act="checkin-qr" style="margin-bottom:12px"><span class="grow"><b>Check-in QR code</b><small>Members scan it at the door each visit</small></span><span class="chev" aria-hidden="true">›</span></button>
   <button class="item compact reports-row" style="margin-bottom:16px" data-act="tab" data-id="reports"><span class="grow"><b>Reports &amp; income</b><small>Income by month, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
   <div class="card"><h2>Backup</h2><p class="hint">Your data is safe in your account and on all your devices. A backup file is an extra copy, so download one now and then.</p>
     <div class="rowline"><button class="btn" data-act="backup">Download backup</button><span class="hint" style="margin:0">Last: ${lb?fmtDate(lb):'never'}</span></div></div>
@@ -866,11 +866,11 @@ const ACT={
   'join-qr':()=>qrDialog('join'),
   'checkin-qr':()=>qrDialog('checkin'),
   'in-today':()=>inTodayDlg(),
-  // The desk marks in a member who has no phone with them. Same record as the check-in page, how:'desk'.
+  // The desk checks in a member who has no phone with them. Same record as the check-in page, how:'desk'.
   'mark-in':id=>{const m=memberById(id),n=phone10(m&&m.phone);if(!n||!db)return;const vid=visitId(today,n);
     const b=writeBatch(db);b.set(doc(db,...BASE,'visits',vid),{phone:n,at:serverTimestamp(),how:'desk'});
-    b.commit().catch(e=>{console.error(e);visits=visits.filter(v=>v.id!==vid||v.at);toast(e.code==='permission-denied'?'Already marked in today':'Couldn’t mark in. Try again.');render()});
-    if(!visits.some(v=>v.id===vid))visits.push({id:vid,phone:n,at:Date.now(),how:'desk'});render();toast(m.name+' marked in')},
+    b.commit().catch(e=>{console.error(e);visits=visits.filter(v=>v.id!==vid||v.at);toast(e.code==='permission-denied'?'Already checked in today':'Couldn’t check in. Try again.');render()});
+    if(!visits.some(v=>v.id===vid))visits.push({id:vid,phone:n,at:Date.now(),how:'desk'});render();toast(m.name+' checked in')},
   'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state[QR[qrKind].key]=randomKey(24);save();qrDialog();toast('New code made')},
   'qr-copy':()=>{const url=qrUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const p=document.getElementById('qr-link');if(p)getSelection().selectAllChildren(p);toast('Copy the selected link')})},
   'qr-print':()=>{const url=qrUrl(),pq=document.getElementById('print-qr'),[t,p]=QR[qrKind].print;

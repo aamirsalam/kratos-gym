@@ -17,7 +17,7 @@ function screen(title,ok,...text){
   main.querySelector('form,.done')?.remove();
   main.append(el('div',{className:ok?'done ok':'done',role:'status'},el('h1',{textContent:title}),...text));
 }
-const oldCode=()=>screen('Scan the code at the door',false,el('p',{textContent:'This link has expired. Scan the QR code at the gym door to check in.'}));
+const oldCode=()=>screen('Scan the code at the door',false,el('p',{textContent:'This link is out of date.'}));
 const last4=n=>el('b',{textContent:'••••'+n.slice(-4)});
 
 async function start(){
@@ -54,7 +54,7 @@ async function start(){
     if(btn.disabled)return;
     const n=phone10(phone.value);
     if(!n)return fail('Enter your 10-digit mobile number.',true);
-    if(!navigator.onLine)return fail('No internet. Connect and try again.');
+    if(!navigator.onLine)return fail('No internet. Try again.');
     err.hidden=true;btn.disabled=true;btn.textContent='Checking in…';
     try{
       const write=setDoc(doc(db,'studios',STUDIO,'visits',visitId(dayOf(Date.now()),n)),{phone:n,at:serverTimestamp(),how:'qr',key});
@@ -65,8 +65,8 @@ async function start(){
       if(x&&x.code==='permission-denied'){
         if(current===null)return fail('Couldn’t check you in. Scan the code at the door again.');
         localStorage.setItem(SAVED,n);
-        screen('Already in today',false,el('p',{},'You checked in today with ',last4(n),'.'));
-      }else fail('No internet. Connect and try again.');
+        screen('Already checked in',false,el('p',{},'You checked in today with ',last4(n),'.'));
+      }else fail('No internet. Try again.');
     }
   });
 }
