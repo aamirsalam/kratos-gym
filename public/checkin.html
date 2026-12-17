@@ -6,7 +6,7 @@
 <title>Check in · Kratos Gym</title>
 <meta name="theme-color" content="#121212">
 <meta name="robots" content="noindex">
-<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="icon" href="logo-small.svg" type="image/svg+xml">
 <style>
 :root{color-scheme:dark;--bg:#121212;--card:#1e1e1e;--raise:#262626;--ink:#f2f2f2;--muted:#a8a8a8;--line:#333;
   --accent:#D7263D;--accent-text:#FF6B7D;--accent-ink:#fff;--ok:#5fd394;--due:#ff8a7a;
@@ -17,9 +17,10 @@ html,body{overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--font-body);-webkit-tap-highlight-color:transparent}
 main{max-width:440px;margin:0 auto;padding:28px 18px calc(28px + env(safe-area-inset-bottom))}
 :focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
-.brand{display:flex;align-items:center;gap:12px;margin-bottom:22px}
-.brand img{width:48px;height:48px;border-radius:12px}
-.brand b{font:700 22px/1 var(--font-display);letter-spacing:.06em}
+/* the helmet leads the page: members see it at the door before they type anything */
+.hero{display:flex;flex-direction:column;align-items:center;gap:6px;margin:0 0 24px}
+.hero img{width:104px;height:104px}
+.hero b{font:700 20px/1 var(--font-display);letter-spacing:.14em}
 h1{font:700 30px/1.15 var(--font-display);margin:0 0 6px;text-wrap:balance}
 p{margin:0 0 18px;color:var(--muted)}
 label.field{display:block;margin:0 0 14px}
@@ -43,7 +44,7 @@ button[disabled]{opacity:.6;cursor:progress}
 </head>
 <body>
 <main id="main">
-<div class="brand"><img src="logo.svg" alt="" width="48" height="48"><b>KRATOS GYM</b></div>
+<div class="hero"><img src="logo.svg" alt="" width="104" height="104"><b>KRATOS GYM</b></div>
 <noscript><p>Turn on JavaScript to check in, or sign the book at the desk.</p></noscript>
 </main>
 <script src="config.js"></script>
