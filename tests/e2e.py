@@ -516,6 +516,10 @@ async def checkin(b):
     check('an old check-in code shows a message and no form', await pg.locator('form').count() == 0
           and 'scan' in (await pg.inner_text('main')).lower())
     await pg.goto(URL + 'checkin.html?k=' + CKEY); await pg.wait_for_timeout(300)
+    hero = await pg.evaluate("(()=>{const i=document.querySelector('.hero img');return i&&[i.getBoundingClientRect().width,i.getAttribute('alt')]})()")
+    check('check-in page leads with a large helmet mark', hero is not None and hero[0] >= 88 and hero[1] == '', hero)
+    logo = (await (await pg.request.get(URL + 'logo.svg')).text())
+    check('logo is the Kratos helmet with a title', '<title>Kratos Gym</title>' in logo and 'circle' not in logo)
     check('check-in page has one field and one button', await pg.locator('form input:not(.trap input)').count() == 1
           and await pg.locator('form button').count() == 1 and await pg.locator('#c-phone[type=tel]').count() == 1)
     size = await pg.evaluate("parseFloat(getComputedStyle(document.getElementById('c-phone')).fontSize)")
