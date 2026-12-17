@@ -17,7 +17,8 @@ export function collection(db,...s){return{type:'col',path:s.join('/')}}
 export const where=(field,op,value)=>({field,op,value});
 export function query(ref,...filters){return{...ref,filters}}
 const ms=v=>v instanceof Date?v.getTime():v&&typeof v.toMillis==='function'?v.toMillis():typeof v==='string'?Date.parse(v):v;
-const stamp=d=>Object.fromEntries(Object.entries(d).map(([k,v])=>[k,v&&v.__serverTimestamp?Date.now():v]));
+// fake-pending-ts: server times stay unknown, like a write made offline (a query on that field leaves the doc out)
+const stamp=d=>Object.fromEntries(Object.entries(d).map(([k,v])=>[k,v&&v.__serverTimestamp?(localStorage.getItem('fake-pending-ts')?null:Date.now()):v]));
 function snapFor(ref,fromCache){const st=fromCache&&localStorage.getItem('fake-offline')&&localStorage.getItem('fake-empty-cache')?{}:store();
   if(ref.type==='doc'){const d=st[ref.path];return{exists:()=>!!d,data:()=>rev(structuredClone(d)),metadata:{fromCache,hasPendingWrites:false}}}
   const pre=ref.path+'/';

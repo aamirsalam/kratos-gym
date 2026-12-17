@@ -42,6 +42,20 @@ matches a current member shows "Same phone as …".
 The join page reads plan names and prices from `studios/kratos/public/plans`, the only public document.
 The app rewrites it whenever plans change. If it can't load, the page still works with "Not sure yet".
 
+## Check-in QR code (members mark themselves in)
+
+Settings → **Check-in QR code** shows a second QR code, with its own link, Copy, Print and **Make a new code**.
+Put it at the door. A member scans it, types their mobile number once (the phone remembers it) and taps
+**I'm here**. That saves one visit for that number for the day: `studios/kratos/visits/<day>_<10 digits>`.
+The page never reads member data, so it shows only the last 4 digits, never a name. A second check-in the same
+day says "Already checked in". An old code says to scan the code at the door: the app publishes a SHA-256
+hash of the current key in `public/checkin`, so the page can tell without seeing the key.
+
+To collect shows **In today: N**, which opens today's list with the time, the name (or "Not a member" and the
+number) and the plan status. Each member page lists their visits from the last 30 days and has a **Check in**
+button for the desk. The app loads only the last 30 days of visits; older ones stay in Firestore. Visits and
+the check-in key are not in backup files.
+
 ## Admission details
 
 Add member and Edit member have an **Admission details** group with the fields from the paper admission

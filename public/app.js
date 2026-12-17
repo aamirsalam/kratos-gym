@@ -60,6 +60,9 @@ let synced={}, sigs={}, loaded={}, server={}, serverSynced=false, unsub=[], pend
 let joinReqs=[]; const handledReqs=new Set();
 // Check-ins of the last 30 days (see visits.js). Also kept apart from `state`: never backed up, never re-saved.
 let visits=[];
+// Desk check-ins not yet confirmed by the server. A pending server time leaves them out of the query,
+// so they are kept here until the listener returns them.
+const deskPending=new Map();
 const clean=o=>JSON.parse(JSON.stringify(o));
 const sortKeys=v=>Array.isArray(v)?v.map(sortKeys):(v&&typeof v==='object')?Object.keys(v).sort().reduce((o,k)=>(o[k]=sortKeys(v[k]),o),{}):v;
 const stable=o=>JSON.stringify(sortKeys(o));
@@ -158,6 +161,7 @@ function subscribe(keep){
   // Last 30 days only, so the reads stay small as the visits pile up.
   unsub.push(onSnapshot(query(collection(db,...BASE,'visits'),where('at','>=',new Date(Date.now()-30*864e5))),opts,snap=>{
     visits=snap.docs.map(x=>{const d=x.data({serverTimestamps:'estimate'})||{};return {id:x.id,phone:String(d.phone||'').slice(0,10),at:atMs(d.at),how:d.how==='desk'?'desk':'qr'}}).filter(v=>Number.isFinite(v.at));
+    deskPending.forEach((v,id)=>{if(visits.some(x=>x.id===id))deskPending.delete(id);else visits.push(v)});
     if(phase==='ready')softRender();
   },e=>{if(e.code==='permission-denied'){visits=[];return}onErr(e)}));
 }
@@ -869,8 +873,8 @@ const ACT={
   // The desk checks in a member who has no phone with them. Same record as the check-in page, how:'desk'.
   'mark-in':id=>{const m=memberById(id),n=phone10(m&&m.phone);if(!n||!db)return;const vid=visitId(today,n);
     const b=writeBatch(db);b.set(doc(db,...BASE,'visits',vid),{phone:n,at:serverTimestamp(),how:'desk'});
-    b.commit().catch(e=>{console.error(e);visits=visits.filter(v=>v.id!==vid||v.at);toast(e.code==='permission-denied'?'Already checked in today':'Couldn’t check in. Try again.');render()});
-    if(!visits.some(v=>v.id===vid))visits.push({id:vid,phone:n,at:Date.now(),how:'desk'});render();toast(m.name+' checked in')},
+    b.commit().catch(e=>{console.error(e);deskPending.delete(vid);visits=visits.filter(v=>v.id!==vid);toast(e.code==='permission-denied'?'Already checked in today':'Couldn’t check in. Try again.');render()});
+    const v={id:vid,phone:n,at:Date.now(),how:'desk'};deskPending.set(vid,v);if(!visits.some(x=>x.id===vid))visits.push(v);render();toast(m.name+' checked in')},
   'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state[QR[qrKind].key]=randomKey(24);save();qrDialog();toast('New code made')},
   'qr-copy':()=>{const url=qrUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const p=document.getElementById('qr-link');if(p)getSelection().selectAllChildren(p);toast('Copy the selected link')})},
   'qr-print':()=>{const url=qrUrl(),pq=document.getElementById('print-qr'),[t,p]=QR[qrKind].print;
