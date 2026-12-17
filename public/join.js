@@ -69,7 +69,7 @@ function start(){
   const done=n=>{
     form.remove();
     const t=new Date().toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
-    main.append(el('div',{className:'done',role:'status'},el('h1',{textContent:'Request sent'}),
+    main.append(el('div',{className:'done ok',role:'status'},el('h1',{textContent:'Request sent'}),
       el('p',{textContent:`Thanks, ${n}. Show this screen at the desk.`}),el('time',{textContent:t})));
   };
 

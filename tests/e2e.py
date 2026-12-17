@@ -479,9 +479,14 @@ async def join(b):
     await pg.fill('#j-phone', '98765 11111'); await pg.select_option('#j-plan', 'half')
     await pg.click('text=Send request'); await pg.wait_for_timeout(300)
     r = list(reqs(await fs(pg)).values())
+    okc = await pg.evaluate("getComputedStyle(document.querySelector('.done h1')).color")
+    check('join success heading is green', okc == 'rgb(95, 211, 148)', okc)
     check('join page submits a request with the plan', await pg.locator('text=Show this screen at the desk').count() == 1 and len(r) == 1
           and sorted(r[0]) == ['age', 'createdAt', 'gender', 'guardianName', 'guardianPhone', 'health', 'key', 'name', 'phone', 'planId', 'terms']
           and r[0]['name'] == 'Meera Iyer' and r[0]['planId'] == 'half' and r[0]['age'] == 27 and r[0]['guardianPhone'] == '9876522222' and r[0]['terms'] == 1, r)
+    await pg.goto(URL + 'join.html?k=bad'); await pg.wait_for_timeout(300)
+    wc = await pg.evaluate("getComputedStyle(document.querySelector('.done h1')).color")
+    check('join warning heading is not the success green', wc != 'rgb(95, 211, 148)', wc)
     await pg.goto(URL + 'join.html?k=' + 'X' * 24); await pg.wait_for_timeout(300)
     await pg.fill('#j-name', 'Old Code'); await pg.fill('#j-phone', '98765 22222'); await pg.check('#j-terms')
     await pg.click('text=Send request'); await pg.wait_for_timeout(300)
@@ -519,6 +524,9 @@ async def checkin(b):
     hero = await pg.evaluate("(()=>{const i=document.querySelector('.hero img');return i&&[i.getBoundingClientRect().width,i.getAttribute('alt')]})()")
     check('check-in page leads with a large helmet mark', hero is not None and hero[0] >= 88 and hero[1] == '', hero)
     logo = (await (await pg.request.get(URL + 'logo.svg')).text())
+    small = (await (await pg.request.get(URL + 'logo-small.svg')).text())
+    favs = await pg.evaluate("document.querySelector('link[rel=icon]').getAttribute('href')")
+    check('small-size helmet exists and is the favicon', '<title>Kratos Gym</title>' in small and favs == 'logo-small.svg', favs)
     check('logo is the Kratos helmet with a title', '<title>Kratos Gym</title>' in logo and 'circle' not in logo)
     check('check-in page has one field and one button', await pg.locator('form input:not(.trap input)').count() == 1
           and await pg.locator('form button').count() == 1 and await pg.locator('#c-phone[type=tel]').count() == 1)

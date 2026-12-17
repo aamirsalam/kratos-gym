@@ -75,7 +75,6 @@ test('manifest icons exist, include a maskable 512, and the app uses the logo', 
   for (const i of m.icons) assert.ok(readFileSync('public/' + i.src).length > 500, i.src);
   assert.ok(m.icons.some(i => i.purpose === 'maskable' && i.sizes === '512x512'), 'maskable 512');
   assert.ok(m.icons.every(i => i.purpose !== 'any maskable'), 'any and maskable are separate files');
-  const svg = read('public/logo.svg');
-  assert.match(svg, /#D7263D/i);
-  assert.match(read('public/index.html'), /rel="icon" href="logo\.svg"/);
+  for (const f of ['public/logo.svg', 'public/logo-small.svg']) assert.match(read(f), /<title>Kratos Gym<\/title>/, f);
+  assert.match(read('public/index.html'), /rel="icon" href="logo-small\.svg"/);
 });
