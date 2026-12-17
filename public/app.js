@@ -1,10 +1,11 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
 import {PROFILE,cleanProfile,normPhone,pickScan,TERMS_VERSION} from './fields.js';
+import {visitId,phone10,dayOf,atMs,todayVisits,memberVisits,keyHash} from './visits.js';
 import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,query,where,serverTimestamp,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
 window.__booted=true;
 const ENV=window.KRATOS_ENV||null;
 const IS_PROD=!ENV||ENV.name==='prod';
@@ -31,7 +32,7 @@ const addMonth=(m,n)=>{const d=parse(m+'-01');d.setMonth(d.getMonth()+n);return 
 const initials=n=>n.trim().split(/\s+/).map(w=>(w.match(/[\p{L}\p{N}]/u)||[''])[0]).filter(Boolean).slice(0,2).join('').toUpperCase();
 const byName=(a,b)=>a.name.localeCompare(b.name);
 const plural=(n,w,pl=w+'s')=>n+' '+(n===1?w:pl);
-const fresh=()=>({version:4,members:[],payments:[],enquiries:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,marketingTemplate:DEFAULT_MKT,joinKey:null});
+const fresh=()=>({version:4,members:[],payments:[],enquiries:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,marketingTemplate:DEFAULT_MKT,joinKey:null,checkinKey:null});
 
 let state=fresh(), tab='collect';
 let today=ymd(new Date()), thisMonth=today.slice(0,7);
@@ -39,7 +40,9 @@ const ui={month:thisMonth,search:'',status:'all',showArchived:false,lastMode:'UP
 
 /* ---------- cloud data layer (Firebase Auth + Firestore) ----------
    Data lives in Firestore under studios/kratos:
-     studios/kratos                 -> settings (plans, waTemplate, receiptTemplate, marketingTemplate, lastBackup, joinKey)
+     studios/kratos                 -> settings (plans, waTemplate, receiptTemplate, marketingTemplate, lastBackup, joinKey, checkinKey)
+     studios/kratos/public/checkin  -> {keyHash}, SHA-256 of checkinKey, so the check-in page can spot an old code
+     studios/kratos/visits/{day_phone} -> {phone, at, how:'qr'|'desk', key?}, one per number per day, from the check-in page or the desk
      studios/kratos/public/plans    -> {plans:[{id,name,price,days}]}, readable by anyone, for the join page
      studios/kratos/joinRequests/{id} -> {name, phone, planId, key, createdAt}, written by the public join page
      studios/kratos/enquiries/{id}  -> {name, phone, planId, received, lastMessaged, notes}
@@ -55,10 +58,15 @@ const SOURCES=['settings',...COLS];
 let synced={}, sigs={}, loaded={}, server={}, serverSynced=false, unsub=[], pendingRender=false;
 // Join requests from the public join page. Kept apart from `state`: never backed up, never re-saved.
 let joinReqs=[]; const handledReqs=new Set();
+// Check-ins of the last 30 days (see visits.js). Also kept apart from `state`: never backed up, never re-saved.
+let visits=[];
+// Desk check-ins not yet confirmed by the server. A pending server time leaves them out of the query,
+// so they are kept here until the listener returns them.
+const deskPending=new Map();
 const clean=o=>JSON.parse(JSON.stringify(o));
 const sortKeys=v=>Array.isArray(v)?v.map(sortKeys):(v&&typeof v==='object')?Object.keys(v).sort().reduce((o,k)=>(o[k]=sortKeys(v[k]),o),{}):v;
 const stable=o=>JSON.stringify(sortKeys(o));
-const settingsOf=()=>({plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,marketingTemplate:state.marketingTemplate,lastBackup:state.lastBackup,joinKey:state.joinKey});
+const settingsOf=()=>({plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,marketingTemplate:state.marketingTemplate,lastBackup:state.lastBackup,joinKey:state.joinKey,checkinKey:state.checkinKey});
 function toDocs(){
   const byId=a=>new Map(a.map(x=>{const d=clean(x);delete d.id;return [x.id,d]}));
   return {members:byId(state.members),payments:byId(state.payments),enquiries:byId(state.enquiries)};
@@ -76,6 +84,9 @@ function save(extraDeletes=[]){
   // Plan list for the public join page: its own write, so a project still on older rules only loses this.
   const pub={plans:publicPlans(state.plans)}, ps=stable(pub);
   if(synced.pub!==ps){synced.pub=ps;const b=writeBatch(db);b.set(doc(db,...BASE,'public','plans'),pub);b.commit().catch(e=>{console.error(e);synced.pub=null})}
+  // A hash of the check-in key, written when the key is made or replaced (the key itself stays private).
+  const ck=state.checkinKey;
+  if(ck&&synced.ck!==ck){synced.ck=ck;keyHash(ck).then(h=>{const b=writeBatch(db);b.set(doc(db,...BASE,'public','checkin'),{keyHash:h});return b.commit()}).catch(e=>{console.error(e);synced.ck=null})}
   for(let i=0;i<ops.length;i+=400){
     const b=writeBatch(db);
     ops.slice(i,i+400).forEach(o=>o.d?b.set(o.ref,o.d):b.delete(o.ref));
@@ -115,7 +126,7 @@ function scheduleResync(now){
 }
 function subscribe(keep){
   stopSync();
-  if(!keep){synced={settings:null};COLS.forEach(c=>synced[c]=new Map());sigs={};serverSynced=false;state=fresh();joinReqs=[]}
+  if(!keep){synced={settings:null};COLS.forEach(c=>synced[c]=new Map());sigs={};serverSynced=false;state=fresh();joinReqs=[];visits=[]}
   loaded={};server={};
   const onErr=e=>{console.error(e);
     if(e.code==='permission-denied'){phase='denied';stopSync();render();return}
@@ -128,6 +139,8 @@ function subscribe(keep){
       state.plans=Array.isArray(x.plans)&&x.plans.length?x.plans:f.plans;
       state.waTemplate=x.waTemplate||f.waTemplate;state.receiptTemplate=x.receiptTemplate||f.receiptTemplate;state.lastBackup=x.lastBackup??null;state.marketingTemplate=x.marketingTemplate||f.marketingTemplate;
       state.joinKey=typeof x.joinKey==='string'?x.joinKey:null;
+      state.checkinKey=typeof x.checkinKey==='string'?x.checkinKey:null;
+      if(state.checkinKey&&synced.ck===undefined)synced.ck=state.checkinKey;   // already published when it was made
       synced.settings=d?stable(d):null;
     });
   },onErr));
@@ -145,6 +158,12 @@ function subscribe(keep){
       .filter(r=>!handledReqs.has(r.id)).sort((a,b)=>a.at-b.at);
     if(phase==='ready')softRender();
   },e=>{if(e.code==='permission-denied'){joinReqs=[];return}onErr(e)}));
+  // Last 30 days only, so the reads stay small as the visits pile up.
+  unsub.push(onSnapshot(query(collection(db,...BASE,'visits'),where('at','>=',new Date(Date.now()-30*864e5))),opts,snap=>{
+    visits=snap.docs.map(x=>{const d=x.data({serverTimestamps:'estimate'})||{};return {id:x.id,phone:String(d.phone||'').slice(0,10),at:atMs(d.at),how:d.how==='desk'?'desk':'qr'}}).filter(v=>Number.isFinite(v.at));
+    deskPending.forEach((v,id)=>{if(visits.some(x=>x.id===id))deskPending.delete(id);else visits.push(v)});
+    if(phase==='ready')softRender();
+  },e=>{if(e.code==='permission-denied'){visits=[];return}onErr(e)}));
 }
 async function signIn(){
   if(!navigator.onLine){toast('Connect to the internet to sign in');return}
@@ -259,12 +278,17 @@ function viewEnquiries(){
     <span class="actions"><button class="btn sm ghost" data-act="enq-delete" data-id="${esc(e.id)}" aria-label="Delete enquiry from ${esc(e.name||'No name')}">Delete</button><button class="btn primary sm" data-act="enq-member" data-id="${esc(e.id)}" aria-label="Make ${esc(e.name||'No name')} a member">Make member</button></span></div>`).join('')}</div>`;
 }
 const refreshEnqBar=()=>{const b=document.getElementById('enq-bar');if(b)b.outerHTML=enqBar();const l=document.getElementById('enq-live');if(l)l.textContent=ui.enqSel.size+' selected'};
-const joinUrl=()=>new URL('join.html?k='+encodeURIComponent(state.joinKey||''),location.href).href;
-function qrDialog(){
-  if(!state.joinKey){state.joinKey=randomKey(24);save()}
-  const url=joinUrl();
-  openDlg(`<h2>Join QR code</h2>
-    <p class="hint">Requests appear in To collect.</p>
+const QR={
+  join:{key:'joinKey',page:'join.html',title:'Join QR code',hint:'Requests appear in To collect.',print:['Join Kratos Gym','Scan with your phone camera and send your name and number.']},
+  checkin:{key:'checkinKey',page:'checkin.html',title:'Check-in QR code',hint:'Put it at the door. Members scan it each visit.',print:['Check in','Scan with your phone camera each time you come in.']}};
+let qrKind='join';
+const qrUrl=()=>new URL(QR[qrKind].page+'?k='+encodeURIComponent(state[QR[qrKind].key]||''),location.href).href;
+function qrDialog(kind=qrKind){
+  qrKind=kind;const q=QR[kind];
+  if(!state[q.key]){state[q.key]=randomKey(24);save()}
+  const url=qrUrl();
+  openDlg(`<h2>${q.title}</h2>
+    <p class="hint">${q.hint}</p>
     <div class="qr">${qrSvg(url,6)}</div>
     <p class="qr-url" id="qr-link">${esc(url)}</p>
     <div class="qr-acts"><button type="button" class="btn" data-act="qr-copy">Copy link</button><button type="button" class="btn" data-act="qr-print">Print</button></div>
@@ -276,7 +300,7 @@ function viewCollect(){
   const L=collectLists(), dueList=[...L.today,...L.soon,...L.expired], queue=dueList.filter(m=>waNumber(m.phone)), noPhone=dueList.length-queue.length;
   const due=dueList.reduce((t,m)=>t+Number(planOf(m).price||0),0);
   const inc=received(thisMonth).total;
-  let h=backupBanner()+joinRequestsHtml()+`<div class="stats">
+  let h=backupBanner()+joinRequestsHtml()+inTodayRow()+`<div class="stats">
       <div class="stat up"><small>Expires soon</small><b>${L.soon.length}</b></div>
       <div class="stat up"><small>Expires today</small><b>${L.today.length}</b></div>
       <div class="stat due"><small>Expired</small><b>${L.expired.length}</b></div>
@@ -290,6 +314,27 @@ function viewCollect(){
   const sect=(id,t,a)=>a.length?`<h2 class="sect" id="${id}">${t} <span class="n">(${a.length})</span></h2><div class="list">${a.map(row).join('')}</div>`:'';
   return h+sect('l-soon','Expires soon',L.soon)+sect('l-today','Expires today',L.today)+sect('l-expired','Expired',L.expired)+sect('l-new','Not paid yet',L.fresh)
     +`<button class="item compact reports-row" style="margin-top:16px" data-act="tab" data-id="reports"><span class="grow"><b>Reports &amp; income</b><small>Income by month, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>`;
+}
+
+/* ---------- Check-in ---------- */
+const timeOf=ms=>new Date(ms).toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'});
+const dayLabel=ms=>{const d=dayOf(ms);return d===today?'Today':d===addDays(today,-1)?'Yesterday':fmtDay(d)};
+// Shown once check-in is set up (a code exists) or anyone has checked in.
+function inTodayRow(){
+  if(!state.checkinKey&&!visits.length)return '';
+  const n=todayVisits(visits,state.members,today).length;
+  return `<button class="item compact intoday" data-act="in-today"><span class="grow"><b>In today: ${n}</b>${n?'':'<small>No one yet</small>'}</span><span class="chev" aria-hidden="true">›</span></button>`;
+}
+function inTodayDlg(){
+  const list=todayVisits(visits,state.members,today);
+  openDlg(`<h2>In today</h2>
+    ${list.length?`<p class="hint">${plural(list.length,'person','people')}</p><ul class="vlist">${list.map(v=>`<li><time class="vt">${timeOf(v.at)}</time><span class="grow"><b>${v.member?esc(v.member.name):'Not a member'}</b>${v.member?'':`<small>${esc(fmtPhone(v.phone))}</small>`}${v.how==='desk'?'<small>At the desk</small>':''}</span>${v.member&&v.member.active?statusChip(v.member):''}</li>`).join('')}</ul>`:'<p class="hint">No one yet today.</p>'}`,()=>false,true);
+}
+function visitsCard(m){
+  const n=phone10(m.phone), list=memberVisits(visits,m), inToday=list.some(v=>dayOf(v.at)===today);
+  const act=!n?'':inToday?'<span class="chip ok">In today</span>':`<button class="btn sm" data-act="mark-in" data-id="${esc(m.id)}">Check in</button>`;
+  const body=!n?'<p class="hint">Add a mobile number to track visits.</p>':list.length?`<ul class="vlist">${list.map(v=>`<li><span class="grow"><b>${dayLabel(v.at)}</b></span><time class="vt">${timeOf(v.at)}${v.how==='desk'?', at the desk':''}</time></li>`).join('')}</ul>`:'<p class="hint">No visits in the last 30 days.</p>';
+  return `<div class="card" id="visits"><div class="rowline card-head"><h2>Visits</h2>${act}</div>${body}</div>`;
 }
 
 /* ---------- Members ---------- */
@@ -341,7 +386,7 @@ function viewMember(){
       <small>${esc(p.name)}, ${rupee(p.price)} for ${p.days} days</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div>${factsHtml(m)}</div>
     <div class="stats"><div class="stat ${{expired:'due',soon:'up',today:'up',active:'ok',new:''}[statusOf(m.paidUntil,today)]}"><small>Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b><small>${statusText(m)}</small></div></div>
     <div class="row" style="margin-bottom:16px"><button class="btn primary" data-act="pay" data-id="${esc(m.id)}">Take payment</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}</div>
-    <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':'<p class="hint">No payments yet.</p>'}</div>`;
+    <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':'<p class="hint">No payments yet.</p>'}</div>${visitsCard(m)}`;
 }
 
 /* ---------- Reports ---------- */
@@ -384,6 +429,7 @@ function viewSettings(){
     <p class="warn" id="mkt-warn"${state.marketingTemplate.includes('{name}')?' hidden':''}>This message has no <code>{name}</code>, so it won't greet people by name.</p>
     <p class="hint">Keep <code>{name}</code>. It fills in automatically. Send it from the Enquiries page. <button class="link u" data-act="reset-mkt">Reset</button></p></div></div>
   <button class="item" data-act="join-qr" style="margin-bottom:12px"><span class="grow"><b>Join QR code</b><small>New members scan it to send their details</small></span><span class="chev" aria-hidden="true">›</span></button>
+  <button class="item" data-act="checkin-qr" style="margin-bottom:12px"><span class="grow"><b>Check-in QR code</b><small>Members scan it at the door each visit</small></span><span class="chev" aria-hidden="true">›</span></button>
   <button class="item compact reports-row" style="margin-bottom:16px" data-act="tab" data-id="reports"><span class="grow"><b>Reports &amp; income</b><small>Income by month, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
   <div class="card"><h2>Backup</h2><p class="hint">Your data is safe in your account and on all your devices. A backup file is an extra copy, so download one now and then.</p>
     <div class="rowline"><button class="btn" data-act="backup">Download backup</button><span class="hint" style="margin:0">Last: ${lb?fmtDate(lb):'never'}</span></div></div>
@@ -821,11 +867,18 @@ const ACT={
     save();render();toast('Payment removed');
   },
   remind:id=>{const m=memberById(id);if(!waNumber(m.phone)){toast('No valid phone number for '+m.name);return}window.open(waLink(m,fillMsg(m)),'_blank')},
-  'join-qr':()=>qrDialog(),
-  'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state.joinKey=randomKey(24);save();qrDialog();toast('New code made')},
-  'qr-copy':()=>{const url=joinUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const p=document.getElementById('qr-link');if(p)getSelection().selectAllChildren(p);toast('Copy the selected link')})},
-  'qr-print':()=>{const url=joinUrl(),pq=document.getElementById('print-qr');
-    pq.innerHTML=`<img src="logo.svg" alt="" width="96" height="96"><h1>Join Kratos Gym</h1><p>Scan with your phone camera and send your name and number.</p><div class="qr">${qrSvg(url,10)}</div><p class="url">${esc(url)}</p>`;
+  'join-qr':()=>qrDialog('join'),
+  'checkin-qr':()=>qrDialog('checkin'),
+  'in-today':()=>inTodayDlg(),
+  // The desk checks in a member who has no phone with them. Same record as the check-in page, how:'desk'.
+  'mark-in':id=>{const m=memberById(id),n=phone10(m&&m.phone);if(!n||!db)return;const vid=visitId(today,n);
+    const b=writeBatch(db);b.set(doc(db,...BASE,'visits',vid),{phone:n,at:serverTimestamp(),how:'desk'});
+    b.commit().catch(e=>{console.error(e);deskPending.delete(vid);visits=visits.filter(v=>v.id!==vid);toast(e.code==='permission-denied'?'Already checked in today':'Couldn’t check in. Try again.');render()});
+    const v={id:vid,phone:n,at:Date.now(),how:'desk'};deskPending.set(vid,v);if(!visits.some(x=>x.id===vid))visits.push(v);render();toast(m.name+' checked in')},
+  'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state[QR[qrKind].key]=randomKey(24);save();qrDialog();toast('New code made')},
+  'qr-copy':()=>{const url=qrUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const p=document.getElementById('qr-link');if(p)getSelection().selectAllChildren(p);toast('Copy the selected link')})},
+  'qr-print':()=>{const url=qrUrl(),pq=document.getElementById('print-qr'),[t,p]=QR[qrKind].print;
+    pq.innerHTML=`<img src="logo.svg" alt="" width="96" height="96"><h1>${t}</h1><p>${p}</p><div class="qr">${qrSvg(url,10)}</div><p class="url">${esc(url)}</p>`;
     document.body.classList.add('print-qr');addEventListener('afterprint',()=>document.body.classList.remove('print-qr'),{once:true});window.print()},
   'jr-approve':id=>{
     const r=joinReqs.find(x=>x.id===id);if(!r||handledReqs.has(id))return;
@@ -887,7 +940,7 @@ const ACT={
       m.admissionNo,m.address,ph(m.phone2),GENDER_LABEL[m.gender]||'',m.age,m.guardianName,ph(m.guardianPhone),m.experience,m.goal,m.health,terms(m)]));
     download('kratos-members.csv',csv(out),'text/csv');
   },
-  backup:()=>{state.lastBackup=new Date().toISOString();save();const {joinKey,...file}=state;download(`kratos-backup-${today}.json`,JSON.stringify(file,null,1),'application/json');render();toast('Backup downloaded. Keep it somewhere safe.')},
+  backup:()=>{state.lastBackup=new Date().toISOString();save();const {joinKey,checkinKey,...file}=state;download(`kratos-backup-${today}.json`,JSON.stringify(file,null,1),'application/json');render();toast('Backup downloaded. Keep it somewhere safe.')},
   demo:()=>{if(IS_PROD)return;if(state.members.length&&!confirm('Replace current data with sample data?'))return;loadDemo()},
   wipe:()=>{if(!confirm('Erase ALL members and payments from your account (on every device)?'))return;if(prompt('Type ERASE to confirm')!=='ERASE')return;state={...fresh(),joinKey:state.joinKey};ui.member=null;save();render();toast('All data erased')},
 };
