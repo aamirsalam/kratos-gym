@@ -224,6 +224,30 @@ t('check-ins with a wrong code, wrong id or extra fields are refused', async () 
   assert.ok(!ok(await checkIn('public', `studios/nokey/visits/${TODAY}_9111111120`, { ...visit, phone: '9111111120' })), 'gym with no check-in code');
 });
 
+// Member numbers (visit id `${day}_${no}`) and check-out: the page may add `out` once, with the current code.
+const checkOut = (who, path, key = CKEY) => call(who, 'POST', `${DOCS}:commit`, { writes: [{
+  update: { name: `projects/${PROJECT}/databases/(default)/documents/${path}`, fields: fields({ key }) },
+  updateMask: { fieldPaths: ['key'] }, currentDocument: { exists: true },
+  updateTransforms: [{ fieldPath: 'out', setToServerValue: 'REQUEST_TIME' }] }] });
+t('visits by member number: added with the code, checked out once, nothing else changed', async () => {
+  const np = (n, day = TODAY) => `studios/kratos/visits/${day}_${n}`, nv = { no: 12, how: 'qr', key: CKEY };
+  assert.ok(ok(await write('admin', 'studios/kratos', { plans: [], joinKey: KEY, checkinKey: CKEY })));
+  assert.ok(ok(await checkIn('public', np(12), nv)));
+  assert.ok(!ok(await checkIn('public', np(12), nv)), 'second check-in the same day');
+  for (const [p, d, why] of [[np(13), { ...nv }, 'number differs from id'], [np(14), { ...nv, no: '14' }, 'number as text'],
+      [np('014'), { ...nv, no: 14 }, 'leading zero'], [np(0), { ...nv, no: 0 }, 'zero'], [np(100000), { ...nv, no: 100000 }, 'too big'],
+      [np(15), { ...nv, no: 15, phone: '9876543210' }, 'number and phone'], [np(16), { ...nv, no: 16, out: 1 }, 'out at check-in']])
+    assert.ok(!ok(await checkIn('public', p, d)), why);
+  assert.ok(!ok(await checkOut('public', np(12), 'X'.repeat(24))), 'check-out with a wrong code');
+  assert.ok(ok(await checkOut('public', np(12))));
+  assert.ok(!ok(await checkOut('public', np(12))), 'second check-out');
+  assert.ok(!ok(await checkOut('public', np(17))), 'check-out with no visit');
+  assert.ok(!ok(await write('public', np(12), { ...nv, at: '2026-12-17' })), 'public change of a visit');
+  assert.ok(ok(await checkIn('owner', np(18), { no: 18, how: 'desk' })), 'desk visit by number');
+  assert.ok(ok(await checkOut('public', np(18))), 'check-out of a desk visit');
+  assert.ok(ok(await del('owner', np(12))), 'the desk removes a mistaken visit');
+});
+
 t('greeting names: anyone may get one by its id, only the owner may list or write them', async () => {
   const gpath = `studios/kratos/greet/${'a'.repeat(64)}`;
   assert.ok(ok(await write('owner', gpath, { n: 'Meera' })));
