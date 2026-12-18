@@ -79,6 +79,8 @@ to undo a check-in made by mistake.
 - Already in today: "Already checked in" screen, as now, with the first name.
 - A personal phone remembers the member ID (not the phone number). Desk mode remembers nothing and
   resets after 8 seconds, as now.
+- Success screens expire: on a personal phone the check-in and check-out success screens go back to
+  the form (ID kept) after 30 seconds, so an old screen cannot be shown as today's. Desk: 8 seconds.
 - Link under the form: **Check out**. It shows the check-out form: Member ID and a **Check out** button,
   plus a link back to check in.
 - Check-out success: heading with the first name, "You're checked out." and the time. Not checked in
