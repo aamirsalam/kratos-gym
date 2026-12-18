@@ -18,6 +18,12 @@ export function memberVisits(visits, member) {
   const n = phone10(member && member.phone);
   return n ? visits.filter(v => v.phone === n).sort(newest) : [];
 }
+// The check-in page says "Hello <first name>". The owner app publishes one doc per member in
+// studios/<id>/greet/<greetId>, holding only {n: first name}. Its id is a SHA-256 of the check-in code and
+// the number, so the list shows no numbers, and a new code replaces every id. The rules allow reading one
+// doc by its id but not listing them.
+export const firstName = name => (String(name || '').trim().split(/\s+/)[0] || '').slice(0, 30);
+export const greetId = async (key, phone) => { const n = phone10(phone); return n ? keyHash(`${key}:${n}`) : null; };
 export async function keyHash(key) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
   return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');

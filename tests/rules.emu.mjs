@@ -224,6 +224,23 @@ t('check-ins with a wrong code, wrong id or extra fields are refused', async () 
   assert.ok(!ok(await checkIn('public', `studios/nokey/visits/${TODAY}_9111111120`, { ...visit, phone: '9111111120' })), 'gym with no check-in code');
 });
 
+t('greeting names: anyone may get one by its id, only the owner may list or write them', async () => {
+  const gpath = `studios/kratos/greet/${'a'.repeat(64)}`;
+  assert.ok(ok(await write('owner', gpath, { n: 'Meera' })));
+  assert.ok(ok(await read('public', gpath)));
+  for (const who of ['public', 'stranger', 'unverified']) {
+    assert.ok(!ok(await list(who, 'studios/kratos/greet')), who + ' listed names');
+    assert.ok(!ok(await write(who, gpath, { n: 'X' })), who + ' wrote a name');
+    assert.ok(!ok(await del(who, gpath)), who + ' deleted a name');
+  }
+  assert.ok(ok(await list('owner', 'studios/kratos/greet')));
+  assert.ok(!ok(await write('owner', gpath, { n: 'Meera', phone: '9876543210' })), 'extra field');
+  assert.ok(!ok(await write('owner', gpath, { n: 'x'.repeat(31) })), 'name too long');
+  assert.ok(!ok(await write('owner', gpath, { n: '' })), 'empty name');
+  assert.ok(!ok(await write('owner', 'studios/kratos/greet/short', { n: 'Meera' })), 'id is not a hash');
+  assert.ok(ok(await del('owner', gpath)));
+});
+
 t('only the owner can see visits or mark someone in at the desk', async () => {
   for (const who of ['public', 'stranger', 'unverified']) {
     assert.ok(!ok(await list(who, 'studios/kratos/visits')), who + ' listed visits');

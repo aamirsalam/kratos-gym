@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { phone10, visitId, atMs, dayOf, todayVisits, memberVisits, keyHash } from '../public/visits.js';
+import { phone10, visitId, atMs, dayOf, todayVisits, memberVisits, keyHash, greetId, firstName } from '../public/visits.js';
 
 const at = (d, h = 9) => new Date(`${d}T${String(h).padStart(2, '0')}:00:00`).getTime();
 
@@ -57,4 +57,21 @@ test('memberVisits: newest first, and none for a member with no number', () => {
 
 test('keyHash is the hex SHA-256 of the key', async () => {
   assert.equal(await keyHash('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+});
+
+test('firstName: the first word of a name, at most 30 characters', () => {
+  assert.equal(firstName('  Meera   Iyer '), 'Meera');
+  assert.equal(firstName('Arjun'), 'Arjun');
+  assert.equal(firstName(''), '');
+  assert.equal(firstName(undefined), '');
+  assert.equal(firstName('A'.repeat(40)).length, 30);
+});
+
+test('greetId: SHA-256 of the check-in code and the 10-digit number', async () => {
+  const k = 'K'.repeat(24);
+  const a = await greetId(k, '+91 98765 43210');
+  assert.match(a, /^[0-9a-f]{64}$/);
+  assert.equal(a, await keyHash(k + ':9876543210'));
+  assert.notEqual(a, await greetId('Z'.repeat(24), '9876543210'), 'a new code changes every id');
+  assert.equal(await greetId(k, '12345'), null);
 });

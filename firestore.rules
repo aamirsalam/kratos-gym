@@ -105,6 +105,16 @@ service cloud.firestore {
             && request.resource.data.key == get(/databases/$(database)/documents/studios/$(studio)).data.checkinKey)
           || (allowed() && request.resource.data.keys().hasOnly(['phone', 'at', 'how']) && request.resource.data.how == 'desk'));
       }
+      // First names for the check-in page's greeting, written by the owner app (see public/visits.js).
+      // The id is a SHA-256 of the check-in code and the number: anyone may read one doc by its id,
+      // nobody but the owner may list them, so the names cannot be browsed.
+      match /greet/{id} {
+        allow get: if true;
+        allow list, delete: if allowed();
+        allow create, update: if allowed() && id.matches('^[0-9a-f]{64}$')
+          && request.resource.data.keys().hasOnly(['n'])
+          && request.resource.data.n is string && request.resource.data.n.size() > 0 && request.resource.data.n.size() <= 30;
+      }
       match /joinRequests/{id} {
         allow read, delete: if allowed();
         // consent: sent only by join pages cached before the plan choice replaced the tick box.
