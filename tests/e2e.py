@@ -553,7 +553,8 @@ async def checkin(b):
     check('with a name, the done screen shows no digits of the number', '3210' not in txt and '98765' not in txt, txt)
     cheer = await pg.evaluate("(()=>{const c=document.querySelector('.done .cheer');return c&&c.textContent})()")
     check('done screen ends with a short line for the workout', cheer in ('Have a strong session.', 'You showed up. The hard part is done.',
-          'One more day in the book.', 'Train well, and drink water between sets.'), cheer)
+          'One more day in the book.', 'Train well, and drink water between sets.',
+          'Good to see you again.', 'Glad you came in today.', 'Enjoy the session.', 'Warm up well before you lift.', 'Every visit counts.', 'Keep a steady pace today.'), cheer)
     await pg.goto(URL + 'checkin.html?k=' + CKEY); await pg.wait_for_timeout(300)
     check('the phone remembers the number', await pg.input_value('#c-phone') == '9876543210')
     await pg.click('form button'); await pg.wait_for_timeout(300)

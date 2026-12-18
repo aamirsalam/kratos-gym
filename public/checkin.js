@@ -16,7 +16,8 @@ const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(t
 const time=()=>el('time',{textContent:new Date().toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'})});
 
 // one short line under a successful check-in; it changes daily so regulars don't read the same one every visit
-const CHEERS=['Have a strong session.','You showed up. The hard part is done.','One more day in the book.','Train well, and drink water between sets.'];
+const CHEERS=['Have a strong session.','You showed up. The hard part is done.','One more day in the book.','Train well, and drink water between sets.',
+  'Good to see you again.','Glad you came in today.','Enjoy the session.','Warm up well before you lift.','Every visit counts.','Keep a steady pace today.'];
 const cheer=()=>el('p',{className:'cheer',textContent:CHEERS[Math.floor(Date.now()/864e5)%CHEERS.length]});
 
 // ok: green heading for a successful check-in; other screens keep a plain heading
