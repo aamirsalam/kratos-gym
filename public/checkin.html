@@ -25,13 +25,16 @@ h1{font:700 30px/1.15 var(--font-display);margin:0 0 6px;text-wrap:balance}
 p{margin:0 0 18px;color:var(--muted)}
 label.field{display:block;margin:0 0 14px}
 label.field span{display:block;font-size:14px;font-weight:600;margin-bottom:6px}
-input[type=tel]{width:100%;font:inherit;color:var(--ink);background:var(--raise);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-height:48px}
+input[type=text]{width:100%;font:inherit;color:var(--ink);background:var(--raise);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-height:48px}
 input:focus-visible{border-color:var(--accent-text)}
 .trap{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 button{width:100%;font:600 17px/1 var(--font-body);min-height:52px;border:0;border-radius:14px;background:var(--accent);color:var(--accent-ink);cursor:pointer;transition:transform .16s cubic-bezier(.23,1,.32,1)}
 button:active{transform:scale(.97)}
 button[disabled]{opacity:.6;cursor:progress}
 .err{color:var(--due);font-weight:600;margin:-4px 0 14px}
+/* the quiet way to the other form (check out / back to check in): a text link, not a second red button */
+button.link{background:none;color:var(--accent-text);min-height:48px;margin-top:10px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+#c-id{font-variant-numeric:tabular-nums;letter-spacing:.06em}
 .done{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
 .done.ok h1{color:var(--ok)}
 .done .cheer{margin:16px 0 0;padding-top:14px;border-top:1px solid var(--line);color:var(--ink);font-weight:600}

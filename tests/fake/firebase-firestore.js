@@ -54,3 +54,12 @@ export async function setDoc(ref,data){
   window.__ops++;st[ref.path]=structuredClone(stamp(data));persist();setTimeout(notify,0);
 }
 export async function getDoc(ref){return snapFor(ref,false)}
+// check-out: mirrors firestore.rules — the visit must exist, have no check-out yet, and the key must be current
+export async function updateDoc(ref,data){
+  const st=store(),cur=st[ref.path];
+  if(!cur)throw Object.assign(new Error('No document to update'),{code:'not-found'});
+  const s=st[ref.path.split('/visits/')[0]]||{};
+  if(!/\/visits\/[^/]+$/.test(ref.path)||'out' in cur||!s.checkinKey||data.key!==s.checkinKey||Object.keys(data).some(k=>!['out','key'].includes(k)))
+    throw Object.assign(new Error('Missing or insufficient permissions.'),{code:'permission-denied'});
+  window.__ops++;st[ref.path]={...cur,...stamp(data)};persist();setTimeout(notify,0);
+}

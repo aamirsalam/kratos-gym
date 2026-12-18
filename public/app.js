@@ -1,7 +1,7 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
 import {PROFILE,cleanProfile,normPhone,pickScan,TERMS_VERSION} from './fields.js';
-import {visitId,phone10,dayOf,atMs,todayVisits,memberVisits,keyHash,greetId,firstName} from './visits.js';
+import {dayOf,atMs,todayVisits,memberVisits,keyHash,greetId,firstName,memberNoOf,assignNumbers,visitIdNo} from './visits.js';
 import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
@@ -75,6 +75,8 @@ function toDocs(){
 }
 function save(extraDeletes=[]){
   if(phase!=='ready'||!db)return;
+  // Member numbers: anyone without one (new, or a repeated number from a restore) gets the next free number.
+  for(const {id,memberNo} of assignNumbers(state.members)){const m=memberById(id);if(m)m.memberNo=memberNo}
   const ops=extraDeletes.map(ref=>({ref})), docs=toDocs();
   COLS.forEach(c=>{
     const cur=docs[c], sy=synced[c];
@@ -96,7 +98,7 @@ function save(extraDeletes=[]){
   }
   syncGreet();
 }
-// Keep studios/<id>/greet in step with the members: one {n: first name} per active member with a phone,
+// Keep studios/<id>/greet in step with the members: one {n: first name} per active member with a number,
 // under the current check-in code. Writes only what differs, so most calls write nothing.
 async function syncGreet(){
   const ck=state.checkinKey;
@@ -105,7 +107,7 @@ async function syncGreet(){
   greetBusy=true;
   try{
     const want=new Map();
-    for(const m of state.members){if(m.active===false)continue;const n=firstName(m.name),id=n&&await greetId(ck,m.phone);if(id)want.set(id,n)}
+    for(const m of state.members){if(m.active===false)continue;const n=firstName(m.name),id=n&&await greetId(ck,m.memberNo);if(id)want.set(id,n)}
     if(ck!==state.checkinKey){greetAgain=true;return}
     const ops=[];
     want.forEach((n,id)=>{if(greet.get(id)!==n)ops.push([id,n])});
@@ -126,7 +128,7 @@ function onData(name,snap,sig,apply){
   if(!serverSynced&&SOURCES.every(n=>server[n])){serverSynced=true;changed=true}
   // Don't show an empty app from an empty offline cache: wait for the server unless the cache has data
   if(phase==='loading'&&SOURCES.every(n=>loaded[n])&&(serverSynced||state.members.length)){phase='ready';changed=true}
-  if(changed&&phase==='ready'&&serverSynced&&(rechain()||synced.pub!==stable({plans:publicPlans(state.plans)})))save();
+  if(changed&&phase==='ready'&&serverSynced&&(rechain()||assignNumbers(state.members).length||synced.pub!==stable({plans:publicPlans(state.plans)})))save();
   if(changed&&phase==='ready')softRender();
   if(changed&&phase==='ready'&&serverSynced)syncGreet();
 }
@@ -190,7 +192,7 @@ function subscribe(keep){
   },e=>{if(e.code==='permission-denied'){joinReqs=[];return}onErr(e)}));
   // Last 30 days only, so the reads stay small as the visits pile up.
   unsub.push(onSnapshot(query(collection(db,...BASE,'visits'),where('at','>=',new Date(Date.now()-30*864e5))),opts,snap=>{
-    visits=snap.docs.map(x=>{const d=x.data({serverTimestamps:'estimate'})||{};return {id:x.id,phone:String(d.phone||'').slice(0,10),at:atMs(d.at),how:d.how==='desk'?'desk':'qr'}}).filter(v=>Number.isFinite(v.at));
+    visits=snap.docs.map(x=>{const d=x.data({serverTimestamps:'estimate'})||{};const out=atMs(d.out);return {id:x.id,phone:String(d.phone||'').slice(0,10),no:memberNoOf(d.no),at:atMs(d.at),out:Number.isFinite(out)?out:null,how:d.how==='desk'?'desk':'qr'}}).filter(v=>Number.isFinite(v.at));
     deskPending.forEach((v,id)=>{if(visits.some(x=>x.id===id))deskPending.delete(id);else visits.push(v)});
     if(phase==='ready')softRender();
   },e=>{if(e.code==='permission-denied'){visits=[];return}onErr(e)}));
@@ -356,15 +358,19 @@ function inTodayRow(){
   const n=todayVisits(visits,state.members,today).length;
   return `<button class="item compact intoday" data-act="in-today"><span class="grow"><b>In today: ${n}</b>${n?'':'<small>No one yet</small>'}</span><span class="chev" aria-hidden="true">›</span></button>`;
 }
+// "1 h 20 min", "45 min"
+const stayed=ms=>{const m=Math.max(0,Math.round(ms/6e4)),h=Math.floor(m/60);return h?`${h} h ${m%60} min`:`${m} min`};
+const leftText=v=>v.out?`Left ${timeOf(v.out)} · ${stayed(v.out-v.at)}`:'';
+const visitWho=v=>v.member?`#${v.member.memberNo} ${v.member.name}`:v.no?`#${v.no}`:'';
 function inTodayDlg(){
-  const list=todayVisits(visits,state.members,today);
+  const list=todayVisits(visits,state.members,today), inNow=list.filter(v=>!v.out).length;
   openDlg(`<h2>In today</h2>
-    ${list.length?`<p class="hint">${plural(list.length,'person','people')}</p><ul class="vlist">${list.map(v=>`<li><time class="vt">${timeOf(v.at)}</time><span class="grow"><b>${v.member?esc(v.member.name):'Not a member'}</b>${v.member?'':`<small>${esc(fmtPhone(v.phone))}</small>`}${v.how==='desk'?'<small>At the desk</small>':''}</span>${v.member&&v.member.active?statusChip(v.member):''}</li>`).join('')}</ul>`:'<p class="hint">No one yet today.</p>'}`,()=>false,true);
+    ${list.length?`<p class="hint">${plural(list.length,'person','people')}, ${inNow} in now</p><ul class="vlist">${list.map(v=>`<li><time class="vt">${timeOf(v.at)}</time><span class="grow"><b>${v.member?esc(visitWho(v)):`${v.no?esc(visitWho(v))+' · ':''}Not a member`}</b>${!v.member&&v.phone?`<small>${esc(fmtPhone(v.phone))}</small>`:''}${v.out?`<small>${leftText(v)}</small>`:''}${v.how==='desk'?'<small>At the desk</small>':''}</span>${v.member&&v.member.active?statusChip(v.member):''}<button class="btn sm ghost" data-act="visit-del" data-id="${esc(v.id)}">Remove</button></li>`).join('')}</ul>`:'<p class="hint">No one yet today.</p>'}`,()=>false,true);
 }
 function visitsCard(m){
-  const n=phone10(m.phone), list=memberVisits(visits,m), inToday=list.some(v=>dayOf(v.at)===today);
-  const act=!n?'':inToday?'<span class="chip ok">In today</span>':`<button class="btn sm" data-act="mark-in" data-id="${esc(m.id)}">Check in</button>`;
-  const body=!n?'<p class="hint">Add a mobile number to track visits.</p>':list.length?`<ul class="vlist">${list.map(v=>`<li><span class="grow"><b>${dayLabel(v.at)}</b></span><time class="vt">${timeOf(v.at)}${v.how==='desk'?', at the desk':''}</time></li>`).join('')}</ul>`:'<p class="hint">No visits in the last 30 days.</p>';
+  const no=memberNoOf(m.memberNo), list=memberVisits(visits,m), inToday=list.some(v=>dayOf(v.at)===today);
+  const act=!no?'':inToday?'<span class="chip ok">In today</span>':`<button class="btn sm" data-act="mark-in" data-id="${esc(m.id)}">Check in</button>`;
+  const body=list.length?`<ul class="vlist">${list.map(v=>`<li><span class="grow"><b>${dayLabel(v.at)}</b>${v.out?`<small>${leftText(v)}</small>`:''}</span><time class="vt">${timeOf(v.at)}${v.how==='desk'?', at the desk':''}</time></li>`).join('')}</ul>`:'<p class="hint">No visits in the last 30 days.</p>';
   return `<div class="card" id="visits"><div class="rowline card-head"><h2>Visits</h2>${act}</div>${body}</div>`;
 }
 
@@ -383,13 +389,13 @@ function viewMembers(){
 }
 function memberListHtml(){
   const q=ui.search.toLowerCase().trim(), arch=state.members.filter(m=>!m.active).length;
-  const found=state.members.filter(m=>(ui.showArchived||m.active)&&(!q||m.name.toLowerCase().includes(q)||(m.phone||'').includes(q)));
+  const found=state.members.filter(m=>(ui.showArchived||m.active)&&(!q||m.name.toLowerCase().includes(q)||(m.phone||'').includes(q)||(memberNoOf(q)&&m.memberNo===memberNoOf(q))));
   // a status chip shows current members only, in the order that chip needs (see filterByStatus)
   const list=ui.status==='all'?found.sort(byName):filterByStatus(found.filter(m=>m.active),ui.status,today);
   let h='';
   if(!list.length&&ui.status!=='all'&&!q)h+=empty('No one here',EMPTY_STATUS[ui.status],'<button class="btn" data-act="status" data-id="all">Show all members</button>');
-  else if(!list.length)h+=empty(q?'No matches':'No members yet',q?`No member name or phone contains “${esc(q)}”.`:'Add your members and choose their plan.',q?'<button class="btn" data-act="search-clear">Clear search</button>':demoLink());
-  else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${esc(planOf(m).name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}</span>${m.active?statusChip(m):''}<span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
+  else if(!list.length)h+=empty(q?'No matches':'No members yet',q?`No member name, phone or ID matches “${esc(q)}”.`:'Add your members and choose their plan.',q?'<button class="btn" data-act="search-clear">Clear search</button>':demoLink());
+  else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${m.memberNo?`#${m.memberNo} · `:''}${esc(planOf(m).name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}</span>${m.active?statusChip(m):''}<span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
   if(arch&&ui.status==='all')h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past members (${arch})</button></p>`;
   return h;
 }
@@ -414,7 +420,7 @@ function viewMember(){
       <span class="actions">${x.kind==='plan'&&ph?`<button class="btn sm ghost" data-act="receipt" data-id="${esc(x.id)}">Receipt</button>`:''}${canUndo(state.payments,x.id)?`<button class="btn sm ghost" data-act="pay-undo" data-id="${esc(x.id)}">Undo</button>`:''}</span></div>`};
   return `<button class="link back" data-act="tab" data-id="members">Back to members</button>
     <div class="card"><div class="profile"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><div class="grow"><div class="rowline"><h2 class="pname">${esc(m.name)}</h2>${m.active?statusChip(m):'<span class="pill">left</span>'}<button class="btn sm" style="margin-left:auto" data-act="member-edit" data-id="${esc(m.id)}">Edit</button></div>
-      <small>${esc(p.name)}, ${rupee(p.price)} for ${p.days} days</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div>${factsHtml(m)}</div>
+      <small>${esc(p.name)}, ${rupee(p.price)} for ${p.days} days</small>${m.memberNo?`<small>Member ID ${m.memberNo}</small>`:''}<small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div>${factsHtml(m)}</div>
     <div class="stats"><div class="stat ${{expired:'due',soon:'up',today:'up',active:'ok',new:''}[statusOf(m.paidUntil,today)]}"><small>Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b><small>${statusText(m)}</small></div></div>
     <div class="row" style="margin-bottom:16px"><button class="btn primary" data-act="pay" data-id="${esc(m.id)}">Take payment</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}</div>
     <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':'<p class="hint">No payments yet.</p>'}</div>${visitsCard(m)}`;
@@ -902,10 +908,15 @@ const ACT={
   'checkin-qr':()=>qrDialog('checkin'),
   'in-today':()=>inTodayDlg(),
   // The desk checks in a member who has no phone with them. Same record as the check-in page, how:'desk'.
-  'mark-in':id=>{const m=memberById(id),n=phone10(m&&m.phone);if(!n||!db)return;const vid=visitId(today,n);
-    const b=writeBatch(db);b.set(doc(db,...BASE,'visits',vid),{phone:n,at:serverTimestamp(),how:'desk'});
+  'mark-in':id=>{const m=memberById(id),no=memberNoOf(m&&m.memberNo);if(!no||!db)return;const vid=visitIdNo(today,no);
+    const b=writeBatch(db);b.set(doc(db,...BASE,'visits',vid),{no,at:serverTimestamp(),how:'desk'});
     b.commit().catch(e=>{console.error(e);deskPending.delete(vid);visits=visits.filter(v=>v.id!==vid);toast(e.code==='permission-denied'?'Already checked in today':'Couldn’t check in. Try again.');render()});
-    const v={id:vid,phone:n,at:Date.now(),how:'desk'};deskPending.set(vid,v);if(!visits.some(x=>x.id===vid))visits.push(v);render();toast(m.name+' checked in')},
+    const v={id:vid,phone:'',no,at:Date.now(),out:null,how:'desk'};deskPending.set(vid,v);if(!visits.some(x=>x.id===vid))visits.push(v);render();toast(m.name+' checked in')},
+  // The desk removes a check-in made by mistake.
+  'visit-del':id=>{const v=todayVisits(visits,state.members,today).find(x=>x.id===id);if(!v||!db)return;
+    if(!confirm(`Remove ${v.member?v.member.name+' (#'+v.member.memberNo+')':visitWho(v)||'this visit'}, checked in at ${timeOf(v.at)}?`))return;
+    const b=writeBatch(db);b.delete(doc(db,...BASE,'visits',id));b.commit().catch(e=>{console.error(e);toast('Couldn’t remove. Try again.')});
+    deskPending.delete(id);visits=visits.filter(x=>x.id!==id);inTodayDlg();toast('Check-in removed')},
   'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state[QR[qrKind].key]=randomKey(24);save();qrDialog();toast('New code made')},
   'qr-desk':()=>{const url=qrUrl()+'&desk=1';(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Desk link copied'),()=>toast('Copy failed. Add &desk=1 to the link.'))},
   'qr-copy':()=>{const url=qrUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const p=document.getElementById('qr-link');if(p)getSelection().selectAllChildren(p);toast('Copy the selected link')})},
@@ -966,10 +977,10 @@ const ACT={
     download('kratos-payments.csv',csv(out),'text/csv');
   },
   'csv-members':()=>{
-    const out=[['Name','Phone','Plan','Joined','Paid until','Status','Current member','Admission no','Address','Second phone','Gender','Age','Guardian','Guardian phone','Experience','Goal','Health notes','Terms']];
+    const out=[['Name','Phone','Plan','Joined','Paid until','Status','Current member','Admission no','Address','Second phone','Gender','Age','Guardian','Guardian phone','Experience','Goal','Health notes','Terms','Member ID']];
     const ph=x=>x?fmtPhone(x):'',terms=m=>m.termsAt?`${m.termsHow==='online'?'Online':'Paper'} ${m.termsAt}`:'';
     [...state.members].sort(byName).forEach(m=>out.push([m.name,m.phone,planOf(m).name,m.joined,m.paidUntil||'',STATUS_LABEL[statusOf(m.paidUntil,today)],m.active?'Yes':'No',
-      m.admissionNo,m.address,ph(m.phone2),GENDER_LABEL[m.gender]||'',m.age,m.guardianName,ph(m.guardianPhone),m.experience,m.goal,m.health,terms(m)]));
+      m.admissionNo,m.address,ph(m.phone2),GENDER_LABEL[m.gender]||'',m.age,m.guardianName,ph(m.guardianPhone),m.experience,m.goal,m.health,terms(m),m.memberNo||'']));
     download('kratos-members.csv',csv(out),'text/csv');
   },
   backup:()=>{state.lastBackup=new Date().toISOString();save();const {joinKey,checkinKey,...file}=state;download(`kratos-backup-${today}.json`,JSON.stringify(file,null,1),'application/json');render();toast('Backup downloaded. Keep it somewhere safe.')},
