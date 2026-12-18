@@ -278,12 +278,12 @@ function dayCounter(m){
   return `<span class="dc ${k==='expired'?'due':'up'}" aria-hidden="true"><b>${k==='today'?0:n}</b><small>${label}</small></span>`;
 }
 const fill=(tpl,vals)=>tpl.replace(/\{(\w+)\}/g,(x,k)=>vals[k]??x);
-const fillMsg=m=>fill(state.waTemplate||DEFAULT_MSG,{name:m.name,amount:rupee(planOf(m).price),expiry:fmtDate(m.paidUntil)||'—'});
-const fillReceipt=(m,p)=>fill(state.receiptTemplate||DEFAULT_RECEIPT,{name:m.name,amount:rupee(p.amount),date:fmtDate(p.date),mode:p.mode,expiry:fmtDate(p.coverEnd||m.paidUntil)||'—',plan:(planById(p.planId)||{}).name||''});
+const fillMsg=m=>fill(state.waTemplate||DEFAULT_MSG,{name:m.name,id:m.memberNo?String(m.memberNo):'—',amount:rupee(planOf(m).price),expiry:fmtDate(m.paidUntil)||'—'});
+const fillReceipt=(m,p)=>fill(state.receiptTemplate||DEFAULT_RECEIPT,{name:m.name,id:m.memberNo?String(m.memberNo):'—',amount:rupee(p.amount),date:fmtDate(p.date),mode:p.mode,expiry:fmtDate(p.coverEnd||m.paidUntil)||'—',plan:(planById(p.planId)||{}).name||''});
 const fillMkt=e=>fill(state.marketingTemplate||DEFAULT_MKT,{name:e.name});
 const waLink=(m,text)=>'https://wa.me/'+waNumber(m.phone)+'?text='+encodeURIComponent(text);
 const sendReceipt=(m,p)=>{if(waNumber(m.phone))window.open(waLink(m,fillReceipt(m,p)),'_blank')};
-const sampleMember=()=>state.members.find(m=>m.active&&m.paidUntil)||{name:'Arjun',planId:state.plans[0].id,paidUntil:addDays(today,3)};
+const sampleMember=()=>state.members.find(m=>m.active&&m.paidUntil)||{name:'Arjun',memberNo:12,planId:state.plans[0].id,paidUntil:addDays(today,3)};
 // The three to-collect lists (active members only), most urgent first inside each list
 function collectLists(){
   const act=state.members.filter(m=>m.active), k=m=>statusOf(m.paidUntil,today), byDate=(a,b)=>a.paidUntil.localeCompare(b.paidUntil)||byName(a,b);
@@ -497,11 +497,11 @@ function viewSettings(){
     <div class="tpl"><label class="field" for="set-msg"><span>Renewal reminder</span></label>
     <textarea id="set-msg" rows="4">${esc(state.waTemplate)}</textarea>
     <p class="preview-label">Preview</p><div class="preview" id="msg-preview">${esc(fillMsg(s))}</div>
-    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-msg">Reset</button></p></div>
+    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{expiry}</code>. Add <code>{id}</code> for the member ID. They fill in automatically. <button class="link u" data-act="reset-msg">Reset</button></p></div>
     <div class="tpl"><label class="field" for="set-receipt"><span>Payment receipt</span></label>
     <textarea id="set-receipt" rows="4">${esc(state.receiptTemplate)}</textarea>
     <p class="preview-label">Preview</p><div class="preview" id="receipt-preview">${esc(fillReceipt(s,{amount:planOf(s).price,date:today,mode:'UPI',coverEnd:s.paidUntil,planId:planOf(s).id}))}</div>
-    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{date}</code> <code>{expiry}</code>. They fill in automatically. <button class="link u" data-act="reset-receipt">Reset</button></p></div>
+    <p class="hint">Keep <code>{name}</code> <code>{amount}</code> <code>{date}</code> <code>{expiry}</code>. Add <code>{id}</code> for the member ID. They fill in automatically. <button class="link u" data-act="reset-receipt">Reset</button></p></div>
     <div class="tpl"><label class="field" for="set-mkt"><span>Message to enquiries</span></label>
     <textarea id="set-mkt" rows="4">${esc(state.marketingTemplate)}</textarea>
     <p class="preview-label">Preview</p><div class="preview" id="mkt-preview">${esc(fillMkt({name:'Asha'}))}</div>
