@@ -646,7 +646,8 @@ async def checkinapp(b):
     vis = {f'{today}_{no["Vera Visit"]}': {'no': no['Vera Visit'], 'at': vin, 'how': 'qr', 'out': now - 60000},
            f'{today}_9111111111': {'phone': '9111111111', 'at': now - 120000, 'how': 'qr'},
            f'{today}_777': {'no': 777, 'at': now - 30000, 'how': 'qr'},
-           f'{yday}_9000000002': {'phone': '9000000002', 'at': now - 86400000, 'how': 'qr'}}
+           f'{yday}_9000000002': {'phone': '9000000002', 'at': now - 86400000, 'how': 'qr'},
+           f'{(dt.date.today() - dt.timedelta(days=45)).isoformat()}_{no["Desk Dev"]}': {'no': no['Desk Dev'], 'at': now - 45 * 86400000, 'how': 'qr'}}
     for k, v in vis.items(): await pg.evaluate(f"window.__fakeRemote('studios/kratos/visits/{k}',{json.dumps(v)})")
     await pg.wait_for_timeout(300)
     await pg.locator('[data-act=tab][data-id=settings]').first.click(); await pg.wait_for_timeout(150)
@@ -683,6 +684,8 @@ async def checkinapp(b):
     await pg.locator('[data-act=tab][data-id=collect]').first.click(); await pg.wait_for_timeout(200)
     row = await pg.inner_text('[data-act=in-today]')
     check('To collect shows In today with today\'s count only', 'In today' in row and '3' in row, row)
+    check('the live list reads today\'s visits only', await pg.evaluate("window.__snaps['studios/kratos/visits']") == 3,
+          await pg.evaluate("window.__snaps"))
     await pg.click('[data-act=in-today]'); await pg.wait_for_timeout(200)
     t = await pg.inner_text('dialog')
     check('today\'s list: member number and name, unknown visits as not a member, newest first',
@@ -696,6 +699,17 @@ async def checkinapp(b):
     await pg.locator('dialog [data-act=visit-del]').first.click(); await pg.wait_for_timeout(300); msg = pg.dialogs
     check('Remove deletes the visit after confirming, and the list updates', f'studios/kratos/visits/{today}_777' not in await fs(pg)
           and msg and '777' in msg[0] and '#777' not in await pg.inner_text('dialog'), (msg, await pg.inner_text('dialog')))
+    check('In today has a day picker set to today', await pg.input_value('#v-day') == today and await pg.get_attribute('#v-day', 'max') == today)
+    g0 = await pg.evaluate('window.__gets||0')
+    await pg.fill('#v-day', yday); await pg.dispatch_event('#v-day', 'change'); await pg.wait_for_timeout(300)
+    t = await pg.inner_text('dialog')
+    check('a past day loads once and lists that day only', 'Desk Dev' in t and 'Vera Visit' not in t and 'in now' not in t
+          and 'In today' not in await pg.inner_text('dialog h2') and await pg.evaluate('window.__gets') == g0 + 1, t)
+    await pg.locator('dialog [data-act=visit-del]').first.click(); await pg.wait_for_timeout(300)
+    check('Remove works on a past day too', f'studios/kratos/visits/{yday}_9000000002' not in await fs(pg) and 'Desk Dev' not in await pg.inner_text('dialog'))
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos/visits/{yday}_9000000002',{json.dumps(vis[yday + '_9000000002'])})")
+    await pg.fill('#v-day', today); await pg.dispatch_event('#v-day', 'change'); await pg.wait_for_timeout(200)
+    check('back to today shows the live list again', 'in now' in await pg.inner_text('dialog') and 'Vera Visit' in await pg.inner_text('dialog'))
     await pg.keyboard.press('Escape'); await pg.wait_for_timeout(150)
     await pg.locator('[data-act=tab][data-id=members]').first.click(); await pg.wait_for_timeout(150)
     check('the search box says it finds IDs too', 'ID' in await pg.get_attribute('#s-search', 'placeholder'))
@@ -710,8 +724,10 @@ async def checkinapp(b):
     check('member page lists visits with the time they left, already in today', 'Today' in v and 'left' in v.lower() and await pg.locator('[data-act=mark-in]').count() == 0, v)
     await pg.click('text=Back to members'); await pg.wait_for_timeout(100)
     await pg.locator('[data-act=open-member]', has_text='Desk Dev').click(); await pg.wait_for_timeout(150)
-    check('yesterday\'s visit (saved by phone) shows on the member page', 'Yesterday' in await pg.inner_text('#visits'))
+    hv = await pg.inner_text('#visits'); old = await pg.evaluate(f"new Date({now} - 45*864e5).toLocaleDateString('en-IN',{{day:'numeric',month:'short'}})")
+    check('the member page loads their history: yesterday by phone, and a visit older than 30 days', 'Yesterday' in hv and old in hv, (old, hv))
     await pg.click('[data-act=mark-in]'); await pg.wait_for_timeout(300)
+    check('a desk check-in shows at once with the history kept', 'Yesterday' in await pg.inner_text('#visits') and 'Today' in await pg.inner_text('#visits'))
     d = (await fs(pg)).get(f'studios/kratos/visits/{today}_{no["Desk Dev"]}')
     check('Check in saves a desk visit for today by member number', d and d['how'] == 'desk' and d['no'] == no['Desk Dev'] and 'key' not in d and 'phone' not in d
           and await pg.locator('[data-act=mark-in]').count() == 0 and 'at the desk' in (await pg.inner_text('#visits')).lower(), d)
@@ -722,6 +738,11 @@ async def checkinapp(b):
     check('a member without a phone can be checked in at the desk, and it stays on screen offline', await pg.locator('[data-act=mark-in]').count() == 0
           and 'Today' in await pg.inner_text('#visits'))
     await pg.evaluate("localStorage.removeItem('fake-pending-ts')")
+    await pg.evaluate("localStorage.setItem('fake-no-index','1')")
+    await pg.click('text=Back to members'); await pg.wait_for_timeout(100)
+    await pg.locator('[data-act=open-member]', has_text='Desk Dev').click(); await pg.wait_for_timeout(300)
+    check('without the index the member history still loads', 'Yesterday' in await pg.inner_text('#visits'), await pg.inner_text('#visits'))
+    await pg.evaluate("localStorage.removeItem('fake-no-index')")
     await pg.evaluate("window.__fakeRemote('studios/kratos/members/zvlong',{name:'" + 'W' * 90 + "',phone:'9444444444',joined:'2026-01-01',planId:'monthly',paidUntil:null,notes:'',active:true})")
     await pg.wait_for_timeout(300)
     ln = mems(await fs(pg))['zvlong'].get('memberNo')

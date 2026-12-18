@@ -13,17 +13,30 @@ export function initializeFirestore(){return {}}
 export const persistentLocalCache=()=>({}),persistentMultipleTabManager=()=>({});
 export function doc(db,...s){return{type:'doc',path:s.join('/')}}
 export function collection(db,...s){return{type:'col',path:s.join('/')}}
-// Only what the app uses: where(field,'>=',value) on a time field.
+// Only what the app uses: where(field, '>=' | '<' | '==', value), orderBy(field, 'desc'), limit(n).
 export const where=(field,op,value)=>({field,op,value});
-export function query(ref,...filters){return{...ref,filters}}
+export const orderBy=(field,dir='asc')=>({orderBy:field,dir});
+export const limit=n=>({limit:n});
+export function query(ref,...parts){return{...ref,filters:parts.filter(p=>p.op),order:parts.find(p=>p.orderBy),lim:(parts.find(p=>p.limit)||{}).limit}}
+const pass=(v,f)=>f.op==='=='?v===f.value:f.op==='<'?ms(v)<ms(f.value):ms(v)>=ms(f.value);
 const ms=v=>v instanceof Date?v.getTime():v&&typeof v.toMillis==='function'?v.toMillis():typeof v==='string'?Date.parse(v):v;
 // fake-pending-ts: server times stay unknown, like a write made offline (a query on that field leaves the doc out)
 const stamp=d=>Object.fromEntries(Object.entries(d).map(([k,v])=>[k,v&&v.__serverTimestamp?(localStorage.getItem('fake-pending-ts')?null:Date.now()):v]));
 function snapFor(ref,fromCache){const st=fromCache&&localStorage.getItem('fake-offline')&&localStorage.getItem('fake-empty-cache')?{}:store();
   if(ref.type==='doc'){const d=st[ref.path];return{exists:()=>!!d,data:()=>rev(structuredClone(d)),metadata:{fromCache,hasPendingWrites:false}}}
   const pre=ref.path+'/';
-  const docs=Object.keys(st).filter(p=>p.startsWith(pre)&&!p.slice(pre.length).includes('/')).filter(p=>(ref.filters||[]).every(f=>ms(st[p][f.field])>=ms(f.value))).sort().map(p=>({id:p.slice(pre.length),data:()=>rev(structuredClone(st[p]))}));
+  let ps=Object.keys(st).filter(p=>p.startsWith(pre)&&!p.slice(pre.length).includes('/')).filter(p=>(ref.filters||[]).every(f=>pass(st[p][f.field],f))).sort();
+  if(ref.order){const o=ref.order,k=p=>ms(st[p][o.orderBy]);ps.sort((a,b)=>o.dir==='desc'?k(b)-k(a):k(a)-k(b))}
+  if(ref.lim)ps=ps.slice(0,ref.lim);
+  const docs=ps.map(p=>({id:p.slice(pre.length),data:()=>rev(structuredClone(st[p]))}));
+  window.__snaps=window.__snaps||{};window.__snaps[ref.path]=docs.length;   // docs in the latest read of each collection
   return{docs,metadata:{fromCache,hasPendingWrites:false}}}
+// one-time reads. fake-no-index: a query with an equality filter and orderBy fails like a missing composite index
+export async function getDocs(ref){
+  if(localStorage.getItem('fake-no-index')&&ref.order&&(ref.filters||[]).some(f=>f.op==='=='))
+    throw Object.assign(new Error('The query requires an index.'),{code:'failed-precondition'});
+  window.__gets=(window.__gets||0)+1;
+  return snapFor(ref,false)}
 export function onSnapshot(ref,opts,next,err){
   if(localStorage.getItem('fake-deny')){setTimeout(()=>err({code:'permission-denied'}),20);return()=>{}}
   if(localStorage.getItem('fake-fail-once')&&!window.__failedOnce){setTimeout(()=>{window.__failedOnce=true;err({code:'unavailable'})},20);return()=>{}}

@@ -5,7 +5,7 @@ import {dayOf,atMs,todayVisits,memberVisits,keyHash,greetId,firstName,memberNoOf
 import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,writeBatch,query,where,serverTimestamp,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,getDocs,writeBatch,query,where,orderBy,limit,serverTimestamp,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
 window.__booted=true;
 const ENV=window.KRATOS_ENV||null;
 const IS_PROD=!ENV||ENV.name==='prod';
@@ -190,12 +190,45 @@ function subscribe(keep){
       .filter(r=>!handledReqs.has(r.id)).sort((a,b)=>a.at-b.at);
     if(phase==='ready')softRender();
   },e=>{if(e.code==='permission-denied'){joinReqs=[];return}onErr(e)}));
-  // Last 30 days only, so the reads stay small as the visits pile up.
-  unsub.push(onSnapshot(query(collection(db,...BASE,'visits'),where('at','>=',new Date(Date.now()-30*864e5))),opts,snap=>{
-    visits=snap.docs.map(x=>{const d=x.data({serverTimestamps:'estimate'})||{};const out=atMs(d.out);return {id:x.id,phone:String(d.phone||'').slice(0,10),no:memberNoOf(d.no),at:atMs(d.at),out:Number.isFinite(out)?out:null,how:d.how==='desk'?'desk':'qr'}}).filter(v=>Number.isFinite(v.at));
+  // Today's visits only, so a fresh start reads one day, not a month. Past days and a member's history are
+  // read once, when asked for (dayVisits, loadHistory). At midnight refreshDay moves the listener to the new day.
+  let vu=null;
+  relistenVisits=()=>{if(vu)vu();vu=onSnapshot(query(collection(db,...BASE,'visits'),where('at','>=',dayStart(today))),opts,snap=>{
+    visits=snap.docs.map(visitOf).filter(v=>Number.isFinite(v.at));
     deskPending.forEach((v,id)=>{if(visits.some(x=>x.id===id))deskPending.delete(id);else visits.push(v)});
     if(phase==='ready')softRender();
-  },e=>{if(e.code==='permission-denied'){visits=[];return}onErr(e)}));
+  },e=>{if(e.code==='permission-denied'){visits=[];return}onErr(e)})};
+  relistenVisits();unsub.push(()=>{if(vu)vu();vu=null;relistenVisits=null});
+}
+let relistenVisits=null;
+const dayStart=d=>new Date(d+'T00:00:00');
+const visitOf=x=>{const d=x.data({serverTimestamps:'estimate'})||{},out=atMs(d.out);
+  return {id:x.id,phone:String(d.phone||'').slice(0,10),no:memberNoOf(d.no),at:atMs(d.at),out:Number.isFinite(out)?out:null,how:d.how==='desk'?'desk':'qr'}};
+// A member's visits, read once when their page opens: newest first, any age. Visits from before member numbers
+// are matched by phone. Needs the (no, at) and (phone, at) indexes in firestore.indexes.json; until those are
+// built, it reads the member's visits without ordering and sorts them here.
+const HIST=60;
+let hist={id:null,list:null,err:false};
+async function loadHistory(m){
+  hist={id:m.id,list:null,err:false};
+  const col=collection(db,...BASE,'visits'),no=memberNoOf(m.memberNo),ph=String(m.phone||'').replace(/\D/g,'').slice(-10);
+  const q=(f,v)=>getDocs(query(col,where(f,'==',v),orderBy('at','desc'),limit(HIST)))
+    .catch(e=>{if(e.code!=='failed-precondition')throw e;return getDocs(query(col,where(f,'==',v)))});
+  try{
+    const snaps=await Promise.all([no&&q('no',no),ph.length===10&&q('phone',ph)].filter(Boolean));
+    if(hist.id!==m.id)return;
+    hist.list=snaps.flatMap(s=>s.docs.map(visitOf)).filter(v=>Number.isFinite(v.at)).sort((a,b)=>b.at-a.at).slice(0,HIST);
+  }catch(e){console.error(e);if(hist.id===m.id)hist.err=true}
+  if(tab==='member'&&ui.member===m.id)softRender();
+}
+// One past day for the In today list, read once (a range on one field needs no extra index).
+let dayView=null;
+async function dayVisits(d){
+  dayView={d,list:null,err:false};
+  try{const s=await getDocs(query(collection(db,...BASE,'visits'),where('at','>=',dayStart(d)),where('at','<',dayStart(addDays(d,1)))));
+    if(dayView.d===d)dayView.list=s.docs.map(visitOf).filter(v=>Number.isFinite(v.at))}
+  catch(e){console.error(e);if(dayView.d===d)dayView.err=true}
+  if(dlg.open&&document.getElementById('v-day'))inTodayDlg(d);
 }
 async function signIn(){
   if(!navigator.onLine){toast('Connect to the internet to sign in');return}
@@ -362,15 +395,24 @@ function inTodayRow(){
 const stayed=ms=>{const m=Math.max(0,Math.round(ms/6e4)),h=Math.floor(m/60);return h?`${h} h ${m%60} min`:`${m} min`};
 const leftText=v=>v.out?`Left ${timeOf(v.out)} · ${stayed(v.out-v.at)}`:'';
 const visitWho=v=>v.member?`#${v.member.memberNo} ${v.member.name}`:v.no?`#${v.no}`:'';
-function inTodayDlg(){
-  const list=todayVisits(visits,state.members,today), inNow=list.filter(v=>!v.out).length;
-  openDlg(`<h2>In today</h2>
-    ${list.length?`<p class="hint">${plural(list.length,'person','people')}, ${inNow} in now</p><ul class="vlist">${list.map(v=>`<li><time class="vt">${timeOf(v.at)}</time><span class="grow"><b>${v.member?esc(visitWho(v)):`${v.no?esc(visitWho(v))+' · ':''}Not a member`}</b>${!v.member&&v.phone?`<small>${esc(fmtPhone(v.phone))}</small>`:''}${v.out?`<small>${leftText(v)}</small>`:''}${v.how==='desk'?'<small>At the desk</small>':''}<span class="vact">${v.member&&v.member.active?statusChip(v.member):''}<button class="btn sm ghost" data-act="visit-del" data-id="${esc(v.id)}">Remove</button></span></span></li>`).join('')}</ul>`:'<p class="hint">No one yet today.</p>'}`,()=>false,true);
+function inTodayDlg(d=today){
+  const live=d===today, dv=!live&&dayView&&dayView.d===d?dayView:null;
+  const list=live?todayVisits(visits,state.members,today):dv&&dv.list?todayVisits(dv.list,state.members,d):null, inNow=live?list.filter(v=>!v.out).length:0;
+  const body=!live&&dv&&dv.err?'<p class="hint">Couldn’t load that day. Check the connection and pick it again.</p>'
+    :!list?'<p class="hint">Loading…</p>'
+    :list.length?`<p class="hint">${plural(list.length,'person','people')}${live?`, ${inNow} in now`:''}</p><ul class="vlist">${list.map(v=>`<li><time class="vt">${timeOf(v.at)}</time><span class="grow"><b>${v.member?esc(visitWho(v)):`${v.no?esc(visitWho(v))+' · ':''}Not a member`}</b>${!v.member&&v.phone?`<small>${esc(fmtPhone(v.phone))}</small>`:''}${v.out?`<small>${leftText(v)}</small>`:''}${v.how==='desk'?'<small>At the desk</small>':''}<span class="vact">${v.member&&v.member.active?statusChip(v.member):''}<button class="btn sm ghost" data-act="visit-del" data-id="${esc(v.id)}">Remove</button></span></span></li>`).join('')}</ul>`
+    :`<p class="hint">${live?'No one yet today.':'No check-ins that day.'}</p>`;
+  openDlg(`<h2>${live?'In today':'Check-ins, '+esc(fmtDay(d))}</h2>
+    <label class="field vday"><span>Day</span><input type="date" id="v-day" value="${d}" max="${today}"></label>${body}`,()=>false,true);
 }
 function visitsCard(m){
-  const no=memberNoOf(m.memberNo), list=memberVisits(visits,m), inToday=list.some(v=>dayOf(v.at)===today);
+  if(hist.id!==m.id&&db)loadHistory(m);
+  const h=hist.id===m.id?hist:{}, seen=new Set();
+  // today's live visits (desk check-ins show at once) plus the history read when the page opened
+  const list=[...memberVisits(visits,m),...memberVisits(h.list||[],m)].filter(v=>!seen.has(v.id)&&seen.add(v.id)).sort((a,b)=>b.at-a.at);
+  const no=memberNoOf(m.memberNo), inToday=list.some(v=>dayOf(v.at)===today);
   const act=!no?'':inToday?'<span class="chip ok">In today</span>':`<button class="btn sm" data-act="mark-in" data-id="${esc(m.id)}">Check in</button>`;
-  const body=list.length?`<ul class="vlist">${list.map(v=>`<li><span class="grow"><b>${dayLabel(v.at)}</b>${v.out?`<small>${leftText(v)}</small>`:''}</span><time class="vt">${timeOf(v.at)}${v.how==='desk'?', at the desk':''}</time></li>`).join('')}</ul>`:'<p class="hint">No visits in the last 30 days.</p>';
+  const body=list.length?`<ul class="vlist">${list.map(v=>`<li><span class="grow"><b>${dayLabel(v.at)}</b>${v.out?`<small>${leftText(v)}</small>`:''}</span><time class="vt">${timeOf(v.at)}${v.how==='desk'?', at the desk':''}</time></li>`).join('')}</ul>`:(h.err?'<p class="hint">Couldn’t load visits. Open this page again to retry.</p>':h.list?'<p class="hint">No visits yet.</p>':'<p class="hint">Loading visits…</p>');
   return `<div class="card" id="visits"><div class="rowline card-head"><h2>Visits</h2>${act}</div>${body}</div>`;
 }
 
@@ -873,7 +915,7 @@ const ACT={
   signout:()=>{if(phase==='ready'&&!confirm(`Sign out of ${GYM} on this device?`))return;doSignOut()},
   'dlg-close':()=>dlg.close(),
   'toggle-arch':()=>{ui.showArchived=!ui.showArchived;render()},
-  'open-member':id=>{ui.member=id;tab='member';render();window.scrollTo(0,0)},
+  'open-member':id=>{ui.member=id;hist={id:null,list:null,err:false};tab='member';render();window.scrollTo(0,0)},
   'member-new':()=>memberForm(),
   'scan':()=>startScan(ANDROID),
   'scan-pick':()=>startScan(false),
@@ -913,10 +955,12 @@ const ACT={
     b.commit().catch(e=>{console.error(e);deskPending.delete(vid);visits=visits.filter(v=>v.id!==vid);toast(e.code==='permission-denied'?'Already checked in today':'Couldn’t check in. Try again.');render()});
     const v={id:vid,phone:'',no,at:Date.now(),out:null,how:'desk'};deskPending.set(vid,v);if(!visits.some(x=>x.id===vid))visits.push(v);render();toast(m.name+' checked in')},
   // The desk removes a check-in made by mistake.
-  'visit-del':id=>{const v=todayVisits(visits,state.members,today).find(x=>x.id===id);if(!v||!db)return;
+  'visit-del':id=>{const d=document.getElementById('v-day')?.value||today,src=d===today?visits:(dayView&&dayView.list)||[];
+    const v=todayVisits(src,state.members,d).find(x=>x.id===id);if(!v||!db)return;
     if(!confirm(`Remove ${v.member?v.member.name+' (#'+v.member.memberNo+')':visitWho(v)||'this visit'}, checked in at ${timeOf(v.at)}?`))return;
     const b=writeBatch(db);b.delete(doc(db,...BASE,'visits',id));b.commit().catch(e=>{console.error(e);toast('Couldn’t remove. Try again.')});
-    deskPending.delete(id);visits=visits.filter(x=>x.id!==id);inTodayDlg();toast('Check-in removed')},
+    deskPending.delete(id);visits=visits.filter(x=>x.id!==id);if(dayView&&dayView.list)dayView.list=dayView.list.filter(x=>x.id!==id);
+    if(hist.list)hist.list=hist.list.filter(x=>x.id!==id);inTodayDlg(d);toast('Check-in removed')},
   'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state[QR[qrKind].key]=randomKey(24);save();qrDialog();toast('New code made')},
   'qr-desk':()=>{const url=qrUrl()+'&desk=1';(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Desk link copied'),()=>toast('Copy failed. Add &desk=1 to the link.'))},
   'qr-copy':()=>{const url=qrUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const p=document.getElementById('qr-link');if(p)getSelection().selectAllChildren(p);toast('Copy the selected link')})},
@@ -992,6 +1036,7 @@ document.addEventListener('keydown',e=>{const t=e.target;if((e.key==='Enter'||e.
 document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;opener=t;if(t.tagName==='A')e.preventDefault();const f=ACT[t.dataset.act];if(f)f(t.dataset.id,t)});
 const previewMember=()=>sampleMember();
 document.addEventListener('change',e=>{
+  if(e.target.id==='v-day'){const d=e.target.value;if(!isRealDate(d)||d>today)return;if(d===today)inTodayDlg();else if(dayView&&dayView.d===d&&!dayView.err)inTodayDlg(d);else{dayView={d,list:null,err:false};inTodayDlg(d);dayVisits(d)}return}
   const t=e.target;
   if(t.id==='r-month'&&t.value){ui.month=t.value;render()}
   else if(t.id==='set-msg'){state.waTemplate=t.value.trim().slice(0,1000)||DEFAULT_MSG;save();toast('Message saved')}
@@ -1028,6 +1073,7 @@ function refreshDay(){
   const t=ymd(new Date());if(t===today)return;
   const wasMonth=ui.month===thisMonth;
   today=t;thisMonth=t.slice(0,7);
+  if(relistenVisits)relistenVisits();
   if(wasMonth)ui.month=thisMonth;
   if(phase==='ready')softRender();
 }

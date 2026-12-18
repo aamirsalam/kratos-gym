@@ -71,8 +71,14 @@ still show against the right member.
 To collect shows **In today: N**, which opens today's list with the time, member ID and name (or "Not a member"),
 when they left and how long they stayed, the plan status, and **Remove** for a check-in made by mistake. Each
 member page shows the member ID, lists their visits from the last 30 days and has a **Check in** button for the
-desk, which works without a phone number. The app loads only the last 30 days of visits; older ones stay in
-Firestore. Visits and the check-in key are not in backup files.
+desk, which works without a phone number. Visits and the check-in key are not in backup files.
+
+**Reads.** The app listens to today's visits only, so a fresh start reads one day (about 100 documents), not a
+month. The day picker in In today reads a past day once. Opening a member page reads that member's last 60
+visits once, any age. That query uses the two `visits` indexes in `firestore.indexes.json` (`no` + `at`,
+`phone` + `at`). The deploy workflow sends only hosting and rules, so deploy the indexes once by hand:
+`firebase deploy --only firestore:indexes --project <test or prod>`. Until they are built, the member page
+reads all of that member's visits without ordering and sorts them in the app, which works but reads more.
 
 ## Admission details
 
