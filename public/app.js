@@ -1,7 +1,7 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
 import {PROFILE,cleanProfile,normPhone,pickScan,TERMS_VERSION} from './fields.js';
-import {visitId,phone10,dayOf,atMs,todayVisits,memberVisits,keyHash} from './visits.js';
+import {visitId,phone10,dayOf,atMs,todayVisits,memberVisits,keyHash,greetId,firstName} from './visits.js';
 import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
@@ -63,6 +63,8 @@ let visits=[];
 // Desk check-ins not yet confirmed by the server. A pending server time leaves them out of the query,
 // so they are kept here until the listener returns them.
 const deskPending=new Map();
+// Public first names for the check-in greeting (see visits.js), as the server has them; null until loaded.
+let greet=null, greetBusy=false, greetAgain=false;
 const clean=o=>JSON.parse(JSON.stringify(o));
 const sortKeys=v=>Array.isArray(v)?v.map(sortKeys):(v&&typeof v==='object')?Object.keys(v).sort().reduce((o,k)=>(o[k]=sortKeys(v[k]),o),{}):v;
 const stable=o=>JSON.stringify(sortKeys(o));
@@ -92,6 +94,28 @@ function save(extraDeletes=[]){
     ops.slice(i,i+400).forEach(o=>o.d?b.set(o.ref,o.d):b.delete(o.ref));
     b.commit().catch(e=>{console.error(e);toast(e.code==='permission-denied'?'This account cannot save changes':'Could not sync — will retry when online')});
   }
+  syncGreet();
+}
+// Keep studios/<id>/greet in step with the members: one {n: first name} per active member with a phone,
+// under the current check-in code. Writes only what differs, so most calls write nothing.
+async function syncGreet(){
+  const ck=state.checkinKey;
+  if(phase!=='ready'||!db||!greet||!ck)return;
+  if(greetBusy){greetAgain=true;return}
+  greetBusy=true;
+  try{
+    const want=new Map();
+    for(const m of state.members){if(m.active===false)continue;const n=firstName(m.name),id=n&&await greetId(ck,m.phone);if(id)want.set(id,n)}
+    if(ck!==state.checkinKey){greetAgain=true;return}
+    const ops=[];
+    want.forEach((n,id)=>{if(greet.get(id)!==n)ops.push([id,n])});
+    greet.forEach((_,id)=>{if(!want.has(id))ops.push([id])});
+    for(let i=0;i<ops.length;i+=400){const b=writeBatch(db);
+      ops.slice(i,i+400).forEach(([id,n])=>n?b.set(doc(db,...BASE,'greet',id),{n}):b.delete(doc(db,...BASE,'greet',id)));
+      b.commit().catch(e=>console.error(e))}
+    ops.forEach(([id,n])=>n?greet.set(id,n):greet.delete(id));
+  }catch(e){console.error(e)}
+  finally{greetBusy=false;if(greetAgain){greetAgain=false;syncGreet()}}
 }
 function stopSync(){unsub.forEach(f=>{try{f()}catch(e){}});unsub=[]}
 function softRender(){if(dlg.open){pendingRender=true;return}render()}
@@ -104,6 +128,7 @@ function onData(name,snap,sig,apply){
   if(phase==='loading'&&SOURCES.every(n=>loaded[n])&&(serverSynced||state.members.length)){phase='ready';changed=true}
   if(changed&&phase==='ready'&&serverSynced&&(rechain()||synced.pub!==stable({plans:publicPlans(state.plans)})))save();
   if(changed&&phase==='ready')softRender();
+  if(changed&&phase==='ready'&&serverSynced)syncGreet();
 }
 // Two devices that took a payment for the same member offline both extended from the same paidUntil.
 // Once the server copy is complete, move the overlapping cover periods so both payments count.
@@ -126,7 +151,7 @@ function scheduleResync(now){
 }
 function subscribe(keep){
   stopSync();
-  if(!keep){synced={settings:null};COLS.forEach(c=>synced[c]=new Map());sigs={};serverSynced=false;state=fresh();joinReqs=[];visits=[]}
+  if(!keep){synced={settings:null};COLS.forEach(c=>synced[c]=new Map());sigs={};serverSynced=false;state=fresh();joinReqs=[];visits=[];greet=null}
   loaded={};server={};
   const onErr=e=>{console.error(e);
     if(e.code==='permission-denied'){phase='denied';stopSync();render();return}
@@ -151,6 +176,11 @@ function subscribe(keep){
       state[c]=rows.map(([id,d])=>({id,...d}));
     });
   },onErr)));
+  // Not one of SOURCES either: a missing rule only means no greeting on the check-in page.
+  unsub.push(onSnapshot(collection(db,...BASE,'greet'),opts,snap=>{
+    greet=new Map(snap.docs.map(x=>[x.id,(x.data()||{}).n]));
+    if(serverSynced)syncGreet();
+  },e=>{if(e.code==='permission-denied'){greet=null;return}onErr(e)}));
   // Not one of SOURCES: the app does not wait for it, and a missing rule only hides the requests.
   unsub.push(onSnapshot(collection(db,...BASE,'joinRequests'),opts,snap=>{
     const ms=x=>x&&typeof x.toMillis==='function'?x.toMillis():0;

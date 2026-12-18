@@ -3,7 +3,7 @@
 // It never reads member data, so it cannot show names; the owner matches numbers to members in the app.
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {initializeFirestore,doc,getDoc,setDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
-import {visitId,phone10,dayOf,keyHash} from './visits.js';
+import {visitId,phone10,dayOf,keyHash,greetId} from './visits.js';
 
 const STUDIO='kratos',SAVED='kratos-checkin-phone';
 const ENV=window.KRATOS_ENV||null;
@@ -61,10 +61,14 @@ async function start(){
     if(!navigator.onLine)return fail('No internet. Try again.');
     err.hidden=true;btn.disabled=true;btn.textContent='Checking in…';
     try{
+      // look up the first name while the visit saves; no name (or no answer in 3 s) keeps the plain heading
+      const hello=greetId(key,n).then(id=>Promise.race([getDoc(doc(db,'studios',STUDIO,'greet',id)),new Promise(r=>setTimeout(r,3000))]))
+        .then(s=>s&&s.exists()&&typeof s.data().n==='string'?s.data().n.slice(0,30):'').catch(()=>'');
       const write=setDoc(doc(db,'studios',STUDIO,'visits',visitId(dayOf(Date.now()),n)),{phone:n,at:serverTimestamp(),how:'qr',key});
       await Promise.race([write,new Promise((_,r)=>setTimeout(()=>r({code:'timeout'}),15000))]);
       localStorage.setItem(SAVED,n);
-      screen("You're in",true,el('p',{},'Checked in with ',last4(n),'.'),time(),cheer());
+      const name=await hello;
+      screen(name?`Hello ${name}`:"You're in",true,el('p',{},name?"You're in with ":'Checked in with ',last4(n),'.'),time(),cheer());
     }catch(x){
       if(x&&x.code==='permission-denied'){
         if(current===null)return fail('Couldn’t check you in. Scan the code at the door again.');

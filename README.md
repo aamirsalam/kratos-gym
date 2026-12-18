@@ -47,7 +47,12 @@ The app rewrites it whenever plans change. If it can't load, the page still work
 Settings → **Check-in QR code** shows a second QR code, with its own link, Copy, Print and **Make a new code**.
 Put it at the door. A member scans it, types their mobile number once (the phone remembers it) and taps
 **I'm here**. That saves one visit for that number for the day: `studios/kratos/visits/<day>_<10 digits>`.
-The page never reads member data, so it shows only the last 4 digits, never a name. A second check-in the same
+After a check-in the page says **Hello <first name>**. For that, the owner app keeps one public doc per active
+member with a phone in `studios/kratos/greet/<id>`, holding only `{n: first name}`. The id is a SHA-256 of the
+check-in key and the 10-digit number, so the list holds no numbers, and the rules allow reading one doc by its
+id but not listing them. The trade-off: someone with the door link and a person's number can learn that
+person's first name and that they are a member. **Make a new code** replaces every id. A number with no member
+gets the plain "You're in" and the last 4 digits. A second check-in the same
 day says "Already checked in". An old code says to scan the code at the door: the app publishes a SHA-256
 hash of the current key in `public/checkin`, so the page can tell without seeing the key.
 
