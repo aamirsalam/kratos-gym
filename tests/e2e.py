@@ -549,8 +549,8 @@ async def checkin(b):
           and isinstance(v[f'{today}_9876543210']['at'], (int, float)), v)
     txt = await pg.inner_text('main')
     check('done screen greets the member by first name', await pg.inner_text('.done h1') == 'Hello Meera'
-          and "You're in" in await pg.inner_text('.done'), await pg.inner_text('.done'))
-    check('done screen shows the last 4 digits, not the whole number', '3210' in txt and '98765' not in txt, txt)
+          and "You're checked in." in await pg.inner_text('.done'), await pg.inner_text('.done'))
+    check('with a name, the done screen shows no digits of the number', '3210' not in txt and '98765' not in txt, txt)
     cheer = await pg.evaluate("(()=>{const c=document.querySelector('.done .cheer');return c&&c.textContent})()")
     check('done screen ends with a short line for the workout', cheer in ('Have a strong session.', 'You showed up. The hard part is done.',
           'One more day in the book.', 'Train well, and drink water between sets.'), cheer)
@@ -559,6 +559,17 @@ async def checkin(b):
     await pg.click('form button'); await pg.wait_for_timeout(300)
     check('a second check-in the same day says already in, still one visit', len(visits(await fs(pg))) == 1
           and 'already' in (await pg.inner_text('main')).lower())
+    # desk mode: a shared phone at the counter
+    await pg.goto(URL + 'checkin.html?k=' + CKEY + '&desk=1'); await pg.wait_for_timeout(300)
+    check('desk mode starts empty and does not promise to remember', await pg.input_value('#c-phone') == ''
+          and 'remembers' not in await pg.inner_text('main'), await pg.inner_text('main'))
+    await pg.fill('#c-phone', '98765 43299'); await pg.click('form button'); await pg.wait_for_timeout(300)
+    check('without a name, the done screen shows the last 4 digits', 'Checked in with' in await pg.inner_text('.done')
+          and '3299' in await pg.inner_text('.done') and '98765' not in await pg.inner_text('.done') and len(visits(await fs(pg))) == 2)
+    check('desk mode keeps no number on the phone', await pg.evaluate("localStorage.getItem('kratos-checkin-phone')") == '9876543210')
+    await pg.wait_for_timeout(8500)
+    check('desk mode goes back to an empty form for the next member', await pg.locator('.done').count() == 0
+          and await pg.input_value('#c-phone') == '' and await pg.inner_text('form button') == "I'm here")
     src = open(os.path.join(ROOT, 'public', 'checkin.js'), encoding='utf8').read()
     check('check-in page never touches member data', "'members'" not in src and 'members/' not in src)
     check('no JS errors (check-in)', not pg.errors, pg.errors[:2])
@@ -591,6 +602,10 @@ async def checkinapp(b):
     check('members with a phone get a public first name, keyed by code and number only', gr.get(gid(ck, '9876543210')) == {'n': 'Vera'}
           and gr.get(gid(ck, '9000000002')) == {'n': 'Desk'} and all(set(v) == {'n'} for v in gr.values())
           and not any('Visit' in v['n'] or '98765' in k for k, v in gr.items()), gr)
+    await pg.evaluate("window.__clip=null;Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:t=>{window.__clip=t;return Promise.resolve()}}})")
+    await pg.click('[data-act=qr-desk]'); await pg.wait_for_timeout(100)
+    clip = await pg.evaluate('window.__clip')
+    check('check-in QR offers a desk link that opens desk mode', clip is not None and clip.endswith('checkin.html?k=' + ck + '&desk=1'), clip)
     jk = st.get('joinKey')
     await pg.click('[data-act=qr-new]'); await pg.wait_for_timeout(300)
     st2 = (await fs(pg))['studios/kratos']; ck2 = st2.get('checkinKey')
@@ -656,6 +671,7 @@ async def joinapp(b):
     check('QR dialog has a close X at the top right', x is not None and x[0] == 'Close' and x[1] < 30 and x[2] < 30 and x[3], x)
     check('QR dialog has no Done button or long text', await pg.locator('dialog >> text=Done').count() == 0
           and all(len(t) <= 40 for t in await pg.locator('dialog .hint').all_inner_texts()), await pg.locator('dialog .hint').all_inner_texts())
+    check('join QR has no desk link', await pg.locator('[data-act=qr-desk]').count() == 0)
     check('QR card focuses Copy link', await pg.evaluate("document.activeElement.dataset.act") == 'qr-copy')
     await pg.evaluate("window.print=()=>{window.__printed=document.body.classList.contains('print-qr')}")
     await pg.click('[data-act=qr-print]')

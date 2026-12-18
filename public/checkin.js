@@ -8,7 +8,10 @@ import {visitId,phone10,dayOf,keyHash,greetId} from './visits.js';
 const STUDIO='kratos',SAVED='kratos-checkin-phone';
 const ENV=window.KRATOS_ENV||null;
 const main=document.getElementById('main');
-const key=new URLSearchParams(location.search).get('k')||'';
+const qs=new URLSearchParams(location.search),key=qs.get('k')||'';
+// &desk=1: a shared phone at the counter. It keeps no number and clears itself for the next member.
+const DESK=qs.get('desk')==='1';
+const remember=n=>{if(!DESK)localStorage.setItem(SAVED,n)};
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
 const time=()=>el('time',{textContent:new Date().toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'})});
 
@@ -39,15 +42,16 @@ async function start(){
   if(current===false)return oldCode();
 
   const err=el('p',{className:'err',id:'c-err',role:'alert'});err.hidden=true;
-  const phone=el('input',{type:'tel',id:'c-phone',maxLength:20,autocomplete:'tel',inputMode:'tel',required:true,value:localStorage.getItem(SAVED)||''});
+  const phone=el('input',{type:'tel',id:'c-phone',maxLength:20,autocomplete:'tel',inputMode:'tel',required:true,value:DESK?'':localStorage.getItem(SAVED)||''});
   const btn=el('button',{type:'submit',textContent:"I'm here"});
   const label=el('label',{className:'field'},el('span',{textContent:'Mobile number'}),phone);
   const form=el('form',{noValidate:true},
     el('h1',{textContent:'Check in'}),
-    el('p',{textContent:'This phone remembers your number for next time.'}),
+    ...DESK?[]:[el('p',{textContent:'This phone remembers your number for next time.'})],
     label,err,btn);
   main.append(form);
   if(!phone.value)phone.focus();
+  const next=()=>{if(!DESK)return;setTimeout(()=>{main.querySelector('.done')?.remove();phone.value='';btn.disabled=false;btn.textContent="I'm here";main.append(form);phone.focus()},8000)};
 
   const fail=(text,bad)=>{err.textContent=text;err.hidden=false;btn.disabled=false;btn.textContent="I'm here";
     if(bad){phone.setAttribute('aria-invalid','true');phone.setAttribute('aria-describedby','c-err');phone.focus()}
@@ -66,14 +70,17 @@ async function start(){
         .then(s=>s&&s.exists()&&typeof s.data().n==='string'?s.data().n.slice(0,30):'').catch(()=>'');
       const write=setDoc(doc(db,'studios',STUDIO,'visits',visitId(dayOf(Date.now()),n)),{phone:n,at:serverTimestamp(),how:'qr',key});
       await Promise.race([write,new Promise((_,r)=>setTimeout(()=>r({code:'timeout'}),15000))]);
-      localStorage.setItem(SAVED,n);
+      remember(n);
       const name=await hello;
-      screen(name?`Hello ${name}`:"You're in",true,el('p',{},name?"You're in with ":'Checked in with ',last4(n),'.'),time(),cheer());
+      // the name already confirms the number, so it is shown only when there is no name
+      screen(name?`Hello ${name}`:"You're in",true,name?el('p',{textContent:"You're checked in."}):el('p',{},'Checked in with ',last4(n),'.'),time(),cheer());
+      next();
     }catch(x){
       if(x&&x.code==='permission-denied'){
         if(current===null)return fail('Couldn’t check you in. Scan the code at the door again.');
-        localStorage.setItem(SAVED,n);
+        remember(n);
         screen('Already checked in',false,el('p',{},'You checked in today with ',last4(n),'.'));
+        next();
       }else fail('No internet. Try again.');
     }
   });

@@ -322,6 +322,7 @@ function qrDialog(kind=qrKind){
     <div class="qr">${qrSvg(url,6)}</div>
     <p class="qr-url" id="qr-link">${esc(url)}</p>
     <div class="qr-acts"><button type="button" class="btn" data-act="qr-copy">Copy link</button><button type="button" class="btn" data-act="qr-print">Print</button></div>
+    ${kind==='checkin'?`<p class="qr-desk">For a shared phone at the desk. <button type="button" class="link u" data-act="qr-desk">Copy desk link</button></p>`:''}
     <p class="qr-foot"><button type="button" class="link u" data-act="qr-new">Make a new code</button></p>`,()=>false,true);
   dlg.querySelector('[data-act=qr-copy]').focus();
 }
@@ -906,6 +907,7 @@ const ACT={
     b.commit().catch(e=>{console.error(e);deskPending.delete(vid);visits=visits.filter(v=>v.id!==vid);toast(e.code==='permission-denied'?'Already checked in today':'Couldn’t check in. Try again.');render()});
     const v={id:vid,phone:n,at:Date.now(),how:'desk'};deskPending.set(vid,v);if(!visits.some(x=>x.id===vid))visits.push(v);render();toast(m.name+' checked in')},
   'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state[QR[qrKind].key]=randomKey(24);save();qrDialog();toast('New code made')},
+  'qr-desk':()=>{const url=qrUrl()+'&desk=1';(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Desk link copied'),()=>toast('Copy failed. Add &desk=1 to the link.'))},
   'qr-copy':()=>{const url=qrUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const p=document.getElementById('qr-link');if(p)getSelection().selectAllChildren(p);toast('Copy the selected link')})},
   'qr-print':()=>{const url=qrUrl(),pq=document.getElementById('print-qr'),[t,p]=QR[qrKind].print;
     pq.innerHTML=`<img src="logo.svg" alt="" width="96" height="96"><h1>${t}</h1><p>${p}</p><div class="qr">${qrSvg(url,10)}</div><p class="url">${esc(url)}</p>`;
