@@ -229,6 +229,9 @@ nav[hidden]{display:none!important}
 .vlist small{display:block;color:var(--muted);font-size:13px}
 .vlist .grow{min-width:0;overflow-wrap:anywhere}
 .vt{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
+/* In today: the plan chip and Remove sit under the name, so a phone keeps the name on one line */
+.vlist .vact{display:flex;align-items:center;gap:8px;margin-top:6px}.vlist .vact .chip{margin:0}
+.idchip{font:700 13px/1 var(--font-body);font-variant-numeric:tabular-nums;padding:5px 9px;border-radius:8px;background:var(--raise);color:var(--ink);border:1px solid var(--line);white-space:nowrap}
 .reports-row{min-height:56px;transition:background-color .15s var(--ease-out),transform .12s var(--ease-out)}
 .reports-row:active{transform:scale(.98)}
 @media (hover:hover) and (pointer:fine){.reports-row:hover{background:var(--raise)}}

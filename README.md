@@ -45,21 +45,34 @@ The app rewrites it whenever plans change. If it can't load, the page still work
 ## Check-in QR code (members mark themselves in)
 
 Settings → **Check-in QR code** shows a second QR code, with its own link, Copy, Print and **Make a new code**.
-Put it at the door. A member scans it, types their mobile number once (the phone remembers it) and taps
-**I'm here**. That saves one visit for that number for the day: `studios/kratos/visits/<day>_<10 digits>`.
-After a check-in the page says **Hello <first name>**. For that, the owner app keeps one public doc per active
-member with a phone in `studios/kratos/greet/<id>`, holding only `{n: first name}`. The id is a SHA-256 of the
-check-in key and the 10-digit number, so the list holds no numbers, and the rules allow reading one doc by its
-id but not listing them. The trade-off: someone with the door link and a person's number can learn that
-person's first name and that they are a member. **Make a new code** replaces every id. A number with no member
-gets the plain "You're in" and the last 4 digits. A second check-in the same
-day says "Already checked in". An old code says to scan the code at the door: the app publishes a SHA-256
-hash of the current key in `public/checkin`, so the page can tell without seeing the key.
+Put it at the door. A member scans it, types their **member ID** (the phone remembers it) and taps
+**I'm here**. That saves one visit for that member for the day: `studios/kratos/visits/<day>_<member ID>`,
+`{no, at, how, key}`. The page says **Hearty welcome <first name>**. **Check out** under the form opens the
+check-out form: the member types their ID again and the visit gets the time they left (`out`), once.
+A success screen goes back to the form after 30 seconds (8 on a desk phone), so an old screen can't pass as today's.
 
-To collect shows **In today: N**, which opens today's list with the time, the name (or "Not a member" and the
-number) and the plan status. Each member page lists their visits from the last 30 days and has a **Check in**
-button for the desk. The app loads only the last 30 days of visits; older ones stay in Firestore. Visits and
-the check-in key are not in backup files.
+**Member IDs.** Every member has a fixed number from 1, separate from the Admission no. The first time the app
+loads, members are numbered by joining date, and members who joined the same day A–Z; each new member gets the
+next number. Numbers never change. A backup keeps them; a repeated number is dropped and that member gets a new one.
+
+**Greeting.** The owner app keeps one public doc per active member in `studios/kratos/greet/<id>`, holding only
+`{n: first name}`. The id is a SHA-256 of the check-in key and the member ID, and the rules allow reading one doc
+by its id but not listing them. An ID with no greeting doc is refused on the page ("No member has ID 57"), so
+inactive members are checked in from their member page. **Make a new code** replaces every id.
+
+**The trade-off, agreed with the owner:** member IDs are short, so someone with the door link could try numbers
+to learn members' first names, or check someone else in or out. The page shows nothing but a first name.
+
+A second check-in the same day says "Already checked in"; a second check-out says "Already checked out". An old
+code says to scan the code at the door: the app publishes a SHA-256 hash of the current key in `public/checkin`,
+so the page can tell without seeing the key. Visits saved before member IDs (`<day>_<10 digits>`, `{phone}`)
+still show against the right member.
+
+To collect shows **In today: N**, which opens today's list with the time, member ID and name (or "Not a member"),
+when they left and how long they stayed, the plan status, and **Remove** for a check-in made by mistake. Each
+member page shows the member ID, lists their visits from the last 30 days and has a **Check in** button for the
+desk, which works without a phone number. The app loads only the last 30 days of visits; older ones stay in
+Firestore. Visits and the check-in key are not in backup files.
 
 ## Admission details
 
