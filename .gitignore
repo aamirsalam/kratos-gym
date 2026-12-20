@@ -2,3 +2,4 @@ public/config.js
 .firebase/
 *.log
 .superpowers/
+__pycache__/
