@@ -141,7 +141,7 @@ async def core(b):
     check('{id} fills in the member ID in the reminder', 'member ID ' in pv and '{id}' not in pv and pv.split('member ID ')[1].strip().isdigit(), pv)
     await pg.fill('#set-receipt', 'Thanks, ID {id}'); await pg.dispatch_event('#set-receipt', 'input'); await pg.wait_for_timeout(100)
     pv = await pg.inner_text('#receipt-preview')
-    check('{id} fills in the member ID in the receipt', '{id}' not in pv and pv.split('ID ')[1].strip().isdigit(), pv)
+    check('{id} fills in the member ID in the receipt', '{id}' not in pv and 'ID ' in pv and pv.split('ID ')[1].strip().isdigit(), pv)
     check('the template hints list {id}', await pg.locator('.hint code', has_text='{id}').count() == 2)
     await pg.click('text=Advanced'); await pg.click('text=Erase all data'); await pg.wait_for_timeout(300)
     check('erase deletes cloud docs', not members(await fs(pg)))
@@ -455,6 +455,8 @@ async def join(b):
     # public join page: no sign-in, writes a join request only when the key matches settings.joinKey
     ctx, pg = await new_page(b, mobile=True)
     await pg.goto(URL + 'join.html?k=' + KEY); await pg.wait_for_timeout(200)
+    check('join page starts App Check before sending anything', await pg.evaluate('window.__appCheck') == 1
+          and await pg.evaluate('window.__appCheckKey') == 'fake-site-key')
     plans = [{'id': 'monthly', 'name': 'Monthly', 'price': 1000, 'days': 30}, {'id': 'half', 'name': '6 months', 'price': 5000, 'days': 180}]
     await pg.evaluate(f"window.__fakeRemote('studios/kratos',{{joinKey:'{KEY}'}})")
     await pg.evaluate(f"window.__fakeRemote('studios/kratos/public/plans',{json.dumps({'plans': plans})})")
@@ -533,6 +535,7 @@ async def checkin(b):
     check('an old check-in code shows a message and no form', await pg.locator('form').count() == 0
           and 'scan' in (await pg.inner_text('main')).lower())
     await pg.goto(URL + 'checkin.html?k=' + CKEY); await pg.wait_for_timeout(300)
+    check('check-in page starts App Check', await pg.evaluate('window.__appCheck') == 1)
     hero = await pg.evaluate("(()=>{const i=document.querySelector('.hero img');return i&&[i.getBoundingClientRect().width,i.getAttribute('alt')]})()")
     check('check-in page leads with a large helmet mark', hero is not None and hero[0] >= 88 and hero[1] == '', hero)
     logo = (await (await pg.request.get(URL + 'logo.svg')).text())
@@ -1042,7 +1045,8 @@ async def scan(b):
     form = os.path.join(ROOT, 'tests', 'fixtures', 'fake-form-1.jpg')
     await sign_in(pg)
     check('empty account offers Scan a paper form', await pg.locator('[data-act=scan-new]', has_text='Scan a paper form').count() == 1)
-    check('App Check not started before a scan', await pg.evaluate('window.__appCheck') is None)
+    check('App Check started at launch with the site key, tokens auto-refreshed', await pg.evaluate('window.__appCheck') == 1
+          and await pg.evaluate('window.__appCheckKey') == 'fake-site-key' and await pg.evaluate('window.__appCheckRefresh') is True)
     await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
     await pg.evaluate("window.__beeps=[];const s=OscillatorNode.prototype.start;OscillatorNode.prototype.start=function(...a){window.__beeps.push(this.frequency.value);return s.apply(this,a)};window.__revoked=0;const r=URL.revokeObjectURL;URL.revokeObjectURL=function(u){window.__revoked++;return r.call(URL,u)};0")
     async def tones(f): return await pg.evaluate(f'window.__beeps.filter(x=>x=={f}).length')   # 2093 Hz: last note of the success roll
@@ -1056,7 +1060,7 @@ async def scan(b):
     await pg.evaluate(f"localStorage.setItem('fake-scan',{json.dumps(json.dumps(reply))});localStorage.setItem('fake-scan-delay','1500')")
     async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
     await pg.wait_for_timeout(300)
-    check('Scan tap warms App Check before a photo is chosen', await pg.evaluate('window.__appCheck') == 1)
+    check('Scan tap reuses the App Check started at launch', await pg.evaluate('window.__appCheck') == 1)
     check('file picker is on the page while it is open (Safari drops an off-page one)', await pg.evaluate("document.querySelectorAll('input[type=file]').length") == 1)
     await (await fc.value).set_files(form); await pg.wait_for_timeout(500)
     check('file picker removed once a photo is chosen', await pg.evaluate("document.querySelectorAll('input[type=file]').length") == 0)
@@ -1099,7 +1103,7 @@ async def scan(b):
     check('photo sent as a JPEG, at most 1600px', img and img['mimeType'] == 'image/jpeg'
           and await pg.evaluate("(async d=>{const i=new Image();i.src='data:image/jpeg;base64,'+d;await i.decode();return Math.max(i.naturalWidth,i.naturalHeight)})(window.__aiImage.data)") <= 1600)
     check('App Check started once, limited-use tokens, model from config', await pg.evaluate('window.__appCheck') == 1 and await pg.evaluate('window.__appCheckKey') == 'fake-site-key'
-          and await pg.evaluate('window.__aiOpts.useLimitedUseAppCheckTokens') is True and await pg.evaluate('window.__appCheckRefresh') is False and await pg.evaluate('window.__aiModel.model') == 'gemini-3.8-flash'
+          and await pg.evaluate('window.__aiOpts.useLimitedUseAppCheckTokens') is True and await pg.evaluate('window.__aiModel.model') == 'gemini-3.8-flash'
           and await pg.evaluate("window.__aiModel.generationConfig.responseMimeType") == 'application/json')
     check('thinking low, request can be stopped', await pg.evaluate('window.__aiModel.generationConfig.thinkingConfig.thinkingLevel') == 'LOW'
           and await pg.evaluate('window.__aiReqOpts.signal instanceof AbortSignal'))

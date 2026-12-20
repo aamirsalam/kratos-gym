@@ -1,10 +1,10 @@
 // Reads page 1 of a paper admission form with Gemini, through Firebase AI Logic (Gemini Developer API).
 // Loaded only when the owner taps Scan (warm() runs while the camera is open). App Check (reCAPTCHA
-// Enterprise) starts here, on first use, so a gym that never scans never loads reCAPTCHA. The photo is shrunk, sent once and not kept.
+// Enterprise) is started by app.js at launch (see appcheck.js); this reuses it. The photo is shrunk, sent once and not kept.
 // The caller must still pass the reply through pickScan (public/fields.js): the model's answer is untrusted.
-import {initializeAppCheck,ReCaptchaEnterpriseProvider} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app-check.js';
 import {getAI,getGenerativeModel,GoogleAIBackend,Schema} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-ai.js';
 import {SCAN_KEYS} from './fields.js';
+import {startAppCheck} from './appcheck.js';
 
 const MAX_SIDE = 1600, TIMEOUT_MS = 90000;
 const PROMPT = `This photo is page 1 of a handwritten Kratos Gym membership form.
@@ -26,7 +26,7 @@ let ai = null, gm = null, thinking = true;
 // 'MINIMAL'. If a model refuses the level, readForm drops it and the model is built again without one.
 function model(app, cfg) {
   if (!ai) {
-    initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(cfg.recaptchaKey), isTokenAutoRefreshEnabled: false });
+    startAppCheck(app, cfg.recaptchaKey);   // no-op when app.js already started it
     ai = getAI(app, { backend: new GoogleAIBackend(), useLimitedUseAppCheckTokens: true });
   }
   if (!gm) {

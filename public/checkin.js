@@ -4,6 +4,7 @@
 // a first name by a hashed id (see visits.js), so it shows nothing else about anyone.
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {initializeFirestore,doc,getDoc,setDoc,updateDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
+import {startAppCheck,siteKey} from './appcheck.js';
 import {visitIdNo,memberNoOf,dayOf,keyHash,greetId} from './visits.js';
 
 const STUDIO='kratos',SAVED='kratos-checkin-id';
@@ -34,7 +35,9 @@ async function start(){
   if(!ENV||!ENV.firebase||!ENV.firebase.apiKey||ENV.firebase.apiKey.startsWith('REPLACE'))
     return screen('Not set up yet',false,el('p',{textContent:'Sign the book at the desk today.'}));
   if(!/^[A-Za-z0-9]{24}$/.test(key))return oldCode();
-  const db=initializeFirestore(initializeApp(ENV.firebase),{});
+  const fb=initializeApp(ENV.firebase);
+  startAppCheck(fb,siteKey(ENV));   // so check-in keeps working once App Check is enforced on Firestore
+  const db=initializeFirestore(fb,{});
   // The gym publishes a hash of the current key, so an old printed code is caught before anyone types,
   // and a refused write with a current key can only mean "already done today". null: couldn't check.
   let current=null;

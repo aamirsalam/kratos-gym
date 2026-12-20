@@ -2,8 +2,8 @@
 // __BUILD__ is replaced with the commit SHA by the deploy workflow, so every deploy gets a fresh cache.
 const CACHE = 'kratos-__BUILD__';
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.0/';
-const FILES = ['./', './index.html', './app.js', './backup.js', './billing.js', './fields.js', './scan.js', './visits.js', './boot.js', './config.js', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './logo.svg', './logo-small.svg', './durlin.svg', './qr.js'];
-const SDK_FILES = ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js'].map(f => SDK + f);
+const FILES = ['./', './index.html', './app.js', './appcheck.js', './backup.js', './billing.js', './fields.js', './scan.js', './visits.js', './boot.js', './config.js', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './logo.svg', './logo-small.svg', './durlin.svg', './qr.js'];
+const SDK_FILES = ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js', 'firebase-app-check.js'].map(f => SDK + f);
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => Promise.all([

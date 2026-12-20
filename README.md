@@ -107,6 +107,11 @@ marked as messaged (**Not sent** leaves it unmarked). **Make member** adds them 
   the optional admission details (see below), `terms`, the current `joinKey` and a server timestamp (`consent:true` is still accepted from join pages
   cached before the plan choice). Only allowlisted accounts can read or delete
   requests; nobody can change one. The page also has a hidden honeypot field for bots.
+- Firebase App Check (reCAPTCHA Enterprise, `public/appcheck.js`) starts on every page before Firestore: the
+  app, the join page and the check-in page. Once App Check is enforced on Firestore in the console, only
+  this site can write, so a script holding the printed key can't flood join requests or check-ins. It uses
+  the same site key as the form scan (`scan.recaptchaKey`); with no key set, App Check stays off. See
+  `docs/SETUP.md` → App Check on Firestore.
 - The join page needs the app deployed (it has no URL before that), and the service worker never
   caches it.
 - `tests/rules.emu.mjs` runs `firestore.rules` in the Firestore emulator (see Tests). Still send one
