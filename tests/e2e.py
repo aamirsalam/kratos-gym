@@ -141,7 +141,7 @@ async def core(b):
     check('{id} fills in the member ID in the reminder', 'member ID ' in pv and '{id}' not in pv and pv.split('member ID ')[1].strip().isdigit(), pv)
     await pg.fill('#set-receipt', 'Thanks, ID {id}'); await pg.dispatch_event('#set-receipt', 'input'); await pg.wait_for_timeout(100)
     pv = await pg.inner_text('#receipt-preview')
-    check('{id} fills in the member ID in the receipt', '{id}' not in pv and pv.split('ID ')[1].strip().isdigit(), pv)
+    check('{id} fills in the member ID in the receipt', '{id}' not in pv and 'ID ' in pv and pv.split('ID ')[1].strip().isdigit(), pv)
     check('the template hints list {id}', await pg.locator('.hint code', has_text='{id}').count() == 2)
     await pg.click('text=Advanced'); await pg.click('text=Erase all data'); await pg.wait_for_timeout(300)
     check('erase deletes cloud docs', not members(await fs(pg)))
