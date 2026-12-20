@@ -485,7 +485,7 @@ async function moveStats(oldKey,newKey){
   try{const snap=await getDocs(collection(db,...BASE,'stats')),b=writeBatch(db);let n=0;
     for(const x of snap.docs){const d=x.data(),no=memberNoOf(d.no);if(!no)continue;
       if(x.id!==await greetId(oldKey,no))continue;
-      const {key,...rest}=d;b.set(doc(db,...BASE,'stats',await greetId(newKey,no)),rest);b.delete(x.ref);n++}
+      const {key,...rest}=d;b.set(doc(db,...BASE,'stats',await greetId(newKey,no)),rest);b.delete(doc(db,...BASE,'stats',x.id));n++}
     if(n)await b.commit();
   }catch(e){console.error(e)}
 }
@@ -1164,7 +1164,7 @@ const ACT={
   demo:()=>{if(IS_PROD)return;if(state.members.length&&!confirm('Replace current data with sample data?'))return;loadDemo()},
   wipe:async()=>{if(!confirm('Erase ALL members and payments from your account (on every device)?'))return;if(prompt('Type ERASE to confirm')!=='ERASE')return;
     // payments outside the live window and goal progress are erased too
-    let extra=[];try{await loadOlder();extra=older.all.map(p=>doc(db,...BASE,'payments',p.id));(await getDocs(collection(db,...BASE,'stats'))).forEach(x=>extra.push(x.ref))}catch(e){console.error(e);toast('Couldn’t reach every payment. Try again when online.');return}
+    let extra=[];try{await loadOlder();extra=older.all.map(p=>doc(db,...BASE,'payments',p.id));for(const x of (await getDocs(collection(db,...BASE,'stats'))).docs)extra.push(doc(db,...BASE,'stats',x.id))}catch(e){console.error(e);toast('Couldn’t reach every payment. Try again when online.');return}
     older.all=[];older.mine.clear();state={...fresh(),joinKey:state.joinKey,checkinKey:state.checkinKey,visitGoal:state.visitGoal};ui.member=null;save(extra);render();toast('All data erased')},
 };
 
