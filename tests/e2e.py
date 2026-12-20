@@ -83,7 +83,11 @@ async def saved_and_redrawn(pg, sel):
     await pg.dispatch_event(sel, 'change')
     # a sync waits while the box has focus, then redraws once it's left
     await pg.evaluate(f"document.querySelector('{sel}').blur()")
-    await pg.wait_for_function(f"!document.querySelector('{sel}')?.dataset.stale")
+    # poll from here: the page's CSP blocks the string evaluation wait_for_function uses while polling
+    for _ in range(50):
+        if await pg.evaluate(f"!document.querySelector('{sel}')?.dataset.stale"): return
+        await pg.wait_for_timeout(100)
+    raise TimeoutError(f'{sel} was not redrawn after its save')
 
 async def core(b):
     ctx, pg = await new_page(b)
@@ -716,15 +720,15 @@ async def checkinapp(b):
     check('a checked-out visit shows when they left and how long they stayed', 'Left ' in t and stay_txt in t and '2 in now' in t.replace('\n', ' '), t)
     pg.dialogs.clear()
     await pg.locator('dialog [data-act=visit-del]').first.click(); await pg.wait_for_timeout(200)
-    check('Remove takes the visit off the list at once with Undo, no pop-up', '#777' not in await pg.inner_text('dialog')
+    check('Remove takes the visit off the list at once with Undo, no pop-up', '#777' not in await pg.inner_text('dialog .vlist')
           and await pg.locator('dialog #toast .toast-undo').count() == 1 and not pg.dialogs, await pg.inner_text('dialog'))
     await pg.click('dialog #toast .toast-undo'); await pg.wait_for_timeout(200)
-    check('Undo puts the visit back and nothing was deleted', '#777' in await pg.inner_text('dialog') and f'studios/kratos/visits/{today}_777' in await fs(pg))
+    check('Undo puts the visit back and nothing was deleted', '#777' in await pg.inner_text('dialog .vlist') and f'studios/kratos/visits/{today}_777' in await fs(pg))
     await pg.locator('dialog [data-act=visit-del]').first.click(); await pg.wait_for_timeout(300)
     check('the delete waits for Undo to run out', f'studios/kratos/visits/{today}_777' in await fs(pg))
     await pg.wait_for_timeout(5200)
     check('then the visit is deleted and stays off the list', f'studios/kratos/visits/{today}_777' not in await fs(pg)
-          and '#777' not in await pg.inner_text('dialog'), await pg.inner_text('dialog'))
+          and '#777' not in await pg.inner_text('dialog .vlist'), await pg.inner_text('dialog'))
     check('In today has a day picker set to today', await pg.input_value('#v-day') == today and await pg.get_attribute('#v-day', 'max') == today)
     g0 = await pg.evaluate('window.__gets||0')
     await pg.fill('#v-day', yday); await pg.dispatch_event('#v-day', 'change'); await pg.wait_for_timeout(300)
@@ -732,7 +736,7 @@ async def checkinapp(b):
     check('a past day loads once and lists that day only', 'Desk Dev' in t and 'Vera Visit' not in t and 'in now' not in t
           and 'In today' not in await pg.inner_text('dialog h2') and await pg.evaluate('window.__gets') == g0 + 1, t)
     await pg.locator('dialog [data-act=visit-del]').first.click(); await pg.wait_for_timeout(5300)
-    check('Remove works on a past day too', f'studios/kratos/visits/{yday}_9000000002' not in await fs(pg) and 'Desk Dev' not in await pg.inner_text('dialog'))
+    check('Remove works on a past day too', f'studios/kratos/visits/{yday}_9000000002' not in await fs(pg) and 'Desk Dev' not in await pg.evaluate("[...document.querySelectorAll('dialog form > *')].map(e=>e.textContent).join(' ')"))
     await pg.evaluate(f"window.__fakeRemote('studios/kratos/visits/{yday}_9000000002',{json.dumps(vis[yday + '_9000000002'])})")
     await pg.fill('#v-day', today); await pg.dispatch_event('#v-day', 'change'); await pg.wait_for_timeout(200)
     check('back to today shows the live list again', 'in now' in await pg.inner_text('dialog') and 'Vera Visit' in await pg.inner_text('dialog'))
@@ -825,7 +829,8 @@ async def joinapp(b):
     await pg.set_input_files('#import-file', files=[{'name': 'b.json', 'mimeType': 'application/json', 'buffer': json.dumps({**backup, 'joinKey': 'Z' * 24}).encode()}])
     await pg.wait_for_timeout(400)
     check('restore keeps joinKey', 'joinKey' not in backup and settings(await fs(pg)).get('joinKey') == key2)
-    await pg.click('text=Advanced'); await pg.click('text=Erase all data'); await pg.wait_for_timeout(300)
+    check('Advanced stays open after the restore redraws Settings', await pg.evaluate("document.querySelector('details.adv').open"))
+    await pg.click('text=Erase all data'); await pg.wait_for_timeout(300)
     check('erase keeps joinKey', settings(await fs(pg)).get('joinKey') == key2)
     await pg.click('nav >> text=Settings'); await pg.click('text=Advanced')
     await pg.set_input_files('#import-file', files=[{'name': 'b.json', 'mimeType': 'application/json', 'buffer': json.dumps(backup).encode()}])
