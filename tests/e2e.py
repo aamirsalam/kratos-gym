@@ -77,6 +77,12 @@ def member_named(d, name):
     return next((i, v) for i, v in members(d).items() if v['name'] == name)
 opened = lambda pg: pg.evaluate('window.__opened')
 
+async def saved_and_redrawn(pg, sel):
+    # Fire the box's change event (it saves) and wait until Settings has been redrawn from that save.
+    await pg.evaluate(f"document.querySelector('{sel}').dataset.stale='1'")
+    await pg.dispatch_event(sel, 'change')
+    await pg.wait_for_function(f"!document.querySelector('{sel}')?.dataset.stale")
+
 async def core(b):
     ctx, pg = await new_page(b)
     await pg.goto(URL); await pg.wait_for_timeout(300)
@@ -139,10 +145,14 @@ async def core(b):
     await pg.fill('#set-msg', 'Hi {name}, member ID {id}'); await pg.dispatch_event('#set-msg', 'input'); await pg.wait_for_timeout(100)
     pv = await pg.inner_text('#msg-preview')
     check('{id} fills in the member ID in the reminder', 'member ID ' in pv and '{id}' not in pv and pv.split('member ID ')[1].strip().isdigit(), pv)
+    # Moving focus out of a message box saves it, and the save redraws Settings. A redraw that lands mid-fill
+    # or mid-click undoes that step, so save the box first and wait for its redraw.
+    await saved_and_redrawn(pg, '#set-msg')
     await pg.fill('#set-receipt', 'Thanks, ID {id}'); await pg.dispatch_event('#set-receipt', 'input'); await pg.wait_for_timeout(100)
     pv = await pg.inner_text('#receipt-preview')
     check('{id} fills in the member ID in the receipt', '{id}' not in pv and 'ID ' in pv and pv.split('ID ')[1].strip().isdigit(), pv)
     check('the template hints list {id}', await pg.locator('.hint code', has_text='{id}').count() == 2)
+    await saved_and_redrawn(pg, '#set-receipt')
     await pg.click('text=Advanced'); await pg.click('text=Erase all data'); await pg.wait_for_timeout(300)
     check('erase deletes cloud docs', not members(await fs(pg)))
     await pg.click('nav >> text=Settings'); await pg.click('text=Sign out'); await pg.wait_for_timeout(500)
