@@ -248,6 +248,32 @@ t('visits by member number: added with the code, checked out once, nothing else 
   assert.ok(ok(await del('owner', np(12))), 'the desk removes a mistaken visit');
 });
 
+// Visit goal progress (public/goals.js): the check-in page steps a member's record on by one visit.
+t('goal progress: written with the check-in code only after a visit, one step at a time', async () => {
+  assert.ok(ok(await write('admin', 'studios/kratos', { plans: [], joinKey: KEY, checkinKey: CKEY })));
+  const sp = `studios/kratos/stats/${'b'.repeat(64)}`, wk = TODAY;
+  const st = { no: 41, t: 1, d: TODAY, per: 'week', p: wk, c: 1, g: null, s: 0, key: CKEY };
+  assert.ok(!ok(await write('public', sp, st)), 'no visit yet');
+  assert.ok(ok(await checkIn('public', `studios/kratos/visits/${TODAY}_41`, { no: 41, how: 'qr', key: CKEY })));
+  for (const [d, why] of [[{ ...st, key: 'X'.repeat(24) }, 'wrong code'], [{ ...st, t: 5 }, 'starts above one'],
+      [{ ...st, no: 42 }, 'another member'], [{ ...st, extra: 1 }, 'extra field'], [{ ...st, per: 'year' }, 'bad period'],
+      [{ ...st, c: 40 }, 'count too high']])
+    assert.ok(!ok(await write('public', sp, d)), why);
+  assert.ok(!ok(await write('public', `studios/kratos/stats/short`, st)), 'id is not a hash');
+  assert.ok(ok(await write('public', sp, st)));
+  assert.ok(ok(await read('public', sp)));
+  assert.ok(!ok(await write('public', sp, { ...st, t: 2 })), 'the same day counted twice');
+  for (const who of ['public', 'stranger', 'unverified']) {
+    assert.ok(!ok(await list(who, 'studios/kratos/stats')), who + ' listed progress');
+    assert.ok(!ok(await del(who, sp)), who + ' deleted progress');
+  }
+  const { key, ...mine } = st;
+  assert.ok(ok(await write('owner', sp, { ...mine, t: 9, s: 3 })), 'the owner may set any value');
+  assert.ok(!ok(await write('owner', sp, { ...mine, key: CKEY })), 'the owner never stores the code');
+  assert.ok(ok(await list('owner', 'studios/kratos/stats')));
+  assert.ok(ok(await del('owner', sp)));
+});
+
 t('greeting names: anyone may get one by its id, only the owner may list or write them', async () => {
   const gpath = `studios/kratos/greet/${'a'.repeat(64)}`;
   assert.ok(ok(await write('owner', gpath, { n: 'Meera' })));

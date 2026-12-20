@@ -6,6 +6,8 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-
 import {initializeFirestore,doc,getDoc,setDoc,updateDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
 import {startAppCheck,siteKey} from './appcheck.js';
 import {visitIdNo,memberNoOf,dayOf,keyHash,greetId} from './visits.js';
+import {goalOf,nextStats,progress} from './goals.js';
+import {winBlock,celebrate} from './wins.js';
 
 const STUDIO='kratos',SAVED='kratos-checkin-id';
 const ENV=window.KRATOS_ENV||null;
@@ -40,10 +42,11 @@ async function start(){
   const db=initializeFirestore(fb,{});
   // The gym publishes a hash of the current key, so an old printed code is caught before anyone types,
   // and a refused write with a current key can only mean "already done today". null: couldn't check.
-  let current=null;
+  let current=null,goal=null;
   try{
     const snap=await wait(getDoc(doc(db,'studios',STUDIO,'public','checkin')),5000);
     current=snap.exists()&&snap.data().keyHash===await keyHash(key);
+    if(current)goal=goalOf(snap.data().goal);   // visit goals, when the gym has turned them on
   }catch(e){}
   if(current===false)return oldCode();
 
@@ -76,6 +79,19 @@ async function start(){
   // first name for this ID under the current code; '' when no member has it
   const nameOf=async n=>{const s=await wait(getDoc(doc(db,'studios',STUDIO,'greet',await greetId(key,n))),15000);
     return s.exists()&&typeof s.data().n==='string'?s.data().n.slice(0,30):''};
+  // Visit goal progress: one read, and one write after a new visit. A slow or refused write only means no
+  // progress is shown; the check-in itself has already been saved.
+  const statsRef=async n=>doc(db,'studios',STUDIO,'stats',await greetId(key,n));
+  async function goalAfter(n,count){
+    if(!goal)return null;
+    try{
+      const ref=await statsRef(n),snap=await wait(getDoc(ref),6000),old=snap.exists()?snap.data():null,day=dayOf(Date.now());
+      const before=progress(old,day,goal),step=count?nextStats(old,day,n,goal):null;
+      if(!step)return {before,after:before};
+      await wait(setDoc(ref,{...step.stats,key}),6000);
+      return {before,after:progress(step.stats,day,goal),won:step.won,milestone:step.milestone};
+    }catch(x){return null}
+  }
 
   form.addEventListener('submit',async e=>{
     e.preventDefault();
@@ -92,7 +108,9 @@ async function start(){
       if(mode==='in'){
         await wait(setDoc(ref,{no:n,at:serverTimestamp(),how:'qr',key}),15000);
         remember(n);
-        done(`Hearty welcome ${name}`,true,el('p',{textContent:"You're checked in."}),time(),cheer());
+        const g=await goalAfter(n,true);
+        done(`Hearty welcome ${name}`,true,el('p',{textContent:"You're checked in."}),time(),...(g?[winBlock(g)]:[]),cheer());
+        if(g)celebrate(main.querySelector('.done'),g);
       }else{
         await wait(updateDoc(ref,{out:serverTimestamp(),key}),15000);
         remember(n);
@@ -104,8 +122,10 @@ async function start(){
       if(c==='permission-denied'){
         if(current===null)return fail('Couldn’t do that. Scan the code at the door again.');
         remember(n);
+        const g=mode==='in'?await goalAfter(n,false):null;
         done(mode==='in'?'Already checked in':'Already checked out',false,
-          el('p',{textContent:`${name}, you checked ${mode==='in'?'in':'out'} earlier today.`}));
+          el('p',{textContent:`${name}, you checked ${mode==='in'?'in':'out'} earlier today.`}),...(g?[winBlock(g)]:[]));
+        if(g)celebrate(main.querySelector('.done'),g);
       }else fail('No internet. Try again.');
     }
   });
