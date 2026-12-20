@@ -139,6 +139,11 @@ async def core(b):
     await pg.fill('#set-msg', 'Hi {name}, member ID {id}'); await pg.dispatch_event('#set-msg', 'input'); await pg.wait_for_timeout(100)
     pv = await pg.inner_text('#msg-preview')
     check('{id} fills in the member ID in the reminder', 'member ID ' in pv and '{id}' not in pv and pv.split('member ID ')[1].strip().isdigit(), pv)
+    # Save the reminder now and wait for the page to redraw from that save. Otherwise moving into the
+    # receipt box saves it on blur, and the redraw can land mid-fill and put back the saved receipt text.
+    await pg.evaluate("document.getElementById('set-msg').dataset.stale='1'")
+    await pg.dispatch_event('#set-msg', 'change')
+    await pg.wait_for_function("!document.getElementById('set-msg')?.dataset.stale")
     await pg.fill('#set-receipt', 'Thanks, ID {id}'); await pg.dispatch_event('#set-receipt', 'input'); await pg.wait_for_timeout(100)
     pv = await pg.inner_text('#receipt-preview')
     check('{id} fills in the member ID in the receipt', '{id}' not in pv and 'ID ' in pv and pv.split('ID ')[1].strip().isdigit(), pv)
