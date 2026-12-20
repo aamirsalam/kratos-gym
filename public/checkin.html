@@ -44,6 +44,51 @@ button.link{background:none;color:var(--accent-text);min-height:48px;margin-top:
 @keyframes pop{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:none}}
 .done{animation:pop .22s cubic-bezier(.23,1,.32,1)}
 @media (prefers-reduced-motion:reduce){.done{animation:none}}
+/* Visit goal block (wins.js). Motion uses transform and opacity only, from these tokens. */
+:root{--gold:#ffc94d;--dur-fast:200ms;--dur-base:300ms;--ease-out:cubic-bezier(.22,1,.36,1);--ease-pop:cubic-bezier(.34,1.56,.64,1)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0}
+.goal{margin:16px 0 0;padding:14px 0 0;border-top:1px solid var(--line);opacity:0;transform:translateY(8px);transition:opacity var(--dur-base) var(--ease-out),transform var(--dur-base) var(--ease-out)}
+.goal.shown{opacity:1;transform:none}
+.g-row{display:flex;justify-content:space-between;align-items:baseline;font-weight:600;color:var(--ink);margin:0 0 8px}
+.g-count{font-variant-numeric:tabular-nums}
+.g-count b{font:700 22px/1 var(--font-display);display:inline-block}
+.g-bar{position:relative;height:14px;border-radius:99px;background:var(--raise);overflow:hidden}
+.g-bar i{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(90deg,var(--accent),var(--accent-text));transform-origin:left;transition:transform 650ms var(--ease-out)}
+/* a light sweep across the full bar once the goal is hit */
+.g-bar::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.55) 50%,transparent 70%);transform:translateX(-100%);opacity:0}
+.goal.hit .g-bar i{background:linear-gradient(90deg,var(--ok),#a6f0c6)}
+.goal.hit .g-bar::after{animation:sweep 900ms var(--ease-out) 120ms 1 both}
+@keyframes sweep{0%{opacity:1;transform:translateX(-100%)}100%{opacity:1;transform:translateX(100%)}}
+.g-streak{display:flex;align-items:center;gap:6px;margin:12px 0 0;color:var(--ink);font-weight:600}
+.g-streak b{font:700 22px/1 var(--font-display);color:var(--gold);display:inline-block;font-variant-numeric:tabular-nums}
+.flame svg{width:22px;height:22px;fill:var(--gold);display:block}
+.goal.shown .flame{animation:flick 1.6s ease-in-out 3 alternate}
+@keyframes flick{from{transform:scale(1) rotate(-4deg)}to{transform:scale(1.12) rotate(4deg)}}
+b.bump{animation:bump 360ms var(--ease-pop)}
+@keyframes bump{0%{transform:scale(1)}40%{transform:scale(1.35)}100%{transform:scale(1)}}
+/* the medal for a goal hit or a milestone: hidden until the bar fills, then it springs in */
+.badge{display:flex;align-items:center;gap:12px;margin:0 0 14px;transform:scale(0) rotate(-12deg);opacity:0}
+.badge svg{width:64px;height:64px;flex:none;filter:drop-shadow(0 6px 14px rgba(255,201,77,.35))}
+.badge .rib{fill:var(--accent)}.badge .face{fill:var(--gold)}.badge .ring{fill:none;stroke:#fff3c4;stroke-width:2;opacity:.7}.badge .star{fill:#fff}
+.badge strong{font:800 28px/1.05 var(--font-display);color:var(--gold);letter-spacing:.01em}
+.goal.hit .badge{animation:medal 560ms var(--ease-pop) both}
+@keyframes medal{0%{opacity:0;transform:scale(0) rotate(-12deg)}60%{opacity:1;transform:scale(1.18) rotate(4deg)}100%{opacity:1;transform:none}}
+.big{display:flex;align-items:baseline;gap:10px;margin:0 0 14px}
+.big b{font:800 64px/1 var(--font-display);color:var(--ink);font-variant-numeric:tabular-nums}
+.big span{color:var(--muted);font-weight:600}
+.goal.won,.goal.mile{border-top-color:transparent}
+.done.ok:has(.goal.hit){border-color:rgba(255,201,77,.45)}
+.confetti{position:fixed;inset:0;pointer-events:none;z-index:9;overflow:hidden}
+.confetti i{position:absolute;width:var(--w);height:calc(var(--w) * 1.6);border-radius:2px;opacity:0;animation:burst 1.5s cubic-bezier(.2,.7,.3,1) var(--d) both}
+.confetti i.round{border-radius:50%;height:var(--w)}
+@keyframes burst{0%{opacity:1;transform:translate(-50%,-50%) scale(.4)}30%{opacity:1;transform:translate(calc(var(--dx) * .7),var(--up)) rotate(calc(var(--rot) * .3))}
+  100%{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--rot))}}
+@media (prefers-reduced-motion:reduce){
+  .goal,.g-bar i{transition:none}.goal{opacity:1;transform:none}
+  .goal.hit .g-bar::after,.goal.shown .flame,b.bump{animation:none}
+  .goal.hit .badge{animation:fade var(--dur-fast) linear both}
+  .confetti{display:none}}
+@keyframes fade{from{opacity:0;transform:none}to{opacity:1;transform:none}}
 </style>
 </head>
 <body>

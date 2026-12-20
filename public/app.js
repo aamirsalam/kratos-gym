@@ -5,8 +5,9 @@ import {dayOf,atMs,todayVisits,memberVisits,keyHash,greetId,firstName,memberNoOf
 import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
-import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,getDocs,writeBatch,query,where,orderBy,limit,serverTimestamp,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,getDoc,getDocs,writeBatch,query,where,orderBy,limit,serverTimestamp,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
 import {startAppCheck,siteKey} from './appcheck.js';
+import {goalOf,nextStats,progress,progressText,streakText,PERIODS,PERIOD_LABEL} from './goals.js';
 window.__booted=true;
 const ENV=window.KRATOS_ENV||null;
 const IS_PROD=!ENV||ENV.name==='prod';
@@ -33,7 +34,13 @@ const addMonth=(m,n)=>{const d=parse(m+'-01');d.setMonth(d.getMonth()+n);return 
 const initials=n=>n.trim().split(/\s+/).map(w=>(w.match(/[\p{L}\p{N}]/u)||[''])[0]).filter(Boolean).slice(0,2).join('').toUpperCase();
 const byName=(a,b)=>a.name.localeCompare(b.name);
 const plural=(n,w,pl=w+'s')=>n+' '+(n===1?w:pl);
-const fresh=()=>({version:4,members:[],payments:[],enquiries:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,marketingTemplate:DEFAULT_MKT,joinKey:null,checkinKey:null});
+// Visit goals (public/goals.js): off until the owner turns them on in Settings.
+const GOAL_DEFAULT={on:false,per:'week',n:3};
+const cleanGoal=g=>{g=g&&typeof g==='object'?g:{};const per=PERIODS[g.per]?g.per:'week';
+  return {on:g.on===true,per,n:Math.min(PERIODS[per],Math.max(1,Math.round(Number(g.n))||3))}};
+const pubGoal=()=>goalOf(state.visitGoal)||{on:false};
+const ckSig=()=>state.checkinKey+'|'+stable(pubGoal());
+const fresh=()=>({version:4,members:[],payments:[],enquiries:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,marketingTemplate:DEFAULT_MKT,joinKey:null,checkinKey:null,visitGoal:{...GOAL_DEFAULT}});
 
 let state=fresh(), tab='collect';
 let today=ymd(new Date()), thisMonth=today.slice(0,7);
@@ -69,7 +76,7 @@ let greet=null, greetBusy=false, greetAgain=false;
 const clean=o=>JSON.parse(JSON.stringify(o));
 const sortKeys=v=>Array.isArray(v)?v.map(sortKeys):(v&&typeof v==='object')?Object.keys(v).sort().reduce((o,k)=>(o[k]=sortKeys(v[k]),o),{}):v;
 const stable=o=>JSON.stringify(sortKeys(o));
-const settingsOf=()=>({plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,marketingTemplate:state.marketingTemplate,lastBackup:state.lastBackup,joinKey:state.joinKey,checkinKey:state.checkinKey});
+const settingsOf=()=>({visitGoal:state.visitGoal,plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,marketingTemplate:state.marketingTemplate,lastBackup:state.lastBackup,joinKey:state.joinKey,checkinKey:state.checkinKey});
 function toDocs(){
   const byId=a=>new Map(a.map(x=>{const d=clean(x);delete d.id;return [x.id,d]}));
   return {members:byId(state.members),payments:byId(state.payments),enquiries:byId(state.enquiries)};
@@ -89,9 +96,9 @@ function save(extraDeletes=[]){
   // Plan list for the public join page: its own write, so a project still on older rules only loses this.
   const pub={plans:publicPlans(state.plans)}, ps=stable(pub);
   if(synced.pub!==ps){synced.pub=ps;const b=writeBatch(db);b.set(doc(db,...BASE,'public','plans'),pub);b.commit().catch(e=>{console.error(e);synced.pub=null})}
-  // A hash of the check-in key, written when the key is made or replaced (the key itself stays private).
-  const ck=state.checkinKey;
-  if(ck&&synced.ck!==ck){synced.ck=ck;keyHash(ck).then(h=>{const b=writeBatch(db);b.set(doc(db,...BASE,'public','checkin'),{keyHash:h});return b.commit()}).catch(e=>{console.error(e);synced.ck=null})}
+  // A hash of the check-in key, and the visit goal, written when either changes (the key itself stays private).
+  const ck=state.checkinKey,sig=ck&&ckSig();
+  if(ck&&synced.ck!==sig){synced.ck=sig;const goal=pubGoal();keyHash(ck).then(h=>{const b=writeBatch(db);b.set(doc(db,...BASE,'public','checkin'),{keyHash:h,goal});return b.commit()}).catch(e=>{console.error(e);synced.ck=null})}
   for(let i=0;i<ops.length;i+=400){
     const b=writeBatch(db);
     ops.slice(i,i+400).forEach(o=>o.d?b.set(o.ref,o.d):b.delete(o.ref));
@@ -176,11 +183,15 @@ function subscribe(keep){
       state.waTemplate=x.waTemplate||f.waTemplate;state.receiptTemplate=x.receiptTemplate||f.receiptTemplate;state.lastBackup=x.lastBackup??null;state.marketingTemplate=x.marketingTemplate||f.marketingTemplate;
       state.joinKey=typeof x.joinKey==='string'?x.joinKey:null;
       state.checkinKey=typeof x.checkinKey==='string'?x.checkinKey:null;
-      if(state.checkinKey&&synced.ck===undefined)synced.ck=state.checkinKey;   // already published when it was made
+      state.visitGoal=cleanGoal(x.visitGoal);
+      if(state.checkinKey&&synced.ck===undefined)synced.ck=ckSig();   // already published when it was made
       synced.settings=d?stable(d):null;
     });
   },onErr));
-  COLS.forEach(c=>unsub.push(onSnapshot(collection(db,...BASE,c),opts,snap=>{
+  // Payments: only the last 6 months and this one stay live, so opening the app reads a steady number of
+  // documents however long the gym has used it. Older ones load when the owner asks (see loadOlder).
+  const cut=addMonth(thisMonth,-6)+'-01';if(cut!==PAY_CUT){PAY_CUT=cut;older.all=null;older.mine.clear()}
+  COLS.forEach(c=>unsub.push(onSnapshot(c==='payments'?query(collection(db,...BASE,c),where('date','>=',PAY_CUT)):collection(db,...BASE,c),opts,snap=>{
     const rows=snap.docs.map(x=>[x.id,x.data()]);
     onData(c,snap,stable(rows),()=>{
       synced[c]=new Map(rows.map(([id,d])=>[id,stable(d)]));
@@ -216,23 +227,28 @@ const visitOf=x=>{const d=x.data({serverTimestamps:'estimate'})||{},out=atMs(d.o
 // A member's visits, read once when their page opens: newest first, any age. Visits from before member numbers
 // are matched by phone. Needs the (no, at) and (phone, at) indexes in firestore.indexes.json; until those are
 // built, it reads the member's visits without ordering and sorts them here.
-const HIST=60;
-let hist={id:null,list:null,err:false};
+// The owner can look back 60 days (today included), and only when asked, so an ordinary page open reads nothing.
+const HIST=60, histFrom=()=>addDays(today,-(HIST-1));
+let hist={id:null,list:null,err:false,stats:undefined};
 async function loadHistory(m){
-  hist={id:m.id,list:null,err:false};
-  const col=collection(db,...BASE,'visits'),no=memberNoOf(m.memberNo),ph=String(m.phone||'').replace(/\D/g,'').slice(-10);
-  const q=(f,v)=>getDocs(query(col,where(f,'==',v),orderBy('at','desc'),limit(HIST)))
+  hist={id:m.id,list:null,err:false,stats:undefined};
+  const col=collection(db,...BASE,'visits'),no=memberNoOf(m.memberNo),ph=String(m.phone||'').replace(/\D/g,'').slice(-10),from=dayStart(histFrom());
+  const q=(f,v)=>getDocs(query(col,where(f,'==',v),where('at','>=',from),orderBy('at','desc'),limit(HIST)))
     .catch(e=>{if(e.code!=='failed-precondition')throw e;return getDocs(query(col,where(f,'==',v)))});
+  // the member's visit goal progress, when goals are on: one more read
+  const sid=goalOf(state.visitGoal)&&no&&state.checkinKey&&await greetId(state.checkinKey,no);
+  if(sid)getDoc(doc(db,...BASE,'stats',sid)).then(x=>{if(hist.id===m.id){hist.stats=x.exists()?x.data():null;if(tab==='member'&&ui.member===m.id)softRender()}},e=>console.error(e));
   try{
     const snaps=await Promise.all([no&&q('no',no),ph.length===10&&q('phone',ph)].filter(Boolean));
     if(hist.id!==m.id)return;
-    hist.list=snaps.flatMap(s=>s.docs.map(visitOf)).filter(v=>Number.isFinite(v.at)).sort((a,b)=>b.at-a.at).slice(0,HIST);
+    hist.list=snaps.flatMap(s=>s.docs.map(visitOf)).filter(v=>Number.isFinite(v.at)&&v.at>=from).sort((a,b)=>b.at-a.at);
   }catch(e){console.error(e);if(hist.id===m.id)hist.err=true}
   if(tab==='member'&&ui.member===m.id)softRender();
 }
 // One past day for the In today list, read once (a range on one field needs no extra index).
 let dayView=null;
 async function dayVisits(d){
+  if(d<histFrom())return;
   dayView={d,list:null,err:false};
   try{const s=await getDocs(query(collection(db,...BASE,'visits'),where('at','>=',dayStart(d)),where('at','<',dayStart(addDays(d,1)))));
     if(dayView.d===d)dayView.list=s.docs.map(visitOf).filter(v=>Number.isFinite(v.at))}
@@ -266,8 +282,33 @@ const memberById=id=>state.members.find(m=>m.id===id);
 const planById=id=>state.plans.find(p=>p.id===id);
 const planOf=m=>planById(m.planId)||state.plans[0];
 const planIdOr=id=>planById(id)?id:state.plans[0].id;
-const paysOf=id=>state.payments.filter(p=>p.memberId===id);
-const hasPlanPayment=id=>state.payments.some(p=>p.memberId===id&&p.kind==='plan');
+// Payments before PAY_CUT aren't kept live. They load read-only: one member's when their page asks,
+// or all of them for reports, downloads and backups. They are never part of state.payments, so save() never touches them.
+let PAY_CUT=addMonth(thisMonth,-6)+'-01';
+const older={all:null,mine:new Map()};
+const rowsOf=s=>s.docs.map(x=>({id:x.id,...x.data()}));
+const olderKnown=id=>!!older.all||older.mine.has(id);
+const olderOf=id=>older.all?older.all.filter(p=>p.memberId===id):older.mine.get(id)||[];
+const paysOf=id=>[...state.payments.filter(p=>p.memberId===id),...olderOf(id)];
+const allPays=()=>older.all?[...state.payments,...older.all]:state.payments;
+const hasPlanPayment=id=>paysOf(id).some(p=>p.kind==='plan');
+async function loadOlderFor(id){
+  if(olderKnown(id)||!db)return;
+  const s=await getDocs(query(collection(db,...BASE,'payments'),where('memberId','==',id)));
+  older.mine.set(id,rowsOf(s).filter(p=>(p.date||'')<PAY_CUT));
+}
+async function loadOlder(){
+  if(older.all||!db)return;
+  older.all=rowsOf(await getDocs(query(collection(db,...BASE,'payments'),where('date','<',PAY_CUT))));
+}
+// Before a step that needs to know about every payment of a member (is this their first?), read the older ones once.
+// Members who joined inside the window, or who already have a plan payment in it, need no read.
+function withOlder(id,f){
+  const m=memberById(id);
+  if(!m||olderKnown(id)||hasPlanPayment(id)||(m.joined||'')>=PAY_CUT)return f();
+  toast('Checking older payments…');
+  loadOlderFor(id).then(f,e=>{console.error(e);toast('Couldn’t check older payments. Try again when online.')});
+}
 const PILL_CLASS={new:'none',active:'ok',soon:'up',today:'up',expired:'due'};
 const statusChip=m=>{const s=statusOf(m.paidUntil,today);return `<span class="chip ${PILL_CLASS[s]}">${STATUS_LABEL[s]}</span>`};
 function statusText(m){
@@ -426,17 +467,45 @@ function inTodayDlg(d=today){
     :list.length?`<p class="hint">${plural(list.length,'person','people')}${live?`, ${inNow} in now`:''}</p><ul class="vlist">${list.map(v=>`<li><time class="vt">${timeOf(v.at)}</time><span class="grow"><b>${v.member?esc(visitWho(v)):v.no?`${esc(visitWho(v))}, not a member`:'Not a member'}</b>${!v.member&&v.phone?`<small>${esc(fmtPhone(v.phone))}</small>`:''}${v.out?`<small>${leftText(v)}</small>`:''}${v.how==='desk'?'<small>At the desk</small>':''}<span class="vact">${v.member&&v.member.active?statusChip(v.member):''}<button class="btn sm ghost" data-act="visit-del" data-id="${esc(v.id)}">Remove</button></span></span></li>`).join('')}</ul>`
     :`<p class="hint">${live?'No one yet today.':'No check-ins that day.'}</p>`;
   openDlg(`<h2>${live?'In today':'Check-ins, '+esc(fmtDay(d))}</h2>
-    <label class="field vday"><span>Day</span><input type="date" id="v-day" value="${d}" max="${today}"></label>${body}`,()=>false,true);
+    <label class="field vday"><span>Day</span><input type="date" id="v-day" value="${d}" min="${histFrom()}" max="${today}"></label><p class="hint" style="margin-top:-6px">Any day in the last ${HIST} days.</p><label hidden></label>${body}`,()=>false,true);
+}
+// A desk check-in counts toward the member's visit goal, like a scan at the door (the owner writes it, without the key).
+async function deskGoal(no){
+  const g=goalOf(state.visitGoal),ck=state.checkinKey;if(!g||!ck||!db)return;
+  try{const ref=doc(db,...BASE,'stats',await greetId(ck,no)),snap=await getDoc(ref),old=snap.exists()?snap.data():null;
+    if(old&&old.key){delete old.key}
+    const step=nextStats(old,today,no,g);if(!step)return;
+    const b=writeBatch(db);b.set(ref,step.stats);await b.commit();
+    if(hist.id&&memberById(hist.id)&&memberNoOf(memberById(hist.id).memberNo)===no){hist.stats=step.stats;softRender()}
+  }catch(e){console.error(e)}
+}
+// After a new check-in code, goal progress moves to ids made from the new code (the ids are hashes of the code).
+async function moveStats(oldKey,newKey){
+  if(!db||!oldKey)return;
+  try{const snap=await getDocs(collection(db,...BASE,'stats')),b=writeBatch(db);let n=0;
+    for(const x of snap.docs){const d=x.data(),no=memberNoOf(d.no);if(!no)continue;
+      if(x.id!==await greetId(oldKey,no))continue;
+      const {key,...rest}=d;b.set(doc(db,...BASE,'stats',await greetId(newKey,no)),rest);b.delete(doc(db,...BASE,'stats',x.id));n++}
+    if(n)await b.commit();
+  }catch(e){console.error(e)}
+}
+// The member's goal progress on their page, once the visits are loaded.
+function goalLine(st){
+  const g=goalOf(state.visitGoal);if(!g||st===undefined)return '';
+  const p=progress(st,today,g),sk=streakText(p.streak,p.per);
+  return `<p class="goalline"><b>${esc(progressText(p))}</b>${sk?`, ${esc(sk)}`:''}${p.total?`. ${plural(p.total,'visit')} since goals started.`:''}</p>`;
 }
 function visitsCard(m){
-  if(hist.id!==m.id&&db)loadHistory(m);
   const h=hist.id===m.id?hist:{}, seen=new Set();
   // today's live visits (desk check-ins show at once) plus the history read when the page opened
   const list=[...memberVisits(visits,m),...memberVisits(h.list||[],m)].filter(v=>!seen.has(v.id)&&seen.add(v.id)).sort((a,b)=>b.at-a.at);
   const no=memberNoOf(m.memberNo), inToday=list.some(v=>dayOf(v.at)===today);
   const act=!no?'':inToday?'<span class="chip ok">In today</span>':`<button class="btn sm" data-act="mark-in" data-id="${esc(m.id)}">Check in</button>`;
-  const body=list.length?`<ul class="vlist">${list.map(v=>`<li><span class="grow"><b>${dayLabel(v.at)}</b>${v.out?`<small>${leftText(v)}</small>`:''}</span><time class="vt">${timeOf(v.at)}${v.how==='desk'?', at the desk':''}</time></li>`).join('')}</ul>`:(h.err?'<p class="hint">Couldn’t load visits. Open this page again to retry.</p>':h.list?'<p class="hint">No visits yet.</p>':'<p class="hint">Loading visits…</p>');
-  return `<div class="card" id="visits"><div class="rowline card-head"><h2>Visits</h2>${act}</div>${body}</div>`;
+  const rows=list.length?`<ul class="vlist">${list.map(v=>`<li><span class="grow"><b>${dayLabel(v.at)}</b>${v.out?`<small>${leftText(v)}</small>`:''}</span><time class="vt">${timeOf(v.at)}${v.how==='desk'?', at the desk':''}</time></li>`).join('')}</ul>`:'';
+  const more=!db?'':h.err?'<p class="hint">Couldn’t load visits. Check the connection.</p><button class="btn sm ghost" data-act="hist-load" data-id="'+esc(m.id)+'">Try again</button>'
+    :h.list?(list.length?`<p class="hint">Last ${HIST} days, ${plural(list.length,'visit')}.</p>`:`<p class="hint">No visits in the last ${HIST} days.</p>`)
+    :h.id?'<p class="hint">Loading visits…</p>':`<button class="btn sm ghost" data-act="hist-load" data-id="${esc(m.id)}">Show check-ins, last ${HIST} days</button>`;
+  return `<div class="card" id="visits"><div class="rowline card-head"><h2>Visits</h2>${act}</div>${goalLine(h.stats)}${rows}${more}</div>`;
 }
 
 /* ---------- Members ---------- */
@@ -474,6 +543,7 @@ function factsHtml(m){
   const health=m.health?`<li class="clamp">${esc('Health: '+m.health)}</li><li><button type="button" class="link u" data-act="facts-more">Show all</button></li>`:'';
   return `<ul class="facts">${rows.slice(0,-1).map(r=>`<li>${esc(r)}</li>`).join('')}${health}<li>${esc(rows.at(-1))}</li></ul>`;
 }
+const olderBtn=m=>olderKnown(m.id)||(m.joined||'')>=PAY_CUT?'':`<button class="btn sm ghost older" data-act="older-member" data-id="${esc(m.id)}">Show payments before ${esc(monthLabel(PAY_CUT.slice(0,7)))}</button>`;
 const unclampFacts=()=>document.querySelectorAll('.facts .clamp').forEach(l=>{if(l.scrollHeight<=l.clientHeight+1){l.classList.remove('clamp');l.nextElementSibling.remove()}});
 function viewMember(){
   const m=memberById(ui.member);
@@ -488,24 +558,26 @@ function viewMember(){
       <small>${esc(p.name)}, ${rupee(p.price)} for ${p.days} days</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div>${factsHtml(m)}</div>
     <div class="stats"><div class="stat ${{expired:'due',soon:'up',today:'up',active:'ok',new:''}[statusOf(m.paidUntil,today)]}"><small>Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b><small>${statusText(m)}</small></div></div>
     <div class="row" style="margin-bottom:16px"><button class="btn primary" data-act="pay" data-id="${esc(m.id)}">Take payment</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}</div>
-    <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':'<p class="hint">No payments yet.</p>'}</div>${visitsCard(m)}`;
+    <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':`<p class="hint">${olderKnown(m.id)||(m.joined||'')>=PAY_CUT?'No payments yet.':'No payments in the last 6 months.'}</p>`}${olderBtn(m)}</div>${visitsCard(m)}`;
 }
 
 /* ---------- Reports ---------- */
 // money actually received (by payment date)
-const received=mon=>{const ps=state.payments.filter(p=>(p.date||'').slice(0,7)===mon),by={};let total=0,join=0;ps.forEach(p=>{const a=Number(p.amount)||0;total+=a;if(p.kind==='join')join+=a;by[p.mode||'Other']=(by[p.mode||'Other']||0)+a});return{total,join,by,n:ps.length}};
+const received=mon=>{const ps=allPays().filter(p=>(p.date||'').slice(0,7)===mon),by={};let total=0,join=0;ps.forEach(p=>{const a=Number(p.amount)||0;total+=a;if(p.kind==='join')join+=a;by[p.mode||'Other']=(by[p.mode||'Other']||0)+a});return{total,join,by,n:ps.length}};
 const fyStart=m=>{const y=+m.slice(0,4),mo=+m.slice(5,7);return (mo>=4?y:y-1)+'-04'};
 function viewReports(){
   const m=ui.month, inc=received(m), fs=fyStart(m), fe=addMonth(fs,11);
-  const fyTotal=state.payments.reduce((t,p)=>{const pm=(p.date||'').slice(0,7);return pm>=fs&&pm<=fe?t+(Number(p.amount)||0):t},0);
+  const cutM=PAY_CUT.slice(0,7), partial=!older.all&&(fs<cutM||m<cutM||addMonth(m,-11)<cutM);
+  const fyTotal=allPays().reduce((t,p)=>{const pm=(p.date||'').slice(0,7);return pm>=fs&&pm<=fe?t+(Number(p.amount)||0):t},0);
   const last12=[...Array(12)].map((_,i)=>addMonth(m,i-11)).map(x=>[x,received(x).total]), mx=Math.max(1,...last12.map(x=>x[1]));
   return `<button class="link back" data-act="tab" data-id="settings">Back to settings</button>
     <div class="bar">${monthInput('r-month')}</div>
+    ${partial?`<div class="card note"><p class="hint" style="margin:0 0 10px">Showing payments from ${esc(monthLabel(cutM))} on. Older ones load only when you ask, which keeps the app inside the free plan.</p><button class="btn sm" data-act="older-all">Load older payments</button></div>`:''}
     <div class="card"><h2>Money received</h2>
       <div class="stats" style="margin-bottom:6px"><div class="stat ok"><small>${monthLabel(m)}</small><b>${rupee(inc.total)}</b><small>${plural(inc.n,'payment')}${inc.join?', joining fees '+rupee(inc.join):''}${Object.keys(inc.by).length?', '+Object.entries(inc.by).map(([k,v])=>`${esc(k)} ${rupee(v)}`).join(', '):''}</small></div>
       <div class="stat"><small>Financial year ${fs.slice(0,4)}–${String(+fs.slice(0,4)+1).slice(2)}</small><b>${rupee(fyTotal)}</b><small>Apr – Mar</small></div></div>
       <h3 class="chart-t">Received per month, last 12 months</h3>
-      <div class="bars" aria-hidden="true">${last12.map(([x,v])=>`<div class="barc${x===m?' cur':''}" title="${monthLabel(x)}: ${rupee(v)}"><span class="bv">${x===m&&v?rupee(v):''}</span><div class="ibar" style="--h:${(v/mx).toFixed(3)}"></div><small>${shortMonth(x).slice(0,3)}</small></div>`).join('')}</div>
+      <div class="bars" aria-hidden="true">${last12.map(([x,v])=>`<div class="barc${x===m?' cur':''}${!older.all&&x<cutM?' na':''}" title="${monthLabel(x)}: ${!older.all&&x<cutM?'not loaded':rupee(v)}"><span class="bv">${x===m&&v?rupee(v):''}</span><div class="ibar" style="--h:${(v/mx).toFixed(3)}"></div><small>${shortMonth(x).slice(0,3)}</small></div>`).join('')}</div>
       <table class="sr"><caption>Received per month</caption><tr><th scope="col">Month</th><th scope="col">Received</th></tr>${last12.map(([x,v])=>`<tr><td>${monthLabel(x)}</td><td>${rupee(v)}</td></tr>`).join('')}</table></div>
     <div class="card"><h2>Download for Excel</h2><div class="row"><button class="btn" data-act="csv-pay">All payments (CSV)</button><button class="btn ghost" data-act="csv-members">Members (CSV)</button></div></div>`;
 }
@@ -532,17 +604,26 @@ function viewSettings(){
     <p class="hint">Keep <code>{name}</code>. It fills in automatically. Send it from the Enquiries page. <button class="link u" data-act="reset-mkt">Reset</button></p></div></div>
   <button class="item" data-act="join-qr" style="margin-bottom:12px"><span class="grow"><b>Join QR code</b><small>New members scan it to send their details</small></span><span class="chev" aria-hidden="true">›</span></button>
   <button class="item" data-act="checkin-qr" style="margin-bottom:12px"><span class="grow"><b>Check-in QR code</b><small>Members scan it at the door each visit</small></span><span class="chev" aria-hidden="true">›</span></button>
+  ${goalCard()}
   <button class="item compact reports-row" style="margin-bottom:16px" data-act="tab" data-id="reports"><span class="grow"><b>Reports &amp; income</b><small>Income by month, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
   <div class="card"><h2>Backup</h2><p class="hint">Your data is safe in your account and on all your devices. A backup file is an extra copy, so download one now and then.</p>
     <div class="rowline"><button class="btn" data-act="backup">Download backup</button><span class="hint" style="margin:0">Last: ${lb?fmtDate(lb):'never'}</span></div></div>
   <div class="card"><h2>Account</h2><div class="rowline"><span class="grow" style="min-width:0;overflow-wrap:anywhere">${esc(user&&user.email||'')}${IS_PROD?'':` <span class="pill">${esc(ENV.name)}</span>`}</span><button class="btn sm" data-act="signout">Sign out</button></div>
     <p class="hint" style="margin:10px 0 0">${navigator.onLine?'Online. Changes sync to all your devices.':'Offline. Changes are saved and will sync when you reconnect.'}</p>
     <details class="adv"><summary>Advanced</summary>
-      <p class="hint">${plural(state.members.length,'member')}, ${plural(state.payments.length,'payment')}</p>
+      <p class="hint">${plural(state.members.length,'member')}, ${plural(state.payments.length,'payment')} since ${esc(monthLabel(PAY_CUT.slice(0,7)))}</p>
       <div class="row"><label class="btn sm">Restore from backup<input type="file" id="import-file" accept=".json,application/json" hidden></label>${state.members.length||IS_PROD?'':'<button class="btn sm" data-act="demo">Load sample data</button>'}<button class="btn sm danger" data-act="wipe">Erase all data</button></div>
       <p class="hint" style="margin-top:8px">Restoring a backup replaces everything on all devices.</p></details></div>`;
 }
 
+function goalCard(){
+  const g=state.visitGoal;
+  return `<div class="card"><h2>Visit goals</h2><p class="hint">When members check in, they see how close they are to their goal, their streak, and a celebration at 10, 25, 50 and 100 visits.</p>
+    <label class="check"><input type="checkbox" id="goal-on"${g.on?' checked':''}> Show visit goals at check-in</label>
+    <div class="bar" style="margin:10px 0 0"><label class="field grow"><span>Goal period</span><select id="goal-per"${g.on?'':' disabled'}>${Object.keys(PERIODS).map(k=>`<option value="${k}"${k===g.per?' selected':''}>${PERIOD_LABEL[k]}</option>`).join('')}</select></label>
+    <label class="field grow"><span>Visits to reach it</span><input id="goal-n" type="number" inputmode="numeric" min="1" max="${PERIODS[g.per]}" value="${g.n}"${g.on?'':' disabled'}></label></div>
+    <p class="hint" style="margin:0">Changing the period starts everyone's count again. Total visits are kept.</p></div>`;
+}
 /* ---------- liquid tab indicator ---------- */
 const navEl=document.querySelector('nav'), pill=document.createElement('span');
 pill.className='navpill';navEl.prepend(pill);
@@ -872,7 +953,7 @@ function payForm(mid){
     // catch a typo like 10000 for 1000, or a payment saved with no amount
     if((amt===0||amt>pl.price*5)&&!confirm(`Save a payment of ${rupee(amt)}? The ${pl.name} plan is ${rupee(pl.price)}.`))return false;
     ui.lastMode=fd.get('mode');
-    const recs=paymentRecords({member:m,plan:pl,payments:state.payments,date,amount:amt,joinFee:first?Math.max(0,Number(fd.get('joinFee'))||0):0,mode:fd.get('mode'),newId:uid});
+    const recs=paymentRecords({member:m,plan:pl,payments:paysOf(m.id),date,amount:amt,joinFee:first?Math.max(0,Number(fd.get('joinFee'))||0):0,mode:fd.get('mode'),newId:uid});
     state.payments.push(...recs);
     const last=recs[recs.length-1];m.paidUntil=last.coverEnd;m.planId=pl.id;
     toast('Payment saved. Paid until '+fmtDate(last.coverEnd));if(tab==='member')pulseNext='.stats .stat';
@@ -954,7 +1035,7 @@ const ACT={
   'scan-cancel':()=>scanCtl&&scanCtl.abort(),
   'scan-retry':()=>{if(scanCtl)scanCtl.abort();startScan(scanCam)},
   'scan-new':()=>{memberForm();startScan(ANDROID)},
-  'member-edit':id=>memberForm(memberById(id)),
+  'member-edit':id=>withOlder(id,()=>memberForm(memberById(id))),
   'facts-more':()=>{const l=document.querySelector('.facts .clamp');l.classList.remove('clamp');l.nextElementSibling.remove()},
   'member-archive':id=>{const m=memberById(id);m.active=!m.active;if(m.active)delete m.left;else m.left=today;dlg.close();save();render();toast(m.name+(m.active?' is back':' marked as left, history kept'))},
   'member-delete':id=>{
@@ -963,12 +1044,17 @@ const ACT={
     state.members=state.members.filter(x=>x.id!==id);
     state.payments=state.payments.filter(p=>p.memberId!==id);
     if(ui.member===id){ui.member=null;if(tab==='member')tab='members'}
-    dlg.close();save();render();
+    dlg.close();
+    const gone=async()=>{const extra=[];
+      try{await loadOlderFor(id);olderOf(id).forEach(p=>extra.push(doc(db,...BASE,'payments',p.id)))}catch(e){console.error(e)}
+      const sid=state.checkinKey&&await greetId(state.checkinKey,m.memberNo);if(sid)extra.push(doc(db,...BASE,'stats',sid));
+      if(older.all)older.all=older.all.filter(p=>p.memberId!==id);older.mine.delete(id);save(extra)};
+    db?gone():save();render();
   },
   'plan-new':()=>planForm(),
   'plan-edit':id=>planForm(planById(id)),
   'plan-delete':id=>{if(state.members.some(m=>m.planId===id)||state.plans.length<2)return;if(!confirm('Delete this plan?'))return;state.plans=state.plans.filter(p=>p.id!==id);dlg.close();save();render()},
-  pay:id=>payForm(id),
+  pay:id=>withOlder(id,()=>payForm(id)),
   receipt:id=>{const p=state.payments.find(x=>x.id===id),m=p&&memberById(p.memberId);if(m)sendReceipt(m,p)},
   'pay-undo':id=>{
     const p=state.payments.find(x=>x.id===id);if(!p||!canUndo(state.payments,id))return;
@@ -985,7 +1071,8 @@ const ACT={
   'mark-in':id=>{const m=memberById(id),no=memberNoOf(m&&m.memberNo);if(!no||!db)return;const vid=visitIdNo(today,no);
     const b=writeBatch(db);b.set(doc(db,...BASE,'visits',vid),{no,at:serverTimestamp(),how:'desk'});
     b.commit().catch(e=>{console.error(e);deskPending.delete(vid);visits=visits.filter(v=>v.id!==vid);toast(e.code==='permission-denied'?'Already checked in today':'Couldn’t check in. Try again.');render()});
-    const v={id:vid,phone:'',no,at:Date.now(),out:null,how:'desk'};deskPending.set(vid,v);if(!visits.some(x=>x.id===vid))visits.push(v);render();toast(m.name+' checked in')},
+    const v={id:vid,phone:'',no,at:Date.now(),out:null,how:'desk'};deskPending.set(vid,v);if(!visits.some(x=>x.id===vid))visits.push(v);render();toast(m.name+' checked in');
+    deskGoal(no)},
   // The desk removes a check-in made by mistake.
   'visit-del':id=>{const d=document.getElementById('v-day')?.value||today,src=d===today?visits:(dayView&&dayView.list)||[];
     const v=todayVisits(src,state.members,d).find(x=>x.id===id);if(!v||!db)return;
@@ -998,7 +1085,11 @@ const ACT={
       if(dlg.open&&document.getElementById('v-day'))inTodayDlg(document.getElementById('v-day').value||today);else softRender()};
     withUndo(`Removed ${v.member?v.member.name:visitWho(v)||'the visit'}`,back,()=>{
       const b=writeBatch(db);b.delete(doc(db,...BASE,'visits',id));b.commit().then(()=>hiddenVisits.delete(id),e=>{console.error(e);back();toast('Couldn’t remove. Try again.')})})},
-  'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state[QR[qrKind].key]=randomKey(24);save();qrDialog();toast('New code made')},
+  'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;const k=QR[qrKind].key,was=state[k];state[k]=randomKey(24);save();
+    if(k==='checkinKey')moveStats(was,state[k]);qrDialog();toast('New code made')},
+  'hist-load':id=>{const m=memberById(id);if(m&&db){loadHistory(m);render()}},
+  'older-member':async id=>{try{await loadOlderFor(id)}catch(e){console.error(e);toast('Couldn’t load older payments. Try again when online.')}render()},
+  'older-all':async()=>{toast('Loading older payments…');try{await loadOlder()}catch(e){console.error(e);toast('Couldn’t load older payments. Try again when online.')}render()},
   'qr-desk':()=>{const url=qrUrl()+'&desk=1';(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Desk link copied'),()=>toast('Copy failed. Add &desk=1 to the link.'))},
   'qr-copy':()=>{const url=qrUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const p=document.getElementById('qr-link');if(p)getSelection().selectAllChildren(p);toast('Copy the selected link')})},
   'qr-print':()=>{const url=qrUrl(),pq=document.getElementById('print-qr'),[t,p]=QR[qrKind].print;
@@ -1053,9 +1144,10 @@ const ACT={
   'reset-msg':()=>{state.waTemplate=DEFAULT_MSG;save();render();toast('Message reset')},
   'reset-mkt':()=>{state.marketingTemplate=DEFAULT_MKT;save();render();toast('Message reset')},
   'reset-receipt':()=>{state.receiptTemplate=DEFAULT_RECEIPT;save();render();toast('Receipt reset')},
-  'csv-pay':()=>{
+  'csv-pay':async()=>{
+    if(!older.all){toast('Getting every payment…');try{await loadOlder()}catch(e){console.error(e);toast('Couldn’t load older payments. Try again when online.');return}}
     const out=[['Received on','Member','Type','Plan','Covers from','Covers to','Amount','Mode']];
-    [...state.payments].sort((a,b)=>(a.date||'').localeCompare(b.date||'')).forEach(p=>{const m=memberById(p.memberId);
+    [...allPays()].sort((a,b)=>(a.date||'').localeCompare(b.date||'')).forEach(p=>{const m=memberById(p.memberId);
       out.push([p.date,m?m.name:'(deleted)',p.kind==='join'?'Joining fee':'Membership',(planById(p.planId)||{}).name||'',p.coverStart||'',p.coverEnd||'',p.amount,p.mode])});
     download('kratos-payments.csv',csv(out),'text/csv');
   },
@@ -1066,27 +1158,39 @@ const ACT={
       m.admissionNo,m.address,ph(m.phone2),GENDER_LABEL[m.gender]||'',m.age,m.guardianName,ph(m.guardianPhone),m.experience,m.goal,m.health,terms(m),m.memberNo||'']));
     download('kratos-members.csv',csv(out),'text/csv');
   },
-  backup:()=>{state.lastBackup=new Date().toISOString();save();const {joinKey,checkinKey,...file}=state;download(`kratos-backup-${today}.json`,JSON.stringify(file,null,1),'application/json');render();toast('Backup downloaded. Keep it somewhere safe.')},
+  backup:async()=>{
+    if(!older.all){toast('Getting every payment…');try{await loadOlder()}catch(e){console.error(e);toast('Couldn’t load older payments. Try again when online.');return}}
+    state.lastBackup=new Date().toISOString();save();const {joinKey,checkinKey,...rest}=state,file={...rest,payments:allPays()};download(`kratos-backup-${today}.json`,JSON.stringify(file,null,1),'application/json');render();toast('Backup downloaded. Keep it somewhere safe.')},
   demo:()=>{if(IS_PROD)return;if(state.members.length&&!confirm('Replace current data with sample data?'))return;loadDemo()},
-  wipe:()=>{if(!confirm('Erase ALL members and payments from your account (on every device)?'))return;if(prompt('Type ERASE to confirm')!=='ERASE')return;state={...fresh(),joinKey:state.joinKey};ui.member=null;save();render();toast('All data erased')},
+  wipe:async()=>{if(!confirm('Erase ALL members and payments from your account (on every device)?'))return;if(prompt('Type ERASE to confirm')!=='ERASE')return;
+    // payments outside the live window and goal progress are erased too
+    let extra=[];try{await loadOlder();extra=older.all.map(p=>doc(db,...BASE,'payments',p.id));for(const x of (await getDocs(collection(db,...BASE,'stats'))).docs)extra.push(doc(db,...BASE,'stats',x.id))}catch(e){console.error(e);toast('Couldn’t reach every payment. Try again when online.');return}
+    older.all=[];older.mine.clear();state={...fresh(),joinKey:state.joinKey,checkinKey:state.checkinKey,visitGoal:state.visitGoal};ui.member=null;save(extra);render();toast('All data erased')},
 };
 
 document.addEventListener('keydown',e=>{const t=e.target;if((e.key==='Enter'||e.key===' ')&&t.matches&&t.matches('[role=button][data-act]')){e.preventDefault();t.click()}});
 document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;opener=t;if(t.tagName==='A')e.preventDefault();const f=ACT[t.dataset.act];if(f)f(t.dataset.id,t)});
 const previewMember=()=>sampleMember();
 document.addEventListener('change',e=>{
-  if(e.target.id==='v-day'){const d=e.target.value;if(!isRealDate(d)||d>today)return;if(d===today)inTodayDlg();else if(dayView&&dayView.d===d&&!dayView.err)inTodayDlg(d);else{dayView={d,list:null,err:false};inTodayDlg(d);dayVisits(d)}return}
+  if(e.target.id==='v-day'){const d=e.target.value;if(!isRealDate(d)||d>today)return;if(d<histFrom()){toast(`Check-ins go back ${HIST} days`);return}if(d===today)inTodayDlg();else if(dayView&&dayView.d===d&&!dayView.err)inTodayDlg(d);else{dayView={d,list:null,err:false};inTodayDlg(d);dayVisits(d)}return}
   const t=e.target;
   if(t.id==='r-month'&&t.value){ui.month=t.value;render()}
+  else if(['goal-on','goal-per','goal-n'].includes(t.id)){
+    const on=document.getElementById('goal-on').checked,per=document.getElementById('goal-per').value,n=document.getElementById('goal-n').value;
+    state.visitGoal=cleanGoal({on,per,n});save();render();
+    toast(on?`Goal set: ${state.visitGoal.n} ${state.visitGoal.n===1?'visit':'visits'} ${PERIOD_LABEL[state.visitGoal.per].toLowerCase()}`:'Visit goals turned off')}
   else if(t.id==='set-msg'){state.waTemplate=t.value.trim().slice(0,1000)||DEFAULT_MSG;save();toast('Message saved')}
   else if(t.id==='set-receipt'){state.receiptTemplate=t.value.trim().slice(0,1000)||DEFAULT_RECEIPT;save();toast('Receipt message saved')}
   else if(t.id==='set-mkt'){state.marketingTemplate=t.value.trim().slice(0,1000)||DEFAULT_MKT;save();toast('Message saved')}
   else if(t.id==='pay-plan'){const pl=planById(t.value);if(pl){document.getElementById('pay-amount').value=pl.price;const j=document.getElementById('pay-join');if(j)j.value=pl.joinFee}paySummary(memberById(dlgMember()))}
   else if(t.id==='import-file'&&t.files[0]){
     const r=new FileReader();
-    r.onload=()=>{try{const d=sanitizeBackup(JSON.parse(r.result),fresh());
+    r.onload=async()=>{try{const d=sanitizeBackup(JSON.parse(r.result),fresh());
       if(!confirm(`Restore backup with ${plural(d.members.length,'member')}? This replaces ALL current data on every device.`))return;
-      d.joinKey=state.joinKey;state=d;ui.member=null;save();render();toast('Backup restored')}catch(_){toast('That file is not a valid backup')}};
+      const keep=new Set(d.payments.map(p=>p.id));let extra=[];
+      try{await loadOlder();extra=older.all.filter(p=>!keep.has(p.id)).map(p=>doc(db,...BASE,'payments',p.id))}catch(e){console.error(e);toast('Couldn’t reach every payment. Try again when online.');return}
+      older.all=null;older.mine.clear();
+      d.joinKey=state.joinKey;d.checkinKey=state.checkinKey;d.visitGoal=state.visitGoal;state=d;ui.member=null;save(extra);render();toast('Backup restored')}catch(_){toast('That file is not a valid backup')}};
     r.readAsText(t.files[0]);t.value='';
   }
 });
