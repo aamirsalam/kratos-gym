@@ -60,7 +60,7 @@ let synced={}, sigs={}, loaded={}, server={}, serverSynced=false, unsub=[], pend
 // Join requests from the public join page. Kept apart from `state`: never backed up, never re-saved.
 let joinReqs=[]; const handledReqs=new Set();
 // Check-ins of the last 30 days (see visits.js). Also kept apart from `state`: never backed up, never re-saved.
-let visits=[];
+let visits=[]; const hiddenVisits=new Set(); // removed on screen, delete not written yet
 // Desk check-ins not yet confirmed by the server. A pending server time leaves them out of the query,
 // so they are kept here until the listener returns them.
 const deskPending=new Map();
@@ -121,7 +121,15 @@ async function syncGreet(){
   finally{greetBusy=false;if(greetAgain){greetAgain=false;syncGreet()}}
 }
 function stopSync(){unsub.forEach(f=>{try{f()}catch(e){}});unsub=[]}
-function softRender(){if(dlg.open){pendingRender=true;return}render()}
+// A text box in the page has focus: someone is typing or about to.
+const typing=()=>{const a=document.activeElement;return !!(a&&a.closest&&a.closest('#main')&&a.matches('textarea,select,input:not([type=checkbox]):not([type=radio]):not([type=file])'))};
+// Live data waits while a dialog is open or a box is being typed in, so a sync never throws the cursor out or undoes typing.
+function softRender(){if(dlg.open||typing()){pendingRender=true;return}render()}
+let flushT=0;
+function flushRender(){clearTimeout(flushT);if(pendingRender&&!dlg.open&&!typing())render()}
+// After the box loses focus, wait for the tap that moved it (so the button under the finger isn't swapped out), then catch up.
+document.getElementById('main').addEventListener('focusout',()=>{if(pendingRender){clearTimeout(flushT);flushT=setTimeout(flushRender,400)}});
+addEventListener('click',()=>{if(pendingRender)setTimeout(flushRender,0)});
 function onData(name,snap,sig,apply){
   if(!snap.metadata.fromCache){server[name]=true;retryN=0}
   let changed=!loaded[name];loaded[name]=true;
@@ -195,7 +203,7 @@ function subscribe(keep){
   // read once, when asked for (dayVisits, loadHistory). At midnight refreshDay moves the listener to the new day.
   let vu=null;
   relistenVisits=()=>{if(vu)vu();vu=onSnapshot(query(collection(db,...BASE,'visits'),where('at','>=',dayStart(today))),opts,snap=>{
-    visits=snap.docs.map(visitOf).filter(v=>Number.isFinite(v.at));
+    visits=snap.docs.map(visitOf).filter(v=>Number.isFinite(v.at)&&!hiddenVisits.has(v.id));
     deskPending.forEach((v,id)=>{if(visits.some(x=>x.id===id))deskPending.delete(id);else visits.push(v)});
     if(phase==='ready')softRender();
   },e=>{if(e.code==='permission-denied'){visits=[];return}onErr(e)})};
@@ -301,10 +309,24 @@ let toastT;
 // An open modal dialog hides and silences everything outside it, so while one is open the toast moves
 // inside it. It is a popover, so it stays in the viewport's corner above the dialog wherever it sits.
 let toastEl;
-function toast(msg,ms=2400){const t=toastEl=toastEl||document.getElementById('toast'),host=dlg.open?dlg:document.body;
+// A delete happens on screen at once and only reaches the cloud when its Undo runs out (UNDO_MS), so Undo puts it back where it was.
+const UNDO_MS=5000;
+let undoJob=null, undoT=0;
+function finishUndo(){clearTimeout(undoT);const j=undoJob;undoJob=null;if(j&&j.commit)j.commit()}
+function withUndo(msg,restore,commit){finishUndo();undoJob={restore,commit};toast(msg,UNDO_MS,true);undoT=setTimeout(finishUndo,UNDO_MS)}
+addEventListener('pagehide',finishUndo);
+function toast(msg,ms=2400,undo=false){const t=toastEl=toastEl||document.getElementById('toast'),host=dlg.open?dlg:document.body;
+  if(!undo&&undoJob)finishUndo();
+  if(!t.dataset.wired){t.dataset.wired='1';
+    // hovering or focusing the toast holds it (and its Undo) on screen; leaving starts the time again
+    const hold=()=>{clearTimeout(toastT);clearTimeout(undoT)};
+    const resume=()=>{if(!t.classList.contains('show'))return;clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),t.dataset.ms);if(undoJob){clearTimeout(undoT);undoT=setTimeout(finishUndo,UNDO_MS)}};
+    t.addEventListener('pointerenter',hold);t.addEventListener('focusin',hold);t.addEventListener('pointerleave',resume);t.addEventListener('focusout',resume)}
   if(t.parentNode!==host)host.append(t);
   if(t.showPopover&&!t.matches(':popover-open'))t.showPopover();
-  t.textContent=msg;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),ms)}
+  if(undo){t.replaceChildren(Object.assign(document.createElement('span'),{textContent:msg}),Object.assign(document.createElement('button'),{type:'button',className:'toast-undo',textContent:'Undo'}));t.lastChild.dataset.act='undo'}
+  else t.textContent=msg;
+  t.dataset.ms=ms;t.classList.add('show');clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove('show'),ms)}
 const empty=(title,text,action)=>`<div class="empty"><h3>${title}</h3>${text?`<p>${text}</p>`:''}${action||''}</div>`;
 function backupBanner(){
   if(!state.members.length)return'';
@@ -394,14 +416,14 @@ function inTodayRow(){
 }
 // "1 h 20 min", "45 min"
 const stayed=ms=>{const m=Math.max(0,Math.round(ms/6e4)),h=Math.floor(m/60);return h?`${h} h ${m%60} min`:`${m} min`};
-const leftText=v=>v.out?`Left ${timeOf(v.out)} · ${stayed(v.out-v.at)}`:'';
+const leftText=v=>v.out?`Left ${timeOf(v.out)}, stayed ${stayed(v.out-v.at)}`:'';
 const visitWho=v=>v.member?`#${v.member.memberNo} ${v.member.name}`:v.no?`#${v.no}`:'';
 function inTodayDlg(d=today){
   const live=d===today, dv=!live&&dayView&&dayView.d===d?dayView:null;
   const list=live?todayVisits(visits,state.members,today):dv&&dv.list?todayVisits(dv.list,state.members,d):null, inNow=live?list.filter(v=>!v.out).length:0;
   const body=!live&&dv&&dv.err?'<p class="hint">Couldn’t load that day. Check the connection and pick it again.</p>'
     :!list?'<p class="hint">Loading…</p>'
-    :list.length?`<p class="hint">${plural(list.length,'person','people')}${live?`, ${inNow} in now`:''}</p><ul class="vlist">${list.map(v=>`<li><time class="vt">${timeOf(v.at)}</time><span class="grow"><b>${v.member?esc(visitWho(v)):`${v.no?esc(visitWho(v))+' · ':''}Not a member`}</b>${!v.member&&v.phone?`<small>${esc(fmtPhone(v.phone))}</small>`:''}${v.out?`<small>${leftText(v)}</small>`:''}${v.how==='desk'?'<small>At the desk</small>':''}<span class="vact">${v.member&&v.member.active?statusChip(v.member):''}<button class="btn sm ghost" data-act="visit-del" data-id="${esc(v.id)}">Remove</button></span></span></li>`).join('')}</ul>`
+    :list.length?`<p class="hint">${plural(list.length,'person','people')}${live?`, ${inNow} in now`:''}</p><ul class="vlist">${list.map(v=>`<li><time class="vt">${timeOf(v.at)}</time><span class="grow"><b>${v.member?esc(visitWho(v)):v.no?`${esc(visitWho(v))}, not a member`:'Not a member'}</b>${!v.member&&v.phone?`<small>${esc(fmtPhone(v.phone))}</small>`:''}${v.out?`<small>${leftText(v)}</small>`:''}${v.how==='desk'?'<small>At the desk</small>':''}<span class="vact">${v.member&&v.member.active?statusChip(v.member):''}<button class="btn sm ghost" data-act="visit-del" data-id="${esc(v.id)}">Remove</button></span></span></li>`).join('')}</ul>`
     :`<p class="hint">${live?'No one yet today.':'No check-ins that day.'}</p>`;
   openDlg(`<h2>${live?'In today':'Check-ins, '+esc(fmtDay(d))}</h2>
     <label class="field vday"><span>Day</span><input type="date" id="v-day" value="${d}" max="${today}"></label>${body}`,()=>false,true);
@@ -438,7 +460,7 @@ function memberListHtml(){
   let h='';
   if(!list.length&&ui.status!=='all'&&!q)h+=empty('No one here',EMPTY_STATUS[ui.status],'<button class="btn" data-act="status" data-id="all">Show all members</button>');
   else if(!list.length)h+=empty(q?'No matches':'No members yet',q?`No member name, phone or ID matches “${esc(q)}”.`:'Add your members and choose their plan.',q?'<button class="btn" data-act="search-clear">Clear search</button>':demoLink());
-  else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${m.memberNo?`#${m.memberNo} · `:''}${esc(planOf(m).name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}</span>${m.active?statusChip(m):''}<span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
+  else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${m.memberNo?`#${m.memberNo}, `:''}${esc(planOf(m).name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}</span>${m.active?statusChip(m):''}<span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
   if(arch&&ui.status==='all')h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past members (${arch})</button></p>`;
   return h;
 }
@@ -525,22 +547,22 @@ function viewSettings(){
 const navEl=document.querySelector('nav'), pill=document.createElement('span');
 pill.className='navpill';navEl.prepend(pill);
 const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)'), isPhone=matchMedia('(max-width:640px)');
-let pillPos=null, pillTab=null;
+let pillPos=null, pillTab=null, pillAnim=null;
 const setPill=(x,w,extra='')=>{pill.style.transform=`translateX(${x}px)${extra}`;pill.style.width=w+'px'};
 function placePill(animate){
   const btn=navEl.querySelector('button.on');if(!btn||navEl.hidden)return;
   const to={x:btn.offsetLeft,w:btn.offsetWidth};
   if(animate&&pillPos&&!reduceMotion.matches&&Math.abs(pillPos.x-to.x)>1){
-    // stretch across both tabs like a drop of liquid, then settle with a little overshoot
-    const from=pillPos,l=Math.min(from.x,to.x),r=Math.max(from.x+from.w,to.x+to.w),span=r-l;
-    pill.animate([
-      {transform:`translateX(${from.x}px) scaleY(1)`,width:from.w+'px'},
-      {transform:`translateX(${l+span*.06}px) scaleY(.86)`,width:span*.88+'px',offset:.42},
-      {transform:`translateX(${to.x}px) scaleY(1.04)`,width:to.w+'px',offset:.78},
-      {transform:`translateX(${to.x}px) scaleY(1)`,width:to.w+'px'}],
-      {duration:280,easing:'cubic-bezier(.33,1.1,.5,1)'});
-  }
-  setPill(to.x,to.w);pillPos=to;
+    // Slide with transform only (no layout work per frame). A second tap mid-slide starts from where the line is now.
+    const running=pillAnim&&pillAnim.playState==='running', m=running?new DOMMatrix(getComputedStyle(pill).transform):null;
+    const x0=m?m.m41:pillPos.x, w0=(m?m.a:1)*(pill.offsetWidth||pillPos.w);
+    if(pillAnim)pillAnim.cancel();
+    setPill(to.x,to.w);pill.style.willChange='transform';
+    pillAnim=pill.animate([{transform:`translateX(${x0}px) scaleX(${w0/to.w})`,transformOrigin:'0 50%'},{transform:`translateX(${to.x}px) scaleX(1)`,transformOrigin:'0 50%'}],
+      {duration:200,easing:'cubic-bezier(.65,0,.35,1)'});
+    pillAnim.onfinish=pillAnim.oncancel=()=>{pill.style.willChange=''};
+  }else setPill(to.x,to.w);
+  pillPos=to;
 }
 // drag along the bar to scrub between tabs (phone)
 let drag=null, eatClick=false;
@@ -592,6 +614,7 @@ function endSplash(done){
   if(done&&was)b.classList.add('unsplash');
 }
 function render(){
+  pendingRender=false;
   const ready=phase==='ready';
   document.querySelector('nav').hidden=!ready;
   if(!ready){
@@ -603,10 +626,18 @@ function render(){
   placePill(pillTab!==null&&pillTab!==navTab);pillTab=navTab;
   navBadge('collect',joinReqs.length,n=>plural(n,'join request'));
   navBadge('enquiries',state.enquiries.filter(e=>!e.lastMessaged).length,n=>plural(n,'enquiry','enquiries')+' not messaged yet');
-  document.getElementById('main').innerHTML=VIEWS[tab]();
+  // Same page redrawn: keep open sections open and keep focus where it was.
+  const main=document.getElementById('main'), page=tab+':'+(ui.member||''), same=main.dataset.page===page;
+  const open=same?[...main.querySelectorAll('details[open]')].map(d=>d.className):[], a=document.activeElement, fid=same&&main.contains(a)&&a.id;
+  main.innerHTML=VIEWS[tab]();main.dataset.page=page;
+  open.forEach(c=>main.querySelector(`details${c?'.'+c.trim().split(/\s+/).join('.'):''}`)?.setAttribute('open',''));
+  if(fid)document.getElementById(fid)?.focus({preventScroll:true});
   document.querySelectorAll('.tpl textarea').forEach(fitBox);
   unclampFacts();
+  if(pulseNext){const el=main.querySelector(pulseNext);pulseNext=null;if(el){el.classList.remove('pulse');void el.offsetWidth;el.classList.add('pulse')}}
 }
+// Set before a render to pulse what the last action changed (one pulse, on top of the toast's words).
+let pulseNext=null;
 // Grow a message box to fit its text, so nothing hides behind a scrollbar.
 const fitBox=t=>{t.style.height='auto';t.style.height=t.scrollHeight+2+'px'};
 addEventListener('resize',()=>document.querySelectorAll('.tpl textarea').forEach(fitBox));
@@ -844,7 +875,7 @@ function payForm(mid){
     const recs=paymentRecords({member:m,plan:pl,payments:state.payments,date,amount:amt,joinFee:first?Math.max(0,Number(fd.get('joinFee'))||0):0,mode:fd.get('mode'),newId:uid});
     state.payments.push(...recs);
     const last=recs[recs.length-1];m.paidUntil=last.coverEnd;m.planId=pl.id;
-    toast('Payment saved. Paid until '+fmtDate(last.coverEnd));
+    toast('Payment saved. Paid until '+fmtDate(last.coverEnd));if(tab==='member')pulseNext='.stats .stat';
     if(fd.get('receipt'))sendReceipt(m,{...last,amount:recs.reduce((t,r)=>t+r.amount,0)})});
   paySummary(m);
 }
@@ -958,10 +989,15 @@ const ACT={
   // The desk removes a check-in made by mistake.
   'visit-del':id=>{const d=document.getElementById('v-day')?.value||today,src=d===today?visits:(dayView&&dayView.list)||[];
     const v=todayVisits(src,state.members,d).find(x=>x.id===id);if(!v||!db)return;
-    if(!confirm(`Remove ${v.member?v.member.name+' (#'+v.member.memberNo+')':visitWho(v)||'this visit'}, checked in at ${timeOf(v.at)}?`))return;
-    const b=writeBatch(db);b.delete(doc(db,...BASE,'visits',id));b.commit().catch(e=>{console.error(e);toast('Couldn’t remove. Try again.')});
-    deskPending.delete(id);visits=visits.filter(x=>x.id!==id);if(dayView&&dayView.list)dayView.list=dayView.list.filter(x=>x.id!==id);
-    if(hist.list)hist.list=hist.list.filter(x=>x.id!==id);inTodayDlg(d);toast('Check-in removed')},
+    // gone from every list now; the delete is written when Undo runs out
+    const was={live:visits.find(x=>x.id===id),day:dayView&&dayView.list&&dayView.list.find(x=>x.id===id),hist:hist.list&&hist.list.find(x=>x.id===id),desk:deskPending.get(id)};
+    hiddenVisits.add(id);deskPending.delete(id);visits=visits.filter(x=>x.id!==id);if(dayView&&dayView.list)dayView.list=dayView.list.filter(x=>x.id!==id);
+    if(hist.list)hist.list=hist.list.filter(x=>x.id!==id);inTodayDlg(d);
+    const back=()=>{hiddenVisits.delete(id);if(was.desk)deskPending.set(id,was.desk);if(was.live&&!visits.some(x=>x.id===id))visits.push(was.live);
+      if(was.day&&dayView&&dayView.list&&!dayView.list.some(x=>x.id===id))dayView.list.push(was.day);if(was.hist&&hist.list&&!hist.list.some(x=>x.id===id))hist.list.push(was.hist);
+      if(dlg.open&&document.getElementById('v-day'))inTodayDlg(document.getElementById('v-day').value||today);else softRender()};
+    withUndo(`Removed ${v.member?v.member.name:visitWho(v)||'the visit'}`,back,()=>{
+      const b=writeBatch(db);b.delete(doc(db,...BASE,'visits',id));b.commit().then(()=>hiddenVisits.delete(id),e=>{console.error(e);back();toast('Couldn’t remove. Try again.')})})},
   'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;state[QR[qrKind].key]=randomKey(24);save();qrDialog();toast('New code made')},
   'qr-desk':()=>{const url=qrUrl()+'&desk=1';(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Desk link copied'),()=>toast('Copy failed. Add &desk=1 to the link.'))},
   'qr-copy':()=>{const url=qrUrl();(navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(()=>toast('Link copied'),()=>{const p=document.getElementById('qr-link');if(p)getSelection().selectAllChildren(p);toast('Copy the selected link')})},
@@ -990,19 +1026,21 @@ const ACT={
   },
   'enq-delete':id=>{
     const e=state.enquiries.find(x=>x.id===id);if(!e)return;
-    if(!confirm(`Delete the enquiry from ${e.name||'this person'}?`))return;
-    state.enquiries=state.enquiries.filter(x=>x.id!==id);ui.enqSel.delete(id);save();render();toast('Enquiry deleted');
+    const i=state.enquiries.indexOf(e),sel=ui.enqSel.has(id);
+    state.enquiries=state.enquiries.filter(x=>x.id!==id);ui.enqSel.delete(id);save();render();
+    withUndo(`Deleted ${e.name||'the enquiry'}`,()=>{if(!state.enquiries.some(x=>x.id===id))state.enquiries.splice(Math.min(i,state.enquiries.length),0,e);if(sel)ui.enqSel.add(id);save();render()});
   },
   'enq-toggle':(id,t)=>{if(t.checked)ui.enqSel.add(id);else ui.enqSel.delete(id);refreshEnqBar()},
   'enq-all':(id,t)=>{ui.enqSel=new Set(t.checked?state.enquiries.map(e=>e.id):[]);document.querySelectorAll('[data-act=enq-toggle]').forEach(c=>c.checked=t.checked);refreshEnqBar();document.querySelector('[data-act=enq-all]')?.focus()},
   'enq-send':()=>{const ids=marketingQueue(state.enquiries,[...ui.enqSel]);if(!ids.length){toast(ui.enqSel.size?'None of them has a phone number':'Tick the people to message first');return}queue={kind:'mkt',ids,i:0,opened:0,skipped:0,sent:false};showQueue()},
   'jr-delete':id=>{
     const r=joinReqs.find(x=>x.id===id);if(!r)return;
-    if(!confirm(`Delete the join request from ${r.name||'this person'}?`))return;
-    handledReqs.add(id);joinReqs=joinReqs.filter(x=>x.id!==id);
-    const b=writeBatch(db);b.delete(doc(db,...BASE,'joinRequests',id));b.commit().catch(e=>console.error(e));
-    render();toast('Request deleted');
+    const i=joinReqs.indexOf(r);
+    handledReqs.add(id);joinReqs=joinReqs.filter(x=>x.id!==id);render();
+    withUndo(`Deleted ${r.name||'the'} request`,()=>{handledReqs.delete(id);if(!joinReqs.some(x=>x.id===id))joinReqs.splice(Math.min(i,joinReqs.length),0,r);render()},
+      ()=>{const b=writeBatch(db);b.delete(doc(db,...BASE,'joinRequests',id));b.commit().catch(e=>{console.error(e);handledReqs.delete(id);joinReqs.push(r);render();toast('Couldn’t delete. Try again.')})});
   },
+  undo:()=>{clearTimeout(undoT);const j=undoJob;undoJob=null;toastEl?.classList.remove('show');if(j)j.restore()},
   status:k=>{if(!STATUS_FILTERS.includes(k))return;ui.status=k;render();document.querySelector(`[data-act=status][data-id=${k}]`)?.focus()},
   'search-clear':()=>{ui.search='';render();document.getElementById('s-search')?.focus()},
   'remind-all':()=>{const L=collectLists();queue={ids:[...L.today,...L.soon,...L.expired].filter(m=>waNumber(m.phone)).map(m=>m.id),i:0,opened:0,skipped:0,sent:false};if(queue.ids.length)showQueue()},
