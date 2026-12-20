@@ -81,7 +81,13 @@ async def saved_and_redrawn(pg, sel):
     # Fire the box's change event (it saves) and wait until Settings has been redrawn from that save.
     await pg.evaluate(f"document.querySelector('{sel}').dataset.stale='1'")
     await pg.dispatch_event(sel, 'change')
-    await pg.wait_for_function(f"!document.querySelector('{sel}')?.dataset.stale")
+    # a sync waits while the box has focus, then redraws once it's left
+    await pg.evaluate(f"document.querySelector('{sel}').blur()")
+    # poll from here: the page's CSP blocks the string evaluation wait_for_function uses while polling
+    for _ in range(50):
+        if await pg.evaluate(f"!document.querySelector('{sel}')?.dataset.stale"): return
+        await pg.wait_for_timeout(100)
+    raise TimeoutError(f'{sel} was not redrawn after its save')
 
 async def core(b):
     ctx, pg = await new_page(b)
@@ -709,24 +715,28 @@ async def checkinapp(b):
     await pg.click('[data-act=in-today]'); await pg.wait_for_timeout(200)
     t = await pg.inner_text('dialog')
     check('today\'s list: member number and name, unknown visits as not a member, newest first',
-          f'#{no["Vera Visit"]}' in t and 'Vera Visit' in t and 'Not a member' in t and '91111 11111' in t and '#777' in t
-          and t.index('#777') < t.index('Not a member') < t.index('Vera Visit') and 'Desk Dev' not in t, t)
+          f'#{no["Vera Visit"]}' in t and 'Vera Visit' in t and 'Not a member' in t and '91111 11111' in t and '#777, not a member' in t
+          and t.index('#777') < t.lower().index('not a member') < t.index('Vera Visit') and 'Desk Dev' not in t and ' · ' not in t, t)
     check('a checked-out visit shows when they left and how long they stayed', 'Left ' in t and stay_txt in t and '2 in now' in t.replace('\n', ' '), t)
-    pg.dismiss_next = True
-    await pg.locator('dialog [data-act=visit-del]').first.click(); await pg.wait_for_timeout(200)
-    check('Remove asks first; cancel keeps the visit', f'studios/kratos/visits/{today}_777' in await fs(pg))
     pg.dialogs.clear()
-    await pg.locator('dialog [data-act=visit-del]').first.click(); await pg.wait_for_timeout(300); msg = pg.dialogs
-    check('Remove deletes the visit after confirming, and the list updates', f'studios/kratos/visits/{today}_777' not in await fs(pg)
-          and msg and '777' in msg[0] and '#777' not in await pg.inner_text('dialog'), (msg, await pg.inner_text('dialog')))
+    await pg.locator('dialog [data-act=visit-del]').first.click(); await pg.wait_for_timeout(200)
+    check('Remove takes the visit off the list at once with Undo, no pop-up', '#777' not in await pg.inner_text('dialog .vlist')
+          and await pg.locator('dialog #toast .toast-undo').count() == 1 and not pg.dialogs, await pg.inner_text('dialog'))
+    await pg.click('dialog #toast .toast-undo'); await pg.wait_for_timeout(200)
+    check('Undo puts the visit back and nothing was deleted', '#777' in await pg.inner_text('dialog .vlist') and f'studios/kratos/visits/{today}_777' in await fs(pg))
+    await pg.locator('dialog [data-act=visit-del]').first.click(); await pg.wait_for_timeout(300)
+    check('the delete waits for Undo to run out', f'studios/kratos/visits/{today}_777' in await fs(pg))
+    await pg.wait_for_timeout(5200)
+    check('then the visit is deleted and stays off the list', f'studios/kratos/visits/{today}_777' not in await fs(pg)
+          and '#777' not in await pg.inner_text('dialog .vlist'), await pg.inner_text('dialog'))
     check('In today has a day picker set to today', await pg.input_value('#v-day') == today and await pg.get_attribute('#v-day', 'max') == today)
     g0 = await pg.evaluate('window.__gets||0')
     await pg.fill('#v-day', yday); await pg.dispatch_event('#v-day', 'change'); await pg.wait_for_timeout(300)
     t = await pg.inner_text('dialog')
     check('a past day loads once and lists that day only', 'Desk Dev' in t and 'Vera Visit' not in t and 'in now' not in t
           and 'In today' not in await pg.inner_text('dialog h2') and await pg.evaluate('window.__gets') == g0 + 1, t)
-    await pg.locator('dialog [data-act=visit-del]').first.click(); await pg.wait_for_timeout(300)
-    check('Remove works on a past day too', f'studios/kratos/visits/{yday}_9000000002' not in await fs(pg) and 'Desk Dev' not in await pg.inner_text('dialog'))
+    await pg.locator('dialog [data-act=visit-del]').first.click(); await pg.wait_for_timeout(5300)
+    check('Remove works on a past day too', f'studios/kratos/visits/{yday}_9000000002' not in await fs(pg) and 'Desk Dev' not in await pg.evaluate("[...document.querySelectorAll('dialog form > *')].map(e=>e.textContent).join(' ')"))
     await pg.evaluate(f"window.__fakeRemote('studios/kratos/visits/{yday}_9000000002',{json.dumps(vis[yday + '_9000000002'])})")
     await pg.fill('#v-day', today); await pg.dispatch_event('#v-day', 'change'); await pg.wait_for_timeout(200)
     check('back to today shows the live list again', 'in now' in await pg.inner_text('dialog') and 'Vera Visit' in await pg.inner_text('dialog'))
@@ -819,7 +829,8 @@ async def joinapp(b):
     await pg.set_input_files('#import-file', files=[{'name': 'b.json', 'mimeType': 'application/json', 'buffer': json.dumps({**backup, 'joinKey': 'Z' * 24}).encode()}])
     await pg.wait_for_timeout(400)
     check('restore keeps joinKey', 'joinKey' not in backup and settings(await fs(pg)).get('joinKey') == key2)
-    await pg.click('text=Advanced'); await pg.click('text=Erase all data'); await pg.wait_for_timeout(300)
+    check('Advanced stays open after the restore redraws Settings', await pg.evaluate("document.querySelector('details.adv').open"))
+    await pg.click('text=Erase all data'); await pg.wait_for_timeout(300)
     check('erase keeps joinKey', settings(await fs(pg)).get('joinKey') == key2)
     await pg.click('nav >> text=Settings'); await pg.click('text=Advanced')
     await pg.set_input_files('#import-file', files=[{'name': 'b.json', 'mimeType': 'application/json', 'buffer': json.dumps(backup).encode()}])
@@ -856,6 +867,11 @@ async def joinapp(b):
     typed = [v for v in members(await fs(pg)).values() if v['name'] == 'Typed Plain']
     check('approve formats the phone', len(typed) == 1 and typed[0]['phone'] == '98765 12345', typed)
     await pg.click('[data-act=jr-delete][data-id=r2]'); await pg.wait_for_timeout(300)
+    check('delete hides the request at once, offers Undo, and writes nothing yet', await pg.locator('#l-join').count() == 0
+          and await pg.locator('#toast .toast-undo').count() == 1 and 'studios/kratos/joinRequests/r2' in await fs(pg))
+    await pg.click('#toast .toast-undo'); await pg.wait_for_timeout(200)
+    check('Undo brings the request back', await pg.locator('[data-act=jr-delete][data-id=r2]').count() == 1)
+    await pg.click('[data-act=jr-delete][data-id=r2]'); await pg.wait_for_timeout(5300)
     check('delete removes request', 'studios/kratos/joinRequests/r2' not in await fs(pg) and await pg.locator('#l-join').count() == 0
           and await pg.locator('nav [data-id=collect] .nbadge').count() == 0)
     check('no JS errors (join requests)', not pg.errors, pg.errors[:2])
@@ -941,8 +957,14 @@ async def enquiries(b):
     await pg.click(f"[data-act=enq-member][data-id={ids['Gone Plan']}]"); await pg.wait_for_timeout(300); await pg.keyboard.press('Escape')
     d = await fs(pg)
     check('Make member with a deleted plan uses the first plan', member_named(d, 'Gone Plan')[1]['planId'] == 'monthly' and ids['Gone Plan'] not in enqs(d))
+    pg.dialogs.clear()
     await pg.click('nav >> text=Enquiries'); await pg.click('[data-act=enq-delete][data-id=nophone]'); await pg.wait_for_timeout(300)
-    check('Delete removes the enquiry after asking', 'nophone' not in enqs(await fs(pg)) and any('No Phone' in m for m in pg.dialogs))
+    check('Delete removes the enquiry at once, with Undo and no pop-up', 'nophone' not in enqs(await fs(pg)) and not pg.dialogs
+          and 'Deleted No Phone' in await pg.inner_text('#toast'), await pg.inner_text('#toast'))
+    await pg.click('#toast .toast-undo'); await pg.wait_for_timeout(300)
+    check('Undo restores the enquiry', 'nophone' in enqs(await fs(pg)) and await pg.locator('[data-act=enq-delete][data-id=nophone]').count() == 1)
+    await pg.click('[data-act=enq-delete][data-id=nophone]'); await pg.wait_for_timeout(300)
+    check('Delete again removes it', 'nophone' not in enqs(await fs(pg)))
     await pg.click('nav >> text=Settings')
     room = await pg.evaluate("(()=>{const b=[...document.querySelectorAll('.tpl')],r=e=>e.getBoundingClientRect(),m=document.getElementById('set-mkt');return [b.length,b.length>1?r(b[1]).top-r(b[0]).bottom:0,b[0]?r(b[0].querySelector('.preview-label')).top-r(b[0].querySelector('textarea')).bottom:0,m.scrollHeight-m.clientHeight]})()")
     check('message templates sit in separate roomy blocks', room[0] == 3 and room[1] >= 16 and room[2] >= 12, room)
