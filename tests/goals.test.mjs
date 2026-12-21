@@ -1,16 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { goalOf, periodOf, prevPeriod, nextStats, progress, progressText, streakText, MILESTONES } from '../public/goals.js';
+import { goalOf, periodOf, prevPeriod, nextStats, progress, progressText, streakText, MILESTONES, openDays, medalTier, cleanHolidays } from '../public/goals.js';
 
 const week3 = { on: true, per: 'week', n: 3 };
 
 test('goalOf keeps only a valid goal that is turned on', () => {
-  assert.deepEqual(goalOf(week3), week3);
+  assert.deepEqual(goalOf(week3), { ...week3, miles: MILESTONES, grace: false, confetti: true, holidays: [] });
   assert.equal(goalOf({ ...week3, on: false }), null);
   assert.equal(goalOf({ on: true, per: 'year', n: 3 }), null);
-  assert.equal(goalOf({ on: true, per: 'week', n: 8 }), null);
   assert.equal(goalOf({ on: true, per: 'week', n: 0 }), null);
-  assert.deepEqual(goalOf({ on: true, per: 'month', n: '12' }), { on: true, per: 'month', n: 12 });
+  assert.equal(goalOf({ on: true, per: 'month', n: '12' }).n, 12);
   assert.equal(goalOf(null), null);
 });
 
@@ -80,4 +79,69 @@ test('progress text reads naturally', () => {
   assert.equal(streakText(1, 'week'), '');
   assert.equal(streakText(3, 'week'), '3 weeks in a row');
   assert.equal(streakText(2, 'fortnight'), '2 fortnights in a row');
+});
+
+test('Sundays are off: a goal is at most 6 a week, 12 a fortnight, 24 a month', () => {
+  assert.equal(goalOf({ on: true, per: 'week', n: 7 }).n, 6, 'an old goal of 7 a week becomes 6');
+  assert.equal(goalOf({ on: true, per: 'fortnight', n: 14 }).n, 12);
+  assert.equal(goalOf({ on: true, per: 'month', n: 28 }).n, 24);
+  assert.equal(openDays('2026-12-14', 'week', []), 6);
+  assert.equal(openDays('2026-12', 'month', []), 27, 'December 2026 has 31 days and 4 Sundays');
+  assert.equal(openDays('2026-12-14', 'week', ['2026-12-14', '2026-12-15', '2026-12-20']), 4, 'a holiday on a Sunday changes nothing');
+});
+
+test('holidays lower that period\'s goal to the open days, and reaching it keeps the streak', () => {
+  const g = { on: true, per: 'week', n: 5, holidays: ['2026-12-14', '2026-12-15'] };
+  let s = null;
+  const visit = d => { const r = nextStats(s, d, 1, g); s = r.stats; return r; };
+  ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10'].forEach(visit);
+  assert.equal(visit('2026-12-11').won, true);
+  assert.equal(progress(s, '2026-12-16', g).n, 4, 'the week with two holidays asks for 4');
+  ['2026-12-16', '2026-12-17', '2026-12-18'].forEach(visit);
+  const r = visit('2026-12-19');
+  assert.equal(r.won, true);
+  assert.equal(r.stats.s, 2);
+  assert.equal(progress(s, '2026-12-19', g).done, true);
+});
+
+test('a week the gym is closed all week does not break a streak', () => {
+  const closed = ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19'];
+  const g = { on: true, per: 'week', n: 2, holidays: closed };
+  let s = null;
+  const visit = d => { const r = nextStats(s, d, 1, g); s = r.stats; return r; };
+  ['2026-12-07', '2026-12-08'].forEach(visit);
+  assert.equal(progress(s, '2026-12-22', g).streak, 1, 'alive across the closed week');
+  visit('2026-12-21');
+  assert.equal(visit('2026-12-22').stats.s, 2);
+});
+
+test('streak grace: one missed period is forgiven, two in a row are not', () => {
+  const g = { on: true, per: 'week', n: 2, grace: true };
+  let s = null;
+  const visit = d => { const r = nextStats(s, d, 1, g); s = r.stats; return r; };
+  ['2026-12-07', '2026-12-08'].forEach(visit);
+  assert.equal(progress(s, '2026-12-22', g).streak, 1, 'missed the week of the 14th, still alive');
+  assert.equal(progress(s, '2026-12-22', { ...g, grace: false }).streak, 0);
+  visit('2026-12-21');
+  assert.equal(visit('2026-12-22').stats.s, 2);
+  assert.equal(progress(s, '2027-01-11', g).streak, 0, 'two missed weeks end it');
+});
+
+test('only the milestones the gym picked are celebrated', () => {
+  const g = { ...week3, miles: [25, 100] };
+  const at = t => nextStats({ no: 1, t: t - 1, d: '2026-12-01', per: 'week', p: '2026-11-30', c: 1, g: null, s: 0 }, '2026-12-02', 1, g).milestone;
+  assert.equal(at(10), null);
+  assert.equal(at(25), 25);
+  assert.deepEqual(goalOf({ ...week3, miles: [100, 7, 25, 25] }).miles, [25, 100], 'unknown and repeated values dropped');
+  assert.deepEqual(goalOf({ ...week3, miles: [] }).miles, [], 'none at all is allowed');
+});
+
+test('medal colours: bronze for 10 and 25, silver for 50 and 100, gold from 150 and for a goal', () => {
+  assert.deepEqual([10, 25, 50, 100, 150, 1000, null].map(medalTier), ['bronze', 'bronze', 'silver', 'silver', 'gold', 'gold', 'gold']);
+});
+
+test('holiday lists are cleaned: real dates only, sorted, no repeats, old ones dropped, at most 60', () => {
+  assert.deepEqual(cleanHolidays(['2026-12-25', 'x', '2026-12-25', '2026-02-30', '2026-01-01', '2026-12-20'], '2026-12-21'), ['2026-12-20', '2026-12-25']);
+  const many = Array.from({ length: 90 }, (_, i) => new Date(Date.UTC(2027, 0, 1 + i)).toISOString().slice(0, 10));
+  assert.equal(cleanHolidays(many, '2026-12-21').length, 60);
 });
