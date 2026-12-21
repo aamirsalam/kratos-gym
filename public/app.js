@@ -7,7 +7,7 @@ import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,getDoc,getDocs,writeBatch,query,where,orderBy,limit,serverTimestamp,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
 import {startAppCheck,siteKey} from './appcheck.js';
-import {goalOf,nextStats,progress,progressText,streakText,PERIODS,PERIOD_LABEL} from './goals.js';
+import {goalOf,nextStats,progress,progressText,streakText,PERIODS,PERIOD_LABEL,MILESTONES,cleanHolidays} from './goals.js';
 window.__booted=true;
 const ENV=window.KRATOS_ENV||null;
 const IS_PROD=!ENV||ENV.name==='prod';
@@ -35,11 +35,15 @@ const initials=n=>n.trim().split(/\s+/).map(w=>(w.match(/[\p{L}\p{N}]/u)||[''])[
 const byName=(a,b)=>a.name.localeCompare(b.name);
 const plural=(n,w,pl=w+'s')=>n+' '+(n===1?w:pl);
 // Visit goals (public/goals.js): off until the owner turns them on in Settings.
-const GOAL_DEFAULT={on:false,per:'week',n:3};
+// miles: visit totals that are celebrated; grace: a streak survives one missed period; holidays: closed days;
+// screen: seconds a welcome stays on a member's own phone (the desk phone always uses 15).
+const GOAL_DEFAULT={on:false,per:'week',n:3,miles:[...MILESTONES],grace:false,confetti:true,holidays:[],screen:30};
 const cleanGoal=g=>{g=g&&typeof g==='object'?g:{};const per=PERIODS[g.per]?g.per:'week';
-  return {on:g.on===true,per,n:Math.min(PERIODS[per],Math.max(1,Math.round(Number(g.n))||3))}};
+  return {on:g.on===true,per,n:Math.min(PERIODS[per],Math.max(1,Math.round(Number(g.n))||3)),
+    miles:Array.isArray(g.miles)?MILESTONES.filter(m=>g.miles.includes(m)):[...MILESTONES],grace:g.grace===true,confetti:g.confetti!==false,
+    holidays:cleanHolidays(g.holidays,today),screen:Math.min(60,Math.max(10,Math.round(Number(g.screen))||30))}};
 const pubGoal=()=>goalOf(state.visitGoal)||{on:false};
-const ckSig=()=>state.checkinKey+'|'+stable(pubGoal());
+const ckSig=()=>state.checkinKey+'|'+stable(pubGoal())+'|'+state.visitGoal.screen;
 const fresh=()=>({version:4,members:[],payments:[],enquiries:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,marketingTemplate:DEFAULT_MKT,joinKey:null,checkinKey:null,visitGoal:{...GOAL_DEFAULT}});
 
 let state=fresh(), tab='collect';
@@ -98,7 +102,7 @@ function save(extraDeletes=[]){
   if(synced.pub!==ps){synced.pub=ps;const b=writeBatch(db);b.set(doc(db,...BASE,'public','plans'),pub);b.commit().catch(e=>{console.error(e);synced.pub=null})}
   // A hash of the check-in key, and the visit goal, written when either changes (the key itself stays private).
   const ck=state.checkinKey,sig=ck&&ckSig();
-  if(ck&&synced.ck!==sig){synced.ck=sig;const goal=pubGoal();keyHash(ck).then(h=>{const b=writeBatch(db);b.set(doc(db,...BASE,'public','checkin'),{keyHash:h,goal});return b.commit()}).catch(e=>{console.error(e);synced.ck=null})}
+  if(ck&&synced.ck!==sig){synced.ck=sig;const goal=pubGoal();keyHash(ck).then(h=>{const b=writeBatch(db);b.set(doc(db,...BASE,'public','checkin'),{keyHash:h,goal,screen:state.visitGoal.screen});return b.commit()}).catch(e=>{console.error(e);synced.ck=null})}
   for(let i=0;i<ops.length;i+=400){
     const b=writeBatch(db);
     ops.slice(i,i+400).forEach(o=>o.d?b.set(o.ref,o.d):b.delete(o.ref));
@@ -604,6 +608,7 @@ function viewSettings(){
     <p class="hint">Keep <code>{name}</code>. It fills in automatically. Send it from the Enquiries page. <button class="link u" data-act="reset-mkt">Reset</button></p></div></div>
   <button class="item" data-act="join-qr" style="margin-bottom:12px"><span class="grow"><b>Join QR code</b><small>New members scan it to send their details</small></span><span class="chev" aria-hidden="true">›</span></button>
   <button class="item" data-act="checkin-qr" style="margin-bottom:12px"><span class="grow"><b>Check-in QR code</b><small>Members scan it at the door each visit</small></span><span class="chev" aria-hidden="true">›</span></button>
+  <label class="field" style="margin:0 0 12px"><span>Seconds the welcome stays on a member's phone</span><input type="number" id="ck-screen" inputmode="numeric" min="10" max="60" value="${state.visitGoal.screen}"></label>
   ${goalCard()}
   <button class="item compact reports-row" style="margin-bottom:16px" data-act="tab" data-id="reports"><span class="grow"><b>Reports &amp; income</b><small>Income by month, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
   <div class="card"><h2>Backup</h2><p class="hint">Your data is safe in your account and on all your devices. A backup file is an extra copy, so download one now and then.</p>
@@ -617,12 +622,18 @@ function viewSettings(){
 }
 
 function goalCard(){
-  const g=state.visitGoal;
-  return `<div class="card"><h2>Visit goals</h2><p class="hint">When members check in, they see how close they are to their goal, their streak, and a celebration at 10, 25, 50 and 100 visits.</p>
+  const g=state.visitGoal,off=g.on?'':' disabled',hol=g.holidays.filter(d=>d>=today);
+  return `<div class="card" id="goal-card"><h2>Visit goals</h2><p class="hint">When members check in, they see how close they are to their goal, their streak, and a medal at the visit counts you pick.</p>
     <label class="check"><input type="checkbox" id="goal-on"${g.on?' checked':''}> Show visit goals at check-in</label>
-    <div class="bar" style="margin:10px 0 0"><label class="field grow"><span>Goal period</span><select id="goal-per"${g.on?'':' disabled'}>${Object.keys(PERIODS).map(k=>`<option value="${k}"${k===g.per?' selected':''}>${PERIOD_LABEL[k]}</option>`).join('')}</select></label>
-    <label class="field grow"><span>Visits to reach it</span><input id="goal-n" type="number" inputmode="numeric" min="1" max="${PERIODS[g.per]}" value="${g.n}"${g.on?'':' disabled'}></label></div>
-    <p class="hint" style="margin:0">Changing the period starts everyone's count again. Total visits are kept.</p></div>`;
+    <div class="bar" style="margin:10px 0 0"><label class="field grow"><span>Goal period</span><select id="goal-per"${off}>${Object.keys(PERIODS).map(k=>`<option value="${k}"${k===g.per?' selected':''}>${PERIOD_LABEL[k]}</option>`).join('')}</select></label>
+    <label class="field grow"><span>Visits to reach it</span><input id="goal-n" type="number" inputmode="numeric" min="1" max="${PERIODS[g.per]}" value="${g.n}"${off}></label></div>
+    <p class="hint" style="margin:0">Sundays are off, so a goal is at most 6 a week, 12 every 2 weeks or 24 a month. Changing the period starts everyone's count again. Total visits are kept.</p>
+    <label class="check"><input type="checkbox" id="goal-grace"${g.grace?' checked':''}${off}> Keep a streak going after one missed ${g.per==='month'?'month':g.per==='fortnight'?'2 weeks':'week'}</label>
+    <label class="check"><input type="checkbox" id="goal-confetti"${g.confetti?' checked':''}${off}> Confetti when a member wins</label>
+    <fieldset class="miles"${off}><legend>Medals at these visit counts</legend><div class="chips">${MILESTONES.map(m=>`<label class="check mile"><input type="checkbox" id="goal-mile-${m}"${g.miles.includes(m)?' checked':''}> ${m}</label>`).join('')}</div></fieldset>
+    <div class="holidays"><p class="label">Holidays</p><p class="hint" style="margin:0 0 8px">When there are holidays, the goal drops to the days you're open.</p>
+    <div class="chips" id="hol-list">${hol.map(d=>`<span class="chip none">${esc(fmtDate(d))}<button type="button" class="x" data-act="hol-del" data-d="${d}" aria-label="Remove ${esc(fmtDate(d))}"${off}>×</button></span>`).join('')}</div>
+    <div class="bar"><label class="field grow"><span>Closed on</span><input type="date" id="hol-date" min="${today}"${off}></label><button class="btn sm" data-act="hol-add"${off}>Add holiday</button></div></div></div>`;
 }
 /* ---------- liquid tab indicator ---------- */
 const navEl=document.querySelector('nav'), pill=document.createElement('span');
@@ -1131,6 +1142,10 @@ const ACT={
     withUndo(`Deleted ${r.name||'the'} request`,()=>{handledReqs.delete(id);if(!joinReqs.some(x=>x.id===id))joinReqs.splice(Math.min(i,joinReqs.length),0,r);render()},
       ()=>{const b=writeBatch(db);b.delete(doc(db,...BASE,'joinRequests',id));b.commit().catch(e=>{console.error(e);handledReqs.delete(id);joinReqs.push(r);render();toast('Couldn’t delete. Try again.')})});
   },
+  'hol-add':()=>{const d=document.getElementById('hol-date').value;if(!isRealDate(d)||d<today){toast('Pick a day from today on');return}
+    if(state.visitGoal.holidays.includes(d)){toast('Already a holiday');return}
+    state.visitGoal=cleanGoal({...state.visitGoal,holidays:[...state.visitGoal.holidays,d]});save();render();toast(`Holiday added: ${fmtDate(d)}`)},
+  'hol-del':(_,b)=>{const d=b.dataset.d;state.visitGoal=cleanGoal({...state.visitGoal,holidays:state.visitGoal.holidays.filter(x=>x!==d)});save();render();toast('Holiday removed')},
   undo:()=>{clearTimeout(undoT);const j=undoJob;undoJob=null;toastEl?.classList.remove('show');if(j)j.restore()},
   status:k=>{if(!STATUS_FILTERS.includes(k))return;ui.status=k;render();document.querySelector(`[data-act=status][data-id=${k}]`)?.focus()},
   'search-clear':()=>{ui.search='';render();document.getElementById('s-search')?.focus()},
@@ -1175,10 +1190,15 @@ document.addEventListener('change',e=>{
   if(e.target.id==='v-day'){const d=e.target.value;if(!isRealDate(d)||d>today)return;if(d<histFrom()){toast(`Check-ins go back ${HIST} days`);return}if(d===today)inTodayDlg();else if(dayView&&dayView.d===d&&!dayView.err)inTodayDlg(d);else{dayView={d,list:null,err:false};inTodayDlg(d);dayVisits(d)}return}
   const t=e.target;
   if(t.id==='r-month'&&t.value){ui.month=t.value;render()}
-  else if(['goal-on','goal-per','goal-n'].includes(t.id)){
-    const on=document.getElementById('goal-on').checked,per=document.getElementById('goal-per').value,n=document.getElementById('goal-n').value;
-    state.visitGoal=cleanGoal({on,per,n});save();render();
-    toast(on?`Goal set: ${state.visitGoal.n} ${state.visitGoal.n===1?'visit':'visits'} ${PERIOD_LABEL[state.visitGoal.per].toLowerCase()}`:'Visit goals turned off')}
+  else if(t.id==='ck-screen'){state.visitGoal=cleanGoal({...state.visitGoal,screen:t.value});save();render();toast(`Welcome shows for ${state.visitGoal.screen} seconds`)}
+  else if(t.id.startsWith('goal-')){
+    const v=id=>document.getElementById(id),prev=state.visitGoal;
+    state.visitGoal=cleanGoal({...prev,on:v('goal-on').checked,per:v('goal-per').value,n:v('goal-n').value,grace:v('goal-grace').checked,
+      confetti:v('goal-confetti').checked,miles:MILESTONES.filter(m=>v('goal-mile-'+m).checked)});save();render();
+    const g=state.visitGoal;
+    if(t.id==='goal-per'&&g.on&&prev.per!==g.per)withUndo(`Goal is now ${PERIOD_LABEL[g.per].toLowerCase()}. Everyone's count starts again.`,()=>{state.visitGoal=prev;save();render()});
+    else if(['goal-on','goal-per','goal-n'].includes(t.id))toast(g.on?`Goal set: ${g.n} ${g.n===1?'visit':'visits'} ${PERIOD_LABEL[g.per].toLowerCase()}`:'Visit goals turned off');
+    else toast('Visit goals saved')}
   else if(t.id==='set-msg'){state.waTemplate=t.value.trim().slice(0,1000)||DEFAULT_MSG;save();toast('Message saved')}
   else if(t.id==='set-receipt'){state.receiptTemplate=t.value.trim().slice(0,1000)||DEFAULT_RECEIPT;save();toast('Receipt message saved')}
   else if(t.id==='set-mkt'){state.marketingTemplate=t.value.trim().slice(0,1000)||DEFAULT_MKT;save();toast('Message saved')}

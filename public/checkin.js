@@ -15,8 +15,9 @@ const main=document.getElementById('main');
 const qs=new URLSearchParams(location.search),key=qs.get('k')||'';
 // &desk=1: a shared phone at the counter. It keeps no ID and clears itself for the next member.
 const DESK=qs.get('desk')==='1';
-// A success screen goes back to the form, so an old screen can't be shown as today's.
-const RESET_MS=DESK?8000:30000;
+// A success screen goes back to the form, so an old screen can't be shown as today's: after 15 s on the desk
+// phone, and after the time the gym set in Settings (10 to 60 s, 30 by default) on a member's own phone.
+let resetMs=DESK?15000:30000;
 const remember=n=>{if(!DESK)localStorage.setItem(SAVED,String(n))};
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
 const time=()=>el('time',{textContent:new Date().toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'})});
@@ -47,6 +48,8 @@ async function start(){
     const snap=await wait(getDoc(doc(db,'studios',STUDIO,'public','checkin')),5000);
     current=snap.exists()&&snap.data().keyHash===await keyHash(key);
     if(current)goal=goalOf(snap.data().goal);   // visit goals, when the gym has turned them on
+    const sec=Math.round(Number(current&&snap.data().screen));
+    if(!DESK&&sec>=10&&sec<=60)resetMs=sec*1000;
   }catch(e){}
   if(current===false)return oldCode();
 
@@ -70,7 +73,7 @@ async function start(){
   }
   swap.addEventListener('click',()=>show(mode==='in'?'out':'in'));
   // after a result the next member (desk) or the same member tomorrow starts on the check-in form
-  const later=()=>{timer=setTimeout(()=>show('in'),RESET_MS)};
+  const later=()=>{timer=setTimeout(()=>show('in'),resetMs)};
   const clearErr=()=>{err.hidden=true;id.removeAttribute('aria-invalid');id.removeAttribute('aria-describedby')};
   const fail=(text,bad)=>{err.textContent=text;err.hidden=false;btn.disabled=false;btn.textContent=btnText();
     if(bad){id.setAttribute('aria-invalid','true');id.setAttribute('aria-describedby','c-err');id.focus()}
@@ -110,7 +113,7 @@ async function start(){
         remember(n);
         const g=await goalAfter(n,true);
         done(`Hearty welcome ${name}`,true,el('p',{textContent:"You're checked in."}),time(),...(g?[winBlock(g)]:[]),cheer());
-        if(g)celebrate(main.querySelector('.done'),g);
+        if(g)celebrate(main.querySelector('.done'),g,goal);
       }else{
         await wait(updateDoc(ref,{out:serverTimestamp(),key}),15000);
         remember(n);
@@ -125,7 +128,7 @@ async function start(){
         const g=mode==='in'?await goalAfter(n,false):null;
         done(mode==='in'?'Already checked in':'Already checked out',false,
           el('p',{textContent:`${name}, you checked ${mode==='in'?'in':'out'} earlier today.`}),...(g?[winBlock(g)]:[]));
-        if(g)celebrate(main.querySelector('.done'),g);
+        if(g)celebrate(main.querySelector('.done'),g,goal);
       }else fail('No internet. Try again.');
     }
   });

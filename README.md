@@ -80,6 +80,23 @@ visits once, any age. That query uses the two `visits` indexes in `firestore.ind
 `firebase deploy --only firestore:indexes --project <test or prod>`. Until they are built, the member page
 reads all of that member's visits without ordering and sorts them in the app, which works but reads more.
 
+## Visit goals (Settings → Visit goals)
+
+Off by default. When on, the check-in screen shows the member's progress toward a goal of some visits a week,
+every 2 weeks or a month, their streak (periods in a row that reached the goal) and a medal at visit counts.
+
+- **Sundays are off**, so a goal is at most 6 a week, 12 every 2 weeks or 24 a month.
+- **Holidays**: add closed days in Settings. A period with holidays asks for no more visits than the days the gym
+  is open, and a period closed throughout does not break a streak. Holidays older than 100 days are dropped.
+- **Streak grace**: a tick lets a streak survive one missed period; two missed in a row end it.
+- **Medals**: tick the visit counts that get one (10 to 1,000). 10 and 25 are bronze, 50 and 100 silver, 150 and up
+  gold; reaching the goal is gold too. **Confetti** can be turned off; the medal still shows.
+- **Welcome screen time**: Settings sets how long the welcome stays on a member's own phone (10 to 60 seconds,
+  30 by default). The desk phone always uses 15 seconds.
+
+All of these ride in the one `public/checkin` record the check-in page already reads, so they cost no extra
+Firestore reads or writes.
+
 ## Admission details
 
 Add member and Edit member have an **Admission details** group with the fields from the paper admission

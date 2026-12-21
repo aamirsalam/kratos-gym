@@ -621,6 +621,20 @@ async def checkin(b):
     check('on a member\'s own phone the success screen goes back to the form after 30 s, ID kept', still == 1
           and await p2.locator('.done').count() == 0 and await p2.input_value('#c-id') == '3')
     await ctx2.close()
+    # the gym set the welcome screen to 12 s in Settings
+    ctx2, p2 = await new_page(b, mobile=True)
+    await p2.goto(URL + 'checkin.html?k=' + CKEY); await p2.wait_for_timeout(200)
+    await p2.evaluate(f"window.__fakeRemote('studios/kratos',{{checkinKey:'{CKEY}'}})")
+    await p2.evaluate(f"window.__fakeRemote('studios/kratos/public/checkin',{{keyHash:'{hashlib.sha256(CKEY.encode()).hexdigest()}',screen:12}})")
+    await p2.evaluate(f"window.__fakeRemote('studios/kratos/greet/{gid(3)}',{{n:'Ravi'}})")
+    await p2.goto(URL + 'checkin.html?k=' + CKEY); await p2.wait_for_selector('#c-id')
+    await p2.clock.install()
+    await p2.fill('#c-id', '3'); await p2.click('form button'); await p2.wait_for_selector('.done')
+    await p2.clock.fast_forward(11000); await p2.wait_for_timeout(100)
+    still = await p2.locator('.done').count()
+    await p2.clock.fast_forward(2000); await p2.wait_for_timeout(200)
+    check('the welcome screen time set in Settings is used on members\' phones', still == 1 and await p2.locator('.done').count() == 0)
+    await ctx2.close()
     # desk mode: a shared phone at the counter
     await pg.goto(URL + 'checkin.html?k=' + CKEY + '&desk=1'); await pg.wait_for_timeout(300)
     check('desk mode starts empty and does not promise to remember', await pg.input_value('#c-id') == ''
@@ -628,13 +642,15 @@ async def checkin(b):
     await pg.fill('#c-id', '3'); await pg.click('form button'); await pg.wait_for_timeout(300)
     check('desk mode checks in and greets', await pg.inner_text('.done h1') == 'Hearty welcome Ravi' and len(visits(await fs(pg))) == 2)
     check('desk mode keeps no ID on the phone', await pg.evaluate("localStorage.getItem('kratos-checkin-id')") == '12')
-    await pg.wait_for_timeout(8500)
-    check('desk mode goes back to an empty check-in form for the next member', await pg.locator('.done').count() == 0
+    await pg.wait_for_timeout(9000)
+    held = await pg.locator('.done').count()
+    await pg.wait_for_timeout(6500)
+    check('desk mode holds the welcome for 15 s, then goes back to an empty check-in form for the next member', held == 1 and await pg.locator('.done').count() == 0
           and await pg.input_value('#c-id') == '' and await pg.inner_text('form button') == "I'm here")
     await pg.click('[data-go=out]'); await pg.fill('#c-id', '3'); await pg.click('form button'); await pg.wait_for_timeout(300)
     check('desk check-out works and is not remembered', await pg.inner_text('.done h1') == 'See you next time, Ravi'
           and await pg.evaluate("localStorage.getItem('kratos-checkin-id')") == '12')
-    await pg.wait_for_timeout(8500)
+    await pg.wait_for_timeout(15500)
     check('after a desk check-out the next member sees the check-in form', await pg.locator('.done').count() == 0
           and await pg.inner_text('form h1') == 'Check in' and await pg.input_value('#c-id') == '')
     txt = await pg.inner_text('main')
@@ -1344,11 +1360,36 @@ async def goals(b):
     await pg.select_option('#goal-per', 'fortnight'); await pg.wait_for_timeout(300)
     pub = (await fs(pg)).get('studios/kratos/public/checkin', {})
     check('turning goals on publishes the goal with the check-in code, and the period picks from three',
-          pub.get('goal') == {'on': True, 'per': 'fortnight', 'n': 3} and len(pub.get('keyHash', '')) == 64
+          {k: pub.get('goal', {}).get(k) for k in ('on', 'per', 'n')} == {'on': True, 'per': 'fortnight', 'n': 3} and len(pub.get('keyHash', '')) == 64
           and await pg.locator('#goal-per option').count() == 3, pub)
     check('the goal toast says what was set', 'every 2 weeks' in (await pg.inner_text('#toast')).lower(), await pg.inner_text('#toast'))
     await pg.uncheck('#goal-on'); await pg.wait_for_timeout(300)
     check('turning goals off publishes that too', (await fs(pg)).get('studios/kratos/public/checkin', {}).get('goal') == {'on': False})
+    check('with goals off their other settings are greyed out too', await pg.is_disabled('#goal-grace') and await pg.is_disabled('#goal-confetti')
+          and await pg.is_disabled('#goal-mile-10') and await pg.is_disabled('#hol-date'))
+    await pg.check('#goal-on'); await pg.wait_for_timeout(300)
+    check('Sundays are off: a 2-week goal goes up to 12, and the card says so', await pg.get_attribute('#goal-n', 'max') == '12'
+          and 'Sundays' in await pg.inner_text('#goal-card'), await pg.inner_text('#goal-card'))
+    await pg.select_option('#goal-per', 'month'); await pg.wait_for_timeout(300)
+    check('changing the period warns that counts start again, with Undo', 'starts again' in (await pg.inner_text('#toast')).lower()
+          and await pg.locator('#toast [data-act=undo]').count() == 1, await pg.inner_text('#toast'))
+    await pg.click('#toast [data-act=undo]'); await pg.wait_for_timeout(300)
+    pub = lambda d: d.get('studios/kratos/public/checkin', {})
+    check('Undo puts the period back', pub(await fs(pg)).get('goal', {}).get('per') == 'fortnight' and await pg.input_value('#goal-per') == 'fortnight')
+    await pg.check('#goal-grace'); await pg.wait_for_timeout(200)
+    await pg.uncheck('#goal-confetti'); await pg.wait_for_timeout(200)
+    await pg.uncheck('#goal-mile-10'); await pg.wait_for_timeout(200)
+    await pg.fill('#hol-date', '2099-01-01'); await pg.click('[data-act=hol-add]'); await pg.wait_for_timeout(200)
+    await pg.fill('#hol-date', '2099-01-01'); await pg.click('[data-act=hol-add]'); await pg.wait_for_timeout(200)
+    await pg.fill('#ck-screen', '20'); await pg.dispatch_event('#ck-screen', 'change'); await pg.wait_for_timeout(300)
+    g = pub(await fs(pg)).get('goal', {})
+    check('grace, confetti, milestones, holidays and the screen time reach the check-in page', g.get('grace') is True and g.get('confetti') is False
+          and 10 not in g.get('miles', []) and 25 in g.get('miles', []) and g.get('holidays') == ['2099-01-01'] and pub(await fs(pg)).get('screen') == 20, pub(await fs(pg)))
+    check('the holiday shows once in the list', await pg.locator('#hol-list [data-act=hol-del]').count() == 1)
+    await pg.click('#hol-list [data-act=hol-del]'); await pg.wait_for_timeout(300)
+    check('a holiday can be removed', pub(await fs(pg)).get('goal', {}).get('holidays') == [] and await pg.locator('#hol-list [data-act=hol-del]').count() == 0)
+    await pg.fill('#ck-screen', '500'); await pg.dispatch_event('#ck-screen', 'change'); await pg.wait_for_timeout(300)
+    check('the screen time stays between 10 and 60 seconds', pub(await fs(pg)).get('screen') == 60)
     check('no JS errors (goal settings)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
@@ -1385,12 +1426,14 @@ async def goals(b):
     check('reaching the goal shows a medal, Goal done and the streak', 'Goal done!' in g and await pg.locator('.done .goal.won.hit').count() == 1
           and '2 weeks in a row' in await pg.inner_text('.done .goal .sr') and st['c'] == 2 and st['s'] == 2 and st['g'] == mon.isoformat(), (g, st))
     check('a goal hit throws confetti', await pg.locator('.confetti i').count() >= 20)
+    check('the goal medal is gold', await pg.locator('.done .goal .badge.gold').count() == 1)
     await pg.wait_for_timeout(2200)
     check('the confetti cleans up after itself', await pg.locator('.confetti').count() == 0)
     await come_in(pg, 22, 1300)
     g = await pg.inner_text('.done .goal'); st = stats(await fs(pg), 22)
     check('the 10th visit is a milestone with a big count', 'Visit 10!' in g and await pg.inner_text('.done .goal .big .count') == '10'
           and st['t'] == 10 and st['c'] == 1 and st['p'] == mon.isoformat(), (g, st))
+    check('the 10th-visit medal is bronze', await pg.locator('.done .goal .badge.bronze').count() == 1)
     check('no JS errors (goals at check-in)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
@@ -1400,6 +1443,17 @@ async def goals(b):
     await come_in(pg, 24, 150)
     check('with reduced motion the win shows at once, with no confetti', await pg.locator('.done .goal.hit').count() == 1
           and await pg.locator('.confetti').count() == 0 and await pg.inner_text('.done .goal .big .count') == '25')
+    await ctx.close()
+
+    # the gym turned confetti off: the medal still shows, nothing is thrown
+    ctx, pg = await new_page(b, mobile=True)
+    await setup(pg)
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos/public/checkin',{{keyHash:'{h}',goal:{{on:true,per:'week',n:2,confetti:false}}}})")
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos/stats/{gid(23)}',{json.dumps({'no': 23, 't': 4, 'd': '2020-01-01', 'per': 'week', 'p': mon.isoformat(), 'c': 1, 's': 0})})")
+    await come_in(pg, 23, 1200)
+    check('with confetti off a goal hit shows the medal and throws nothing', await pg.locator('.done .goal.hit .badge').count() == 1
+          and await pg.locator('.confetti').count() == 0)
+    check('no JS errors (confetti off)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
 async def main():

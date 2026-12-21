@@ -1,6 +1,6 @@
 // The visit goal block on the check-in screen, and its celebration. Everything moves with transform and opacity
 // only, so it stays smooth on cheap phones; with reduced motion the final state shows at once, with no confetti.
-import {progressText,streakText,milestoneText} from './goals.js';
+import {progressText,streakText,milestoneText,medalTier} from './goals.js';
 
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
 const reduced=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -16,7 +16,7 @@ export function winBlock(g){
   const sec=el('section',{className:'goal'+(g.won?' won':'')+(g.milestone?' mile':'')});
   const said=[];
   if(g.won||g.milestone){
-    const badge=el('div',{className:'badge'});badge.innerHTML=MEDAL;
+    const badge=el('div',{className:'badge '+medalTier(g.milestone)});badge.innerHTML=MEDAL;
     const title=g.milestone?`Visit ${g.milestone}!`:'Goal done!';
     badge.append(el('strong',{textContent:title}));sec.append(badge);said.push(title);
   }
@@ -67,8 +67,8 @@ function confetti(from,count){
 }
 
 // g: what winBlock was given. The bar fills from yesterday's count to today's; a win then lights the bar,
-// pops the medal and throws confetti; a milestone counts the big number up first.
-export function celebrate(root,g){
+// pops the medal and throws confetti (unless the gym turned confetti off); a milestone counts the big number up first.
+export function celebrate(root,g,goal){
   const sec=root&&root.querySelector('.goal');if(!sec)return;
   const bar=sec.querySelector('.g-bar i'),nums=[...sec.querySelectorAll('b[data-to]')];
   if(reduced()){sec.classList.add('shown');if(g.won||g.milestone)sec.classList.add('hit');return}
@@ -83,7 +83,7 @@ export function celebrate(root,g){
     setTimeout(()=>{
       sec.classList.add('hit');
       const badge=sec.querySelector('.badge');
-      confetti(badge||bar,g.milestone?64:44);
+      if(!goal||goal.confetti!==false)confetti(badge||bar,g.milestone?64:44);
       if(navigator.vibrate)try{navigator.vibrate([25,40,70])}catch(_){}
     },g.won?820+lead:300);
   }
