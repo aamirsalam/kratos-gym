@@ -21,7 +21,7 @@ Read `README.md` for how the app works and `docs/SETUP.md` for Firebase setup.
 - Branches: `dev` = TEST (https://kratos-gym-test.web.app), `main` = PROD (https://kratosgym.web.app).
   Work goes in by PR to `dev`; `dev` goes to `main` by PR. `.github/workflows/deploy.yml` runs the tests on
   every PR and deploys on push. One gym = one Firebase project (`env/test.js`, `env/prod.js`, base path `studios/kratos`).
-- Local copy on Aamir's computer: `~/Documents/Projects/kratos-gym`.
+- Local copy: Aamir usually keeps projects in `~/Documents/Projects` on his computer.
 - Plans and specs for each feature: `docs/superpowers/plans/` and `docs/superpowers/specs/`.
 
 ### What changed recently (all on `dev`/TEST only; PROD is still at `main` e627915, PR #31)
