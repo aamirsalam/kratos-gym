@@ -71,6 +71,9 @@ b.bump{animation:bump 360ms var(--ease-pop)}
 .badge svg{width:64px;height:64px;flex:none;filter:drop-shadow(0 6px 14px rgba(255,201,77,.35))}
 .badge .rib{fill:var(--accent)}.badge .face{fill:var(--gold)}.badge .ring{fill:none;stroke:#fff3c4;stroke-width:2;opacity:.7}.badge .star{fill:#fff}
 .badge strong{font:800 28px/1.05 var(--font-display);color:var(--gold);letter-spacing:.01em}
+/* medal colours: bronze for 10 and 25 visits, silver for 50 and 100, gold from 150 and for a goal */
+.badge.bronze{--gold:#d58a4f}.badge.silver{--gold:#c9d2dc}
+.badge.bronze svg{filter:drop-shadow(0 6px 14px rgba(213,138,79,.35))}.badge.silver svg{filter:drop-shadow(0 6px 14px rgba(201,210,220,.3))}
 .goal.hit .badge{animation:medal 560ms var(--ease-pop) both}
 @keyframes medal{0%{opacity:0;transform:scale(0) rotate(-12deg)}60%{opacity:1;transform:scale(1.18) rotate(4deg)}100%{opacity:1;transform:none}}
 .big{display:flex;align-items:baseline;gap:10px;margin:0 0 14px}
