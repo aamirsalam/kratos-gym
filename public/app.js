@@ -44,7 +44,7 @@ const cleanGoal=g=>{g=g&&typeof g==='object'?g:{};const per=PERIODS[g.per]?g.per
     holidays:cleanHolidays(g.holidays,today),screen:Math.min(60,Math.max(10,Math.round(Number(g.screen))||30))}};
 const pubGoal=()=>goalOf(state.visitGoal)||{on:false};
 const ckSig=()=>state.checkinKey+'|'+stable(pubGoal())+'|'+state.visitGoal.screen;
-const fresh=()=>({version:4,members:[],payments:[],enquiries:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,marketingTemplate:DEFAULT_MKT,joinKey:null,checkinKey:null,visitGoal:{...GOAL_DEFAULT}});
+const fresh=()=>({version:4,members:[],payments:[],enquiries:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,marketingTemplate:DEFAULT_MKT,joinKey:null,checkinKey:null,visitGoal:{...GOAL_DEFAULT},lastMemberNo:0});
 
 let state=fresh(), tab='collect';
 let today=ymd(new Date()), thisMonth=today.slice(0,7);
@@ -80,15 +80,18 @@ let greet=null, greetBusy=false, greetAgain=false;
 const clean=o=>JSON.parse(JSON.stringify(o));
 const sortKeys=v=>Array.isArray(v)?v.map(sortKeys):(v&&typeof v==='object')?Object.keys(v).sort().reduce((o,k)=>(o[k]=sortKeys(v[k]),o),{}):v;
 const stable=o=>JSON.stringify(sortKeys(o));
-const settingsOf=()=>({visitGoal:state.visitGoal,plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,marketingTemplate:state.marketingTemplate,lastBackup:state.lastBackup,joinKey:state.joinKey,checkinKey:state.checkinKey});
+const settingsOf=()=>({visitGoal:state.visitGoal,plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,marketingTemplate:state.marketingTemplate,lastBackup:state.lastBackup,joinKey:state.joinKey,checkinKey:state.checkinKey,lastMemberNo:state.lastMemberNo});
 function toDocs(){
   const byId=a=>new Map(a.map(x=>{const d=clean(x);delete d.id;return [x.id,d]}));
   return {members:byId(state.members),payments:byId(state.payments),enquiries:byId(state.enquiries)};
 }
+// Remembers the highest member number ever given. Call before members leave the list (delete, erase, restore).
+function noteNumbers(){state.lastMemberNo=Math.max(state.lastMemberNo,...state.members.map(m=>memberNoOf(m.memberNo)||0))}
 function save(extraDeletes=[]){
   if(phase!=='ready'||!db)return;
   // Member numbers: anyone without one (new, or a repeated number from a restore) gets the next free number.
-  for(const {id,memberNo} of assignNumbers(state.members)){const m=memberById(id);if(m)m.memberNo=memberNo}
+  for(const {id,memberNo} of assignNumbers(state.members,state.lastMemberNo)){const m=memberById(id);if(m)m.memberNo=memberNo}
+  noteNumbers();
   const ops=extraDeletes.map(ref=>({ref})), docs=toDocs();
   COLS.forEach(c=>{
     const cur=docs[c], sy=synced[c];
@@ -188,6 +191,7 @@ function subscribe(keep){
       state.joinKey=typeof x.joinKey==='string'?x.joinKey:null;
       state.checkinKey=typeof x.checkinKey==='string'?x.checkinKey:null;
       state.visitGoal=cleanGoal(x.visitGoal);
+      state.lastMemberNo=Math.max(state.lastMemberNo,memberNoOf(x.lastMemberNo)||0);
       if(state.checkinKey&&synced.ck===undefined)synced.ck=ckSig();   // already published when it was made
       synced.settings=d?stable(d):null;
     });
@@ -1052,7 +1056,7 @@ const ACT={
   'member-delete':id=>{
     const m=memberById(id);
     if(!confirm(`Delete ${m.name} permanently?\n\nTheir payment history will be removed too. Use “Mark as left” instead if they have just stopped coming.`))return;
-    state.members=state.members.filter(x=>x.id!==id);
+    noteNumbers();state.members=state.members.filter(x=>x.id!==id);
     state.payments=state.payments.filter(p=>p.memberId!==id);
     if(ui.member===id){ui.member=null;if(tab==='member')tab='members'}
     dlg.close();
@@ -1180,7 +1184,7 @@ const ACT={
   wipe:async()=>{if(!confirm('Erase ALL members and payments from your account (on every device)?'))return;if(prompt('Type ERASE to confirm')!=='ERASE')return;
     // payments outside the live window and goal progress are erased too
     let extra=[];try{await loadOlder();extra=older.all.map(p=>doc(db,...BASE,'payments',p.id));for(const x of (await getDocs(collection(db,...BASE,'stats'))).docs)extra.push(doc(db,...BASE,'stats',x.id))}catch(e){console.error(e);toast('Couldn’t reach every payment. Try again when online.');return}
-    older.all=[];older.mine.clear();state={...fresh(),joinKey:state.joinKey,checkinKey:state.checkinKey,visitGoal:state.visitGoal};ui.member=null;save(extra);render();toast('All data erased')},
+    older.all=[];older.mine.clear();noteNumbers();state={...fresh(),lastMemberNo:state.lastMemberNo,joinKey:state.joinKey,checkinKey:state.checkinKey,visitGoal:state.visitGoal};ui.member=null;save(extra);render();toast('All data erased')},
 };
 
 document.addEventListener('keydown',e=>{const t=e.target;if((e.key==='Enter'||e.key===' ')&&t.matches&&t.matches('[role=button][data-act]')){e.preventDefault();t.click()}});
@@ -1210,7 +1214,7 @@ document.addEventListener('change',e=>{
       const keep=new Set(d.payments.map(p=>p.id));let extra=[];
       try{await loadOlder();extra=older.all.filter(p=>!keep.has(p.id)).map(p=>doc(db,...BASE,'payments',p.id))}catch(e){console.error(e);toast('Couldn’t reach every payment. Try again when online.');return}
       older.all=null;older.mine.clear();
-      d.joinKey=state.joinKey;d.checkinKey=state.checkinKey;d.visitGoal=state.visitGoal;state=d;ui.member=null;save(extra);render();toast('Backup restored')}catch(_){toast('That file is not a valid backup')}};
+      d.joinKey=state.joinKey;d.checkinKey=state.checkinKey;d.visitGoal=state.visitGoal;noteNumbers();d.lastMemberNo=Math.max(state.lastMemberNo,d.lastMemberNo||0);state=d;ui.member=null;save(extra);render();toast('Backup restored')}catch(_){toast('That file is not a valid backup')}};
     r.readAsText(t.files[0]);t.value='';
   }
 });

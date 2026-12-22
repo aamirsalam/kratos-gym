@@ -26,6 +26,11 @@ test('member numbers restore; bad and repeated numbers are dropped', () => {
   assert.ok(!('memberNo' in out[1]), 'the repeat gets a new number from the app, not a copy');
 });
 
+test('the highest member ID ever given restores, so it is not given out again', () => {
+  assert.equal(sanitizeBackup({ ...good(), lastMemberNo: 41 }, defaults).lastMemberNo, 41);
+  assert.ok(!sanitizeBackup({ ...good(), lastMemberNo: 'x' }, defaults).lastMemberNo);
+});
+
 test('admission form fields restore; unknown and invalid ones are dropped', () => {
   const d = good();
   Object.assign(d.members[0], { admissionNo: '120', address: 'Kalady', phone2: '+91 98765 00000', gender: 'Female', age: 27, guardianName: 'Rao',

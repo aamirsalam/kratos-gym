@@ -22,6 +22,9 @@ export function sanitizeBackup(d, defaults) {
   if (!Array.isArray(d.members)) fail('Not a Kratos Gym backup');
   const out = { ...defaults, version: 4 };
 
+  const last = memberNoOf(d.lastMemberNo);
+  if (last) out.lastMemberNo = last;
+
   const plans = d.plans === undefined ? [] : list(d.plans, MAX.plans, 'plans');
   out.plans = plans.map(p => ({
     id: id(p && p.id, 'plan'),
