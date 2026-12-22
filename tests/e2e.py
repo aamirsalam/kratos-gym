@@ -32,6 +32,7 @@ class Quiet(SimpleHTTPRequestHandler):
         if self.path.split('?')[0] in ('/', '/index.html', '/join.html', '/checkin.html') and 'Content-Security-Policy' in _HDR:
             self.send_header('Content-Security-Policy', _HDR['Content-Security-Policy'])
         super().end_headers()
+ThreadingHTTPServer.request_queue_size = 128  # the default of 5 drops requests when several suites start at once
 srv = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=SITE))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 URL = f'http://127.0.0.1:{srv.server_address[1]}/'
@@ -216,15 +217,27 @@ async def billing(b):
     await pg.click('main [data-act=member-new]'); await pg.fill('input[name=name]', 'Test Member'); await pg.fill('input[name=phone]', '98765 11111')
     await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
     mid, m = member_named(await fs(pg), 'Test Member')
+    t = await pg.inner_text('dialog .newid')
+    check('adding a member shows their name and member ID', 'Test Member' in t and await pg.inner_text('dialog .newid b') == str(m['memberNo']), t)
+    await pg.click('dialog [data-act=welcome]'); o = await opened(pg)
+    check('welcome message goes to their WhatsApp with the ID', bool(o) and '919876511111' in o[-1] and f"Your member ID is {m['memberNo']}." in unquote(o[-1]), o[-1:])
+    await pg.click('dialog [data-act=pay]')
+    check('Take payment from the new-member screen', await pg.locator('dialog #pay-amount').count() == 1)
+    await pg.keyboard.press('Escape')
     check('new member saved with plan and no paidUntil', m['planId'] == 'monthly' and m['paidUntil'] is None and m['joined'] == '2026-01-01')
     await pg.click('nav >> text=Members'); await pg.click(f"[data-act=open-member][data-id='{mid}']"); await pg.click('main [data-act=pay]')
     check('payment: amount and joining fee prefilled', await pg.input_value('#pay-amount') == '1000' and await pg.input_value('#pay-join') == '1000')
-    check('payment: shows new paid-until before saving', (await pg.inner_text('#pay-until')) == '30 Jan 2026')
+    check('payment: shows new paid-until before saving', (await pg.inner_text('#pay-until')) == '1 Feb 2026' and '(1 month)' in await pg.inner_text('#pay-summary'))
     check('receipt checkbox offered, unticked', not await pg.locator('dialog input[name=receipt]').is_checked())
     await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
     d = await fs(pg); ps = [p for p in payments(d).values() if p['memberId'] == mid]
     check('Monthly first payment -> two records (1000 + 1000)', sorted((p['kind'], p['amount']) for p in ps) == [('join', 1000), ('plan', 1000)], ps)
-    check('paidUntil 2026-01-30 on the member', members(d)[mid]['paidUntil'] == '2026-01-30')
+    check('due on the same date next month', members(d)[mid]['paidUntil'] == '2026-02-01')
+    b0 = pg.locator('main [data-act=pay]')
+    check('paid up: a quiet Pay in advance button and a tick', await b0.inner_text() == 'Pay in advance' and 'primary' not in await b0.get_attribute('class')
+          and await pg.locator('.stat .okt').count() == 1)
+    await pg.clock.set_system_time('2026-01-29T10:00:00'); await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await pg.wait_for_timeout(200)
+    check('3 days before the date: Take payment is back', await b0.inner_text() == 'Take payment' and 'primary' in await b0.get_attribute('class'))
     # early renewal on 2026-01-25
     await pg.clock.set_system_time('2026-01-25T10:00:00')
     await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await pg.wait_for_timeout(200)
@@ -233,13 +246,15 @@ async def billing(b):
     px = await pg.evaluate("(()=>{const d=document.getElementById('dlg'),x=d.querySelector('.dlg-x');return [!!x&&x.getAttribute('aria-label'),document.activeElement.classList.contains('dlg-x')]})()")
     check('every dialog has a close X that does not steal focus', px == ['Close', False], px)
     check('early renewal preview -> 1 Mar 2026', (await pg.inner_text('#pay-until')) == '1 Mar 2026')
-    # late payment date restarts at the payment date
+    # a little late keeps the date; a full month late restarts at the payment date
+    await pg.fill('#pay-date', '2026-02-10'); await pg.dispatch_event('#pay-date', 'input')
+    check('9 days late: the date stays', (await pg.inner_text('#pay-until')) == '1 Mar 2026')
     await pg.fill('#pay-date', '2026-04-10'); await pg.dispatch_event('#pay-date', 'input')
-    check('late renewal preview restarts at payment date', (await pg.inner_text('#pay-until')) == '9 May 2026' and '10 Apr 2026' in await pg.inner_text('#pay-summary'))
+    check('late renewal preview restarts at payment date', (await pg.inner_text('#pay-until')) == '10 May 2026' and '10 Apr 2026' in await pg.inner_text('#pay-summary'))
     await pg.fill('#pay-date', '2026-01-25'); await pg.dispatch_event('#pay-date', 'input')
     await pg.select_option('#pay-plan', 'quarterly')
     check('switching plan refills the amount', await pg.input_value('#pay-amount') == '3000')
-    check('Quarterly preview -> 90 days', (await pg.inner_text('#pay-until')) == '30 Apr 2026')
+    check('Quarterly preview -> 3 months', (await pg.inner_text('#pay-until')) == '1 May 2026')
     await pg.select_option('#pay-plan', 'monthly')
     await pg.check('dialog input[name=receipt]')
     await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
@@ -250,20 +265,22 @@ async def billing(b):
     check('only the latest payment and the joining fee can be undone', await pg.locator('[data-act=pay-undo]').count() == 2)
     await pg.locator('[data-act=pay-undo]').first.click(); await pg.wait_for_timeout(200)
     d = await fs(pg)
-    check('undo restores the previous paidUntil', members(d)[mid]['paidUntil'] == '2026-01-30' and len([p for p in payments(d).values() if p['memberId'] == mid]) == 2)
+    check('undo restores the previous paidUntil', members(d)[mid]['paidUntil'] == '2026-02-01' and len([p for p in payments(d).values() if p['memberId'] == mid]) == 2)
     # Quarterly member: no joining fee record
     await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.fill('input[name=name]', 'Quarter Q')
     await pg.select_option('select[name=planId]', 'quarterly'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
-    qid, _ = member_named(await fs(pg), 'Quarter Q')
+    qid, _ = member_named(await fs(pg), 'Quarter Q'); check('no phone: no welcome button', await pg.locator('dialog .newid').count() == 1 and await pg.locator('dialog [data-act=welcome]').count() == 0)
+    await pg.keyboard.press('Escape')
     await pg.click(f"[data-act=open-member][data-id='{qid}']"); await pg.click('main [data-act=pay]')
     check('Quarterly: joining fee prefilled as 0', await pg.input_value('#pay-join') == '0')
     await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
     d = await fs(pg); qp = [p for p in payments(d).values() if p['memberId'] == qid]
-    check('Quarterly -> one record, 90 days', len(qp) == 1 and qp[0]['kind'] == 'plan' and members(d)[qid]['paidUntil'] == '2026-04-24', qp)
+    check('Quarterly -> one record, 3 months', len(qp) == 1 and qp[0]['kind'] == 'plan' and members(d)[qid]['paidUntil'] == '2026-04-25', qp)
     # existing member who paid before the app
     await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.fill('input[name=name]', 'Old Timer')
     await pg.fill('input[name=paidUntil]', '2026-02-05'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
-    check('typed-in paid-until saved', member_named(await fs(pg), 'Old Timer')[1]['paidUntil'] == '2026-02-05')
+    check('typed-in paid-until saved, no Take payment offered', member_named(await fs(pg), 'Old Timer')[1]['paidUntil'] == '2026-02-05' and await pg.locator('dialog [data-act=pay]').count() == 0)
+    await pg.keyboard.press('Escape')
     # plan edited in settings -> new price used in the payment dialog
     await pg.click('nav >> text=Settings'); await pg.click("[data-act=plan-edit][data-id='monthly']")
     await pg.fill('input[name=price]', '1200'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
@@ -285,8 +302,7 @@ async def billing(b):
     pays = [(k, v) for k, v in payments(await fs(pg)).items() if v['memberId'] == mid and v['kind'] == 'plan']
     k, last = max(pays, key=lambda kv: kv[1]['coverEnd'])
     dup = dict(last); await pg.evaluate(f"window.__fakeRemote('studios/kratos/payments/zzdup',{json.dumps(dup)})"); await pg.wait_for_timeout(300)
-    span = (dt.date.fromisoformat(last['coverEnd']) - dt.date.fromisoformat(last['coverStart'])).days + 1
-    want = (dt.date.fromisoformat(last['coverEnd']) + dt.timedelta(days=span)).isoformat()
+    e = dt.date.fromisoformat(last['coverEnd']); want = e.replace(year=e.year + e.month // 12, month=e.month % 12 + 1).isoformat()  # the same date a month on
     after = members(await fs(pg))[mid]['paidUntil']
     check('offline double payment: both months count after sync', after == want, f'{after} != {want}')
     await pg.click('nav >> text=Settings'); await pg.click('text=Reports & income')
@@ -910,8 +926,8 @@ async def joinapp(b):
     await pg.evaluate("const b=document.querySelector('[data-act=jr-approve][data-id=r1]');b.click();b.click()"); await pg.wait_for_timeout(300)
     d = await fs(pg)
     new = [v for v in members(d).values() if v['name'] == 'Meera Iyer']
-    check('approve creates member and opens Take payment', len(new) == 1 and new[0]['paidUntil'] is None and new[0]['phone'].replace(' ', '') == mem['phone'].replace(' ', '')
-          and 'studios/kratos/joinRequests/r1' not in d and await pg.locator('dialog #pay-amount').count() == 1)
+    check('approve creates member and shows their ID, with Take payment', len(new) == 1 and new[0]['paidUntil'] is None and new[0]['phone'].replace(' ', '') == mem['phone'].replace(' ', '')
+          and 'studios/kratos/joinRequests/r1' not in d and await pg.locator('dialog .newid').count() == 1 and await pg.locator('dialog [data-act=pay]').count() == 1)
     await pg.keyboard.press('Escape'); await req('r1', 'Meera Iyer', mem['phone']); await pg.wait_for_timeout(300)
     check('second approve does nothing', len(members(await fs(pg))) == n0 + 1 and await pg.locator('[data-act=jr-approve][data-id=r1]').count() == 0)
     await pg.evaluate(f"window.__fakeRemote('studios/kratos/joinRequests/r4',{json.dumps({'name': 'Form Filler', 'phone': '9876599999', 'key': key2, 'createdAt': {}, 'age': 27, 'gender': 'female', 'guardianName': 'Ravi', 'health': 'Asthma', 'terms': 1, 'caste': 'x'})})")
@@ -1083,7 +1099,7 @@ async def admission(b):
     await pg.fill('[name=address]', 'Near the bus stand, Kalady'); await pg.fill('[name=health]', 'Knee injury 2024')
     await pg.check('[name=termsPaper]')
     await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
-    mid, m = member_named(await fs(pg), 'Asha Test')
+    mid, m = member_named(await fs(pg), 'Asha Test'); await pg.keyboard.press('Escape')
     check('admission fields saved, phones normalised', m.get('phone') == '91234 00001' and m.get('admissionNo') == '120' and m.get('age') == 27
           and m.get('gender') == 'female' and m.get('guardianPhone') == '9876500002' and m.get('health') == 'Knee injury 2024'
           and 'phone2' not in m and 'goal' not in m, m)
@@ -1201,7 +1217,7 @@ async def scan(b):
     check('thinking low, request can be stopped', await pg.evaluate('window.__aiModel.generationConfig.thinkingConfig.thinkingLevel') == 'LOW'
           and await pg.evaluate('window.__aiReqOpts.signal instanceof AbortSignal'))
     await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
-    d = await fs(pg); m = member_named(d, 'Test Person')[1]
+    d = await fs(pg); m = member_named(d, 'Test Person')[1]; await pg.keyboard.press('Escape')
     check('scanned member saved without sensitive fields', m['age'] == 27 and m['phone'] == '98765 43210' and m.get('termsHow') == 'paper'
           and not any(k in json.dumps(d) for k in ('religion', 'caste', 'dob', '"x"')), m)
     await pg.click('[data-act=member-new]'); await pg.fill('[name=name]', 'Kept Name')
@@ -1294,8 +1310,24 @@ async def scan(b):
     await sign_in(pg); await pg.click('text=Load sample data'); await pg.wait_for_timeout(300)
     await pg.evaluate(f"localStorage.setItem('fake-scan',{json.dumps(json.dumps(reply))});localStorage.setItem('fake-scan-delay','800')")
     await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
-    async with pg.expect_file_chooser(): await pg.click('[data-act=scan]')
-    check('Android: Scan opens the back camera', await pg.evaluate(cap) == 'environment')
+    await pg.evaluate("(()=>{const d=navigator.mediaDevices;window.__gum=d.getUserMedia.bind(d);d.getUserMedia=()=>Promise.reject(new DOMException('no','NotAllowedError'))})()")
+    await pg.click('[data-act=scan]'); await pg.wait_for_selector('.cam-view >> text=Can’t open the camera')
+    check('Android, camera refused: says how to allow it', 'Allow the camera' in await pg.inner_text('.cam-view .scan-sub'))
+    async with pg.expect_file_chooser(): await pg.click('text=Use phone camera')
+    await pg.wait_for_selector('.cam-view', state='detached')
+    check('Android, camera refused: the phone camera is one tap away', await pg.evaluate(cap) == 'environment')
+    await pg.evaluate("(()=>{const g=window.__gum;navigator.mediaDevices.getUserMedia=async c=>{window.__cam=c;return window.__stream=await g(c)}})()")
+    live = "window.__stream.getTracks().some(t=>t.readyState==='live')"
+    await pg.click('[data-act=scan]'); await pg.wait_for_selector('.cam-view >> text=Fit the whole form in view')
+    check('Android: Scan asks for the back camera, no sound', await pg.evaluate('window.__cam.video.facingMode.ideal') == 'environment' and await pg.evaluate('window.__cam.audio') is False)
+    v = await pg.evaluate("(()=>{const v=document.querySelector('.cam-view video').getBoundingClientRect(),f=document.querySelector('.cam-view .scan-foot').getBoundingClientRect();return [v.width,v.bottom,f.top,f.bottom,innerHeight]})()")
+    check('camera picture and buttons fit the screen', v[0] > 100 and v[1] <= v[2] + 1 and v[3] <= v[4] + 1, v)
+    await pg.click('.cam-view >> text=Cancel'); await pg.wait_for_timeout(100)
+    check('Cancel turns the camera off', not await pg.evaluate(live) and await pg.locator('.cam-view').count() == 0 and await pg.evaluate("document.getElementById('dlg').open"))
+    await pg.click('[data-act=scan]'); await pg.click('text=Take photo')
+    await pg.wait_for_selector('.scan-view:not(.cam-view)'); off = not await pg.evaluate(live)
+    await pg.wait_for_selector('.scan-view', state='detached')
+    check('Take photo turns the camera off and fills the form', off and await pg.input_value('[name=name]') == 'Test Person')
     pk = pg.locator('dialog [data-act=scan-pick]', has_text='Choose from gallery')
     check('Android: gallery button, 44px tall', await pk.count() == 1 and (await pk.bounding_box())['height'] >= 44)
     if await pk.count():
@@ -1497,7 +1529,7 @@ async def goals(b):
 
 async def main():
     async with async_playwright() as p:
-        b = await p.chromium.launch()
+        b = await p.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
         only = [x for x in os.environ.get('E2E_ONLY', '').split(',') if x]  # e.g. E2E_ONLY=checkin,checkinapp
         for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, checkin, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, goals):
             if only and suite.__name__ not in only: continue
