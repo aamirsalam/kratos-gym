@@ -660,6 +660,32 @@ async def checkin(b):
     check('no JS errors (check-in)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
+async def idreuse(b):
+    # a deleted member's ID is never given to someone else: their past check-ins would show on the new page
+    ctx, pg = await new_page(b)
+    await signed_in_with_sample(pg)
+    mid, top = max(members(await fs(pg)).items(), key=lambda kv: kv[1].get('memberNo') or 0)
+    async def delete(i):
+        await pg.click('nav >> text=Members'); await pg.wait_for_timeout(150)
+        await pg.click(f'#s-list [data-act=open-member][data-id="{i}"]'); await pg.click('[data-act=member-edit]'); await pg.wait_for_timeout(150)
+        await pg.click('[data-act=member-delete]'); await pg.wait_for_timeout(300)
+    async def add(i, name):
+        await pg.evaluate(f"window.__fakeRemote('studios/kratos/members/{i}',{{name:'{name}',phone:'',joined:'2020-01-01',planId:'monthly',paidUntil:null,notes:'',active:true}})")
+        await pg.wait_for_timeout(300)
+        return members(await fs(pg))[i].get('memberNo')
+    n = top['memberNo']
+    await delete(mid)
+    check('the highest member can be deleted', mid not in members(await fs(pg)))
+    got = await add('zzafter', 'After Delete')
+    check('a new member does not get the deleted member\'s ID', got == n + 1, (got, n))
+    check('the highest ID given is saved for every device', (await fs(pg))['studios/kratos'].get('lastMemberNo') == n + 1)
+    await delete('zzafter')
+    await pg.click('nav >> text=Settings'); await pg.click('text=Advanced'); await pg.click('text=Erase all data'); await pg.wait_for_timeout(400)
+    got = await add('zzfresh', 'After Erase')
+    check('after Erase all, old IDs still are not reused (their check-ins are kept)', got == n + 2, (got, n))
+    check('no JS errors (ID reuse)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
 async def checkinapp(b):
     # owner side of check-in: member numbers, its own QR code, today's list with check-outs, Remove, desk check-in
     ctx, pg = await new_page(b, mobile=True)
@@ -1460,7 +1486,7 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch()
         only = [x for x in os.environ.get('E2E_ONLY', '').split(',') if x]  # e.g. E2E_ONLY=checkin,checkinapp
-        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, checkin, checkinapp, joinapp, statuschips, enquiries, admission, scan, goals):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, checkin, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, goals):
             if only and suite.__name__ not in only: continue
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])

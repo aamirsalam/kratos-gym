@@ -14,12 +14,13 @@ export const dayOf = at => { const d = new Date(atMs(at)); return `${d.getFullYe
 export const memberNoOf = x => { const s = String(x ?? '').trim(); return /^\d{1,6}$/.test(s) && +s >= 1 && +s <= 99999 ? +s : null; };
 export const visitIdNo = (day, no) => { const n = memberNoOf(no); return n ? `${day}_${n}` : null; };
 // Members who need a number (none yet, or one an earlier member already has), numbered from the highest + 1
-// in joining order, same day A-Z. The first run numbers everyone 1, 2, 3...
+// in joining order, same day A-Z. The first run numbers everyone 1, 2, 3... last: the highest number ever
+// given, so a deleted member's number (and the check-ins under it) never passes to someone else.
 const byJoin = (a, b) => (a.joined || '9999').localeCompare(b.joined || '9999') || String(a.name || '').localeCompare(String(b.name || ''), 'en', { sensitivity: 'base' });
-export function assignNumbers(members) {
+export function assignNumbers(members, last) {
   const used = new Set(), need = [];
   for (const m of [...members].sort(byJoin)) { const n = memberNoOf(m.memberNo); if (n && !used.has(n)) used.add(n); else need.push(m); }
-  let next = Math.max(0, ...used);
+  let next = Math.max(memberNoOf(last) || 0, ...used);
   return need.map(m => ({ id: m.id, memberNo: ++next }));
 }
 

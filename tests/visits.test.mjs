@@ -115,3 +115,9 @@ test('todayVisits and memberVisits match new visits by member number and old one
   assert.deepEqual(memberVisits(visits, members[1]).map(v => v.id), ['2026-12-18_3']);
   assert.deepEqual(memberVisits(visits, members[0]).map(v => v.id), ['2026-12-18_9876543210']);
 });
+
+test('assignNumbers never gives out an ID again, even after its member is deleted', () => {
+  assert.deepEqual(assignNumbers([{ id: 'a', memberNo: 3 }, { id: 'n' }], 9), [{ id: 'n', memberNo: 10 }]);
+  assert.deepEqual(assignNumbers([{ id: 'a', memberNo: 12 }, { id: 'n' }], 9), [{ id: 'n', memberNo: 13 }]);
+  assert.deepEqual(assignNumbers([{ id: 'n' }], undefined), [{ id: 'n', memberNo: 1 }]);
+});
