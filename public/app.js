@@ -2,7 +2,7 @@ import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
 import {PROFILE,cleanProfile,normPhone,pickScan,TERMS_VERSION} from './fields.js';
 import {dayOf,atMs,todayVisits,memberVisits,keyHash,greetId,firstName,memberNoOf,assignNumbers,visitIdNo} from './visits.js';
-import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
+import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,termLabel,nextDue,monthsOf,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,getDoc,getDocs,writeBatch,query,where,orderBy,limit,serverTimestamp,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
@@ -161,7 +161,7 @@ function rechain(){
   let any=false;const by=new Map();
   state.payments.forEach(p=>{if(p.kind==='plan')(by.get(p.memberId)||by.set(p.memberId,[]).get(p.memberId)).push(p)});
   state.members.forEach(m=>{
-    const mine=by.get(m.id)||[],r=chainCover(mine,m.id);
+    const mine=by.get(m.id)||[],r=chainCover(mine,m.id,id=>(planById(id)||{}).days);
     r.changed.forEach(f=>{Object.assign(mine.find(p=>p.id===f.id),f);any=true});
     if(r.paidUntil&&r.paidUntil>(m.paidUntil||'')){m.paidUntil=r.paidUntil;any=true}
   });
@@ -319,6 +319,8 @@ function withOlder(id,f){
 }
 const PILL_CLASS={new:'none',active:'ok',soon:'up',today:'up',expired:'due'};
 const statusChip=m=>{const s=statusOf(m.paidUntil,today);return `<span class="chip ${PILL_CLASS[s]}">${STATUS_LABEL[s]}</span>`};
+// Nothing to collect yet: more than 3 days left on the membership.
+const paidUp=m=>statusOf(m.paidUntil,today)==='active';
 function statusText(m){
   const k=statusOf(m.paidUntil,today);
   if(k==='new')return 'No payment yet';
@@ -341,6 +343,7 @@ const fillReceipt=(m,p)=>fill(state.receiptTemplate||DEFAULT_RECEIPT,{name:m.nam
 const fillMkt=e=>fill(state.marketingTemplate||DEFAULT_MKT,{name:e.name});
 const waLink=(m,text)=>'https://wa.me/'+waNumber(m.phone)+'?text='+encodeURIComponent(text);
 const sendReceipt=(m,p)=>{if(waNumber(m.phone))window.open(waLink(m,fillReceipt(m,p)),'_blank')};
+const welcomeMsg=m=>`Hi ${m.name}, welcome to Kratos Gym! Your member ID is ${m.memberNo}. Use it to check in when you come to train.`;
 const sampleMember=()=>state.members.find(m=>m.active&&m.paidUntil)||{name:'Arjun',memberNo:12,planId:state.plans[0].id,paidUntil:addDays(today,3)};
 // The three to-collect lists (active members only), most urgent first inside each list
 function collectLists(){
@@ -563,9 +566,9 @@ function viewMember(){
       <span class="actions">${x.kind==='plan'&&ph?`<button class="btn sm ghost" data-act="receipt" data-id="${esc(x.id)}">Receipt</button>`:''}${canUndo(state.payments,x.id)?`<button class="btn sm ghost" data-act="pay-undo" data-id="${esc(x.id)}">Undo</button>`:''}</span></div>`};
   return `<button class="link back" data-act="tab" data-id="members">Back to members</button>
     <div class="card"><div class="profile"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><div class="grow"><div class="rowline"><h2 class="pname">${esc(m.name)}</h2>${m.memberNo?`<span class="idchip" title="Member ID ${m.memberNo}">ID ${m.memberNo}</span>`:''}${m.active?statusChip(m):'<span class="pill">left</span>'}<button class="btn sm" style="margin-left:auto" data-act="member-edit" data-id="${esc(m.id)}">Edit</button></div>
-      <small>${esc(p.name)}, ${rupee(p.price)} for ${p.days} days</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div>${factsHtml(m)}</div>
-    <div class="stats"><div class="stat ${{expired:'due',soon:'up',today:'up',active:'ok',new:''}[statusOf(m.paidUntil,today)]}"><small>Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b><small>${statusText(m)}</small></div></div>
-    <div class="row" style="margin-bottom:16px"><button class="btn primary" data-act="pay" data-id="${esc(m.id)}">Take payment</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}</div>
+      <small>${esc(p.name)}, ${rupee(p.price)} for ${termLabel(p.days)}</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div>${factsHtml(m)}</div>
+    <div class="stats"><div class="stat ${{expired:'due',soon:'up',today:'up',active:'ok',new:''}[statusOf(m.paidUntil,today)]}"><small>${paidUp(m)?'<span class="okt" aria-hidden="true">✓ </span>':''}Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b><small>${statusText(m)}</small></div></div>
+    <div class="row" style="margin-bottom:16px"><button class="btn${paidUp(m)?'':' primary'}" data-act="pay" data-id="${esc(m.id)}">${paidUp(m)?'Pay in advance':'Take payment'}</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}</div>
     <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':`<p class="hint">${olderKnown(m.id)||(m.joined||'')>=PAY_CUT?'No payments yet.':'No payments in the last 6 months.'}</p>`}${olderBtn(m)}</div>${visitsCard(m)}`;
 }
 
@@ -593,7 +596,7 @@ function viewReports(){
 /* ---------- Settings ---------- */
 function viewSettings(){
   const s=sampleMember(), lb=state.lastBackup;
-  return `<div class="card"><h2>Plans</h2><div class="list">${state.plans.map(p=>`<button class="item compact" data-act="plan-edit" data-id="${esc(p.id)}"><span class="grow"><b>${esc(p.name)}</b><small>${rupee(p.price)} for ${p.days} days</small><small>${Number(p.joinFee)>0?'Joining fee '+rupee(p.joinFee):'No joining fee'}</small></span><span class="chev" aria-hidden="true">›</span></button>`).join('')}</div>
+  return `<div class="card"><h2>Plans</h2><div class="list">${state.plans.map(p=>`<button class="item compact" data-act="plan-edit" data-id="${esc(p.id)}"><span class="grow"><b>${esc(p.name)}</b><small>${rupee(p.price)} for ${termLabel(p.days)}</small><small>${Number(p.joinFee)>0?'Joining fee '+rupee(p.joinFee):'No joining fee'}</small></span><span class="chev" aria-hidden="true">›</span></button>`).join('')}</div>
     <p class="hint" style="margin-top:10px">The joining fee is added to a member's first payment only.</p>
     <button class="btn primary" data-act="plan-new">+ Add plan</button></div>
   <div class="card"><h2>WhatsApp messages</h2>
@@ -761,9 +764,10 @@ let downOnBackdrop=false;
 dlg.addEventListener('pointerdown',e=>{downOnBackdrop=e.target===dlg});
 dlg.addEventListener('click',e=>{if(e.target===dlg&&downOnBackdrop&&dlg.classList.contains('pop'))dlg.close()});
 dlg.addEventListener('close',()=>{if(scanCtl)scanCtl.abort();queue=null;if(pendingRender){pendingRender=false;render()}});
-dlg.addEventListener('submit',e=>{e.preventDefault();if(dlgSubmit&&dlgSubmit(new FormData(e.target))!==false){dlg.close();save();render()}});
+// a submit handler may return false (stay open) or a function to run after the save
+dlg.addEventListener('submit',e=>{let then;e.preventDefault();if(dlgSubmit&&(then=dlgSubmit(new FormData(e.target)))!==false){dlg.close();save();render();if(typeof then==='function')then()}});
 const cancelBtns=label=>`<button type="button" class="btn ghost" data-act="dlg-close">Cancel</button><button class="btn primary">${label}</button>`;
-const planOptions=sel=>state.plans.map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)}, ${rupee(p.price)}, ${p.days} days</option>`).join('');
+const planOptions=sel=>state.plans.map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)}, ${rupee(p.price)}, ${termLabel(p.days)}</option>`).join('');
 
 const GENDER_LABEL={male:'Male',female:'Female',other:'Other'};
 const TERMS_KEYS=['termsAt','termsVersion','termsHow'];
@@ -818,6 +822,35 @@ const warmScan=()=>scanMod=scanMod||import('./scan.js').then(s=>{s.warm(fbApp,EN
 let pick=null;
 function startScan(camera){
   scanCam=camera;primeBeep();warmScan().catch(()=>{});
+  if(camera&&navigator.mediaDevices?.getUserMedia)openCamera();else pickPhoto(camera);
+}
+// Android camera apps often ignore capture="environment" and open the selfie camera, so the app shows its own
+// camera on the back lens. If it can't open, the phone's camera app is one tap away.
+function openCamera(){
+  const view=document.createElement('dialog');view.className='scan-view cam-view';view.setAttribute('aria-label','Photo of the paper form');
+  view.innerHTML=`<div class="scan-stage"><video autoplay playsinline muted></video></div>
+    <div class="scan-foot"><b class="scan-title" role="status">Opening the camera…</b><span class="scan-sub"></span>
+      <div class="scan-acts"><button type="button" class="btn">Cancel</button><button type="button" class="btn primary" disabled>Take photo</button></div></div>`;
+  const q=sel=>view.querySelector(sel),video=q('video'),[cancel,shoot]=view.querySelectorAll('button');
+  let stream=null;const stop=()=>stream&&stream.getTracks().forEach(t=>t.stop());
+  const fail=e=>{console.error(e);stop();video.hidden=true;q('.scan-title').textContent='Can’t open the camera';
+    q('.scan-sub').textContent=e.name==='NotAllowedError'?'Allow the camera for this app in your browser settings, or use the phone’s camera.':'Use the phone’s camera instead.';
+    shoot.textContent='Use phone camera';shoot.disabled=false;shoot.onclick=()=>{view.close();pickPhoto(true)};shoot.focus()};
+  view.addEventListener('close',()=>{stop();view.remove()});
+  dlg.addEventListener('close',()=>view.close(),{once:true});
+  cancel.onclick=()=>view.close();
+  shoot.onclick=()=>{
+    const c=document.createElement('canvas');c.width=video.videoWidth;c.height=video.videoHeight;c.getContext('2d').drawImage(video,0,0);shoot.disabled=true;
+    c.toBlob(b=>{if(!view.isConnected)return;if(!b)return fail(new Error('no photo'));view.close();runScan(b)},'image/jpeg',0.92)};
+  document.body.append(view);view.showModal();cancel.focus();
+  navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1440}}}).then(async s=>{
+    stream=s;if(!view.isConnected)return stop();
+    s.getVideoTracks()[0].addEventListener('ended',()=>{if(view.isConnected)fail(new Error('camera ended'))});
+    video.srcObject=s;await video.play();
+    q('.scan-title').textContent='Fit the whole form in view';shoot.disabled=false;shoot.focus();
+  }).catch(e=>{if(view.isConnected)fail(e)});
+}
+function pickPhoto(camera){
   if(pick)pick.remove();
   const inp=pick=document.createElement('input');inp.type='file';inp.accept='image/*';inp.hidden=true;if(camera)inp.setAttribute('capture','environment');
   const done=()=>{inp.remove();if(pick===inp)pick=null};
@@ -919,7 +952,7 @@ function memberForm(m,prefill={},scanned=new Set(),note=''){
     // terms: a tick keeps or records paper acceptance; untick removes it. Online acceptance is never touched here.
     const terms=m.termsHow==='online'?null:fd.get('termsPaper')?(m.termsHow==='paper'?{termsAt:m.termsAt,termsVersion:m.termsVersion,termsHow:'paper'}:{termsAt:today,termsVersion:TERMS_VERSION,termsHow:'paper'}):{};
     const prof=cleanProfile({...raw,...terms});
-    if(isNew){state.members.push({id:uid(),active:true,...d,...prof});toast(d.name+' added')}
+    if(isNew){const id=uid();state.members.push({id,active:true,...d,...prof});return ()=>memberAdded(id)}
     else{const t=memberById(m.id)||m;Object.assign(t,d);PROFILE.forEach(f=>delete t[f.key]);if(terms)TERMS_KEYS.forEach(k=>delete t[k]);Object.assign(t,prof)}});
   const form=dlg.querySelector('form'),dupe=form.querySelector('#mf-dupe');
   const upd=()=>{const w=dupesFor({name:form.elements.name.value,phone:form.elements.phone.value,admissionNo:form.elements.admissionNo.value},m.id);dupe.textContent=w.join(' ')};
@@ -935,6 +968,7 @@ function planForm(p){
     <label class="field"><span>Plan name</span><input name="name" required maxlength="50" value="${esc(p.name)}" placeholder="e.g. Half-yearly" autocomplete="off"></label>
     <div class="bar" style="margin:0"><label class="field grow"><span>Price (₹)</span><input name="price" type="number" min="0" step="50" inputmode="numeric" required value="${esc(p.price)}"></label>
     <label class="field grow"><span>Days covered</span><input name="days" type="number" min="1" max="3650" inputmode="numeric" required value="${esc(p.days)}"></label></div>
+    <p class="hint" style="margin:-6px 0 0">30 days counts as 1 month, 90 as 3 and 365 as 12, so the payment date stays the same.</p>
     <label class="field"><span>Joining fee (₹), charged on the first payment</span><input name="joinFee" type="number" min="0" step="50" inputmode="numeric" value="${esc(p.joinFee)}"></label>
     <div class="dlg-actions">${isNew||used||state.plans.length<2?'':`<span class="left"><button type="button" class="btn danger sm" data-act="plan-delete" data-id="${esc(p.id)}">Delete</button></span>`}${cancelBtns(isNew?'Add plan':'Save')}</div>`,
   fd=>{const d={name:fd.get('name').trim(),price:Math.max(0,Number(fd.get('price'))||0),days:Math.round(Number(fd.get('days'))),joinFee:Math.max(0,Number(fd.get('joinFee'))||0)};
@@ -948,12 +982,20 @@ function planForm(p){
 // date is shown before saving.
 // the member the open payment dialog is for, so live updates know who it is
 let payMember=null;
+// After someone joins: their member ID to read out, a welcome message, and the first payment. save() has given the ID.
+function memberAdded(id){
+  const m=memberById(id);if(!m)return;
+  openDlg(`<h2>Member added</h2>
+    <div class="paybox newid" role="status"><span>${esc(m.name)}</span><b>${m.memberNo||'—'}</b><small>Member ID, used to check in</small></div>
+    ${waNumber(m.phone)&&m.memberNo?`<button type="button" class="btn" data-act="welcome" data-id="${esc(id)}">Send welcome on WhatsApp</button>`:''}
+    <div class="dlg-actions"><button type="button" class="btn ghost" data-act="dlg-close">Done</button>${m.paidUntil?'':`<button type="button" class="btn primary" data-act="pay" data-id="${esc(id)}">Take payment</button>`}</div>`,()=>false);
+}
 const dlgMember=()=>payMember;
 function payForm(mid){
   const m=memberById(mid);if(!m)return;
   payMember=mid;
   const plan=planOf(m), first=!hasPlanPayment(m.id);
-  openDlg(`<h2>Take payment</h2><p class="hint" style="margin:-6px 0 0">${esc(m.name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):', first payment'}</p>
+  openDlg(`<h2>${paidUp(m)?'Pay in advance':'Take payment'}</h2><p class="hint" style="margin:-6px 0 0">${esc(m.name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):', first payment'}</p>
     <label class="field"><span>Plan</span><select name="planId" id="pay-plan">${planOptions(plan.id)}</select></label>
     <div class="bar" style="margin:0"><label class="field grow"><span>Membership (₹)</span><input name="amount" id="pay-amount" type="number" min="0" inputmode="numeric" required value="${plan.price}"></label>
     ${first?`<label class="field grow"><span>Joining fee (₹)</span><input name="joinFee" id="pay-join" type="number" min="0" inputmode="numeric" value="${plan.joinFee}"></label>`:''}</div>
@@ -981,8 +1023,8 @@ function paySummary(m){
   const amt=Math.max(0,Number(document.getElementById('pay-amount').value)||0), jf=document.getElementById('pay-join');
   const join=jf?Math.max(0,Number(jf.value)||0):0;
   if(!isRealDate(date)){box.textContent='Pick the date the money was received.';return}
-  const c=coverFor(m.paidUntil||null,date,pl.days);
-  box.innerHTML=`<span>New paid-until date</span><b id="pay-until">${fmtDate(c.coverEnd)}</b><small>Covers ${fmtDate(c.coverStart)} – ${fmtDate(c.coverEnd)} (${pl.days} days)${join?`. Total ${rupee(amt+join)} incl. joining fee`:''}</small>`;
+  const c=coverFor(m.paidUntil||null,date,pl.days,m.joined);
+  box.innerHTML=`<span>New paid-until date</span><b id="pay-until">${fmtDate(c.coverEnd)}</b><small>Covers ${fmtDate(c.coverStart)} – ${fmtDate(c.coverEnd)} (${termLabel(pl.days)})${join?`. Total ${rupee(amt+join)} incl. joining fee`:''}</small>`;
 }
 
 /* ---------- reminder queue: one WhatsApp chat at a time ---------- */
@@ -1029,9 +1071,10 @@ function loadDemo(){
     const m={id:uid(),name,phone,joined:addDays(today,-120),planId:plan.id,paidUntil:null,notes:'',active:true};
     state.members.push(m);
     if(left===null)return;
-    const last=addDays(today,left-plan.days+1), dates=i%2?[last]:[addDays(last,-plan.days),last];
+    const until=addDays(today,left), n=monthsOf(plan.days)||1, dates=i%2?[nextDue(until,-n)]:[nextDue(until,-2*n),nextDue(until,-n)];
     dates.forEach(d=>{const recs=paymentRecords({member:m,plan,payments:state.payments,date:d,amount:plan.price,joinFee:plan.joinFee,mode:i%3?'Cash':'UPI',newId:uid});
       state.payments.push(...recs);m.paidUntil=recs[recs.length-1].coverEnd});
+    m.paidUntil=state.payments[state.payments.length-1].coverEnd=until;   // a short month can move it by a day or two
   });
   ui.member=null;save();render();toast('Sample data loaded');
 }
@@ -1070,6 +1113,7 @@ const ACT={
   'plan-edit':id=>planForm(planById(id)),
   'plan-delete':id=>{if(state.members.some(m=>m.planId===id)||state.plans.length<2)return;if(!confirm('Delete this plan?'))return;state.plans=state.plans.filter(p=>p.id!==id);dlg.close();save();render()},
   pay:id=>withOlder(id,()=>payForm(id)),
+  welcome:id=>{const m=memberById(id);if(m)window.open(waLink(m,welcomeMsg(m)),'_blank')},
   receipt:id=>{const p=state.payments.find(x=>x.id===id),m=p&&memberById(p.memberId);if(m)sendReceipt(m,p)},
   'pay-undo':id=>{
     const p=state.payments.find(x=>x.id===id);if(!p||!canUndo(state.payments,id))return;
@@ -1116,7 +1160,7 @@ const ACT={
     const m={id:uid(),name:r.name||'New member',phone:fmtPhone(r.phone),joined:today,planId:planIdOr(r.planId),paidUntil:null,notes:'',active:true,
       ...cleanProfile({...r,admissionNo:nextAdmissionNo(),termsAt:r.terms?(r.at?ymd(new Date(r.at)):today):null,termsVersion:r.terms,termsHow:'online'})};
     state.members.push(m);
-    save([doc(db,...BASE,'joinRequests',id)]);render();toast(m.name+' added');payForm(m.id);
+    save([doc(db,...BASE,'joinRequests',id)]);render();memberAdded(m.id);
   },
   'jr-enquiry':id=>{
     const r=joinReqs.find(x=>x.id===id);if(!r||handledReqs.has(id))return;
@@ -1128,7 +1172,7 @@ const ACT={
     const e=state.enquiries.find(x=>x.id===id);if(!e)return;
     const m={id:uid(),name:e.name||'New member',phone:fmtPhone(e.phone),joined:today,planId:planIdOr(e.planId),paidUntil:null,notes:e.notes||'',active:true};
     state.members.push(m);state.enquiries=state.enquiries.filter(x=>x.id!==id);ui.enqSel.delete(id);
-    save();render();toast(m.name+' added');payForm(m.id);
+    save();render();memberAdded(m.id);
   },
   'enq-delete':id=>{
     const e=state.enquiries.find(x=>x.id===id);if(!e)return;

@@ -17,12 +17,15 @@ Firebase project (PROD next), follow `docs/SETUP.md`.
 
 Billing is rolling, not by calendar month. Each member has a `paidUntil` date (the last covered day).
 
-- Taking a payment: `coverStart = max(paidUntil + 1 day, payment date)` and
-  `paidUntil = coverStart + plan days - 1`. Early renewals continue; late ones restart on the payment date.
+- Taking a payment moves `paidUntil`, the next payment date.
+  Plans of 30, 90, 180 and 365 days count as 1, 3, 6 and 12 months, so the payment date stays the same: join and pay on
+  28 Jan, due 28 Feb. A 31st falls on the last day of a shorter month. Paying early or late keeps the date; after a full
+  month away it restarts from the payment. A first payment counts from the joining date if that is less than a month back.
+  Plans of other lengths, such as 15 days, count days and restart when paid late.
 - The joining fee (Monthly plan: ₹1,000) is charged on a member's first payment only, as its own record.
 - Status: **Active**, **Expires soon** (1 to 3 days left), **Expires today**, **Expired**, **Not paid yet** (never paid).
-- Plans are edited in Settings. Seeded with Monthly (₹1,000, 30 days, joining fee ₹1,000) and
-  Quarterly (₹3,000, 90 days, no joining fee).
+- Plans are edited in Settings. Seeded with Monthly (₹1,000, 1 month, joining fee ₹1,000) and
+  Quarterly (₹3,000, 3 months, no joining fee).
 - The To collect screen lists members expiring in 3 days, expiring today, and expired (with days
   overdue). "Send reminders" opens one WhatsApp chat at a time with the message filled in.
 - The Members screen has status chips: All, Expired, Expires today, Expires soon, Active and Not paid
