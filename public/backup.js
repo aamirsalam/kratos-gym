@@ -3,6 +3,7 @@
 // Throws an Error with a plain message if the file is not usable.
 import { isRealDate, SEED_PLANS, todayStr as today } from './billing.js';
 import { cleanProfile } from './fields.js';
+import { memberNoOf } from './visits.js';
 
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const MAX = { members: 5000, payments: 200000, plans: 20, enquiries: 5000 };
@@ -21,6 +22,9 @@ export function sanitizeBackup(d, defaults) {
   if (!Array.isArray(d.members)) fail('Not a Kratos Gym backup');
   const out = { ...defaults, version: 4 };
 
+  const last = memberNoOf(d.lastMemberNo);
+  if (last) out.lastMemberNo = last;
+
   const plans = d.plans === undefined ? [] : list(d.plans, MAX.plans, 'plans');
   out.plans = plans.map(p => ({
     id: id(p && p.id, 'plan'),
@@ -31,6 +35,7 @@ export function sanitizeBackup(d, defaults) {
   })).filter(p => Number.isInteger(p.days) && p.days >= 1 && p.days <= 3650);
   if (!out.plans.length) out.plans = SEED_PLANS.map(p => ({ ...p }));
 
+  const nos = new Set(); // a member number that repeats is dropped; the app gives that member a new one
   out.members = list(d.members, MAX.members, 'members').map(m => {
     const r = {
       id: id(m && m.id, 'member'),
@@ -43,6 +48,8 @@ export function sanitizeBackup(d, defaults) {
       active: m.active !== false,
     };
     if (m.left) r.left = date(m.left, 'left');
+    const no = memberNoOf(m.memberNo);
+    if (no && !nos.has(no)) { nos.add(no); r.memberNo = no; }
     return { ...r, ...cleanProfile(m) };
   });
   const memberIds = new Set(out.members.map(m => m.id));

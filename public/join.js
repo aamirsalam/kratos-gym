@@ -2,6 +2,7 @@
 // firestore.rules accept when the key matches the gym's current joinKey. The owner approves it in the app.
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {initializeFirestore,doc,getDoc,setDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
+import {startAppCheck,siteKey} from './appcheck.js';
 import {waNumber,randomKey} from './billing.js';
 import {normPhone,cleanProfile,TERMS,TERMS_VERSION} from './fields.js';
 
@@ -21,7 +22,9 @@ function start(){
     return message('Not set up yet','This page is not connected to the gym yet. Ask at the desk.');
   if(!/^[A-Za-z0-9]{24}$/.test(key))
     return message('Scan the code at the desk','Open this page by scanning the QR code at Kratos Gym.');
-  const db=initializeFirestore(initializeApp(ENV.firebase),{});
+  const fb=initializeApp(ENV.firebase);
+  startAppCheck(fb,siteKey(ENV));   // App Check: only this site can send join requests, not a script with the key
+  const db=initializeFirestore(fb,{});
 
   const err=el('p',{className:'err',id:'j-err',role:'alert'});err.hidden=true;
   const name=el('input',{type:'text',id:'j-name',maxLength:100,autocomplete:'name',autocapitalize:'words',spellcheck:false,required:true});
@@ -69,7 +72,7 @@ function start(){
   const done=n=>{
     form.remove();
     const t=new Date().toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
-    main.append(el('div',{className:'done',role:'status'},el('h1',{textContent:'Request sent'}),
+    main.append(el('div',{className:'done ok',role:'status'},el('h1',{textContent:'Request sent'}),
       el('p',{textContent:`Thanks, ${n}. Show this screen at the desk.`}),el('time',{textContent:t})));
   };
 

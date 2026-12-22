@@ -1,11 +1,11 @@
-# Renders public/logo.svg into the PNG app icons. Run after changing the logo:
+# Renders public/logo-small.svg (the bolder small-size helmet) into the PNG app icons. Run after changing the logo:
 #   python tools/render-icons.py
 # Needs Playwright with Chromium (already used by tests/e2e.py).
 import asyncio, pathlib
 from playwright.async_api import async_playwright
 
 PUB = pathlib.Path(__file__).resolve().parent.parent / 'public'
-SVG = (PUB / 'logo.svg').read_text(encoding='utf-8')
+SVG = (PUB / 'logo-small.svg').read_text(encoding='utf-8')
 
 def page(size, scale):
     # maskable icons get cropped to a circle by Android: draw the mark smaller on a full dark square

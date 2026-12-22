@@ -75,7 +75,15 @@ test('manifest icons exist, include a maskable 512, and the app uses the logo', 
   for (const i of m.icons) assert.ok(readFileSync('public/' + i.src).length > 500, i.src);
   assert.ok(m.icons.some(i => i.purpose === 'maskable' && i.sizes === '512x512'), 'maskable 512');
   assert.ok(m.icons.every(i => i.purpose !== 'any maskable'), 'any and maskable are separate files');
+  for (const f of ['public/logo.svg', 'public/logo-small.svg']) assert.match(read(f), /<title>Kratos Gym<\/title>/, f);
+  assert.match(read('public/index.html'), /rel="icon" href="logo-small\.svg"/);
+});
+
+test('the large logo has no tile of its own, so no square shows on any background, and stays small', () => {
   const svg = read('public/logo.svg');
-  assert.match(svg, /#D7263D/i);
-  assert.match(read('public/index.html'), /rel="icon" href="logo\.svg"/);
+  assert.doesNotMatch(svg, /<rect|clipPath/);
+  const png = Buffer.from(svg.match(/base64,([^"]+)/)[1], 'base64');
+  // PNG colour type 3 (palette) or 6 (RGBA): both carry transparency
+  assert.ok([3, 6].includes(png[25]), 'PNG with transparency');
+  assert.ok(svg.length < 30000, svg.length + ' bytes');
 });

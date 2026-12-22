@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Check in · Kratos Gym</title>
+<meta name="theme-color" content="#121212">
+<meta name="robots" content="noindex">
+<link rel="icon" href="logo-small.svg" type="image/svg+xml">
+<style>
+:root{color-scheme:dark;--bg:#121212;--card:#1e1e1e;--raise:#262626;--ink:#f2f2f2;--muted:#a8a8a8;--line:#333;
+  --accent:#D7263D;--accent-text:#FF6B7D;--accent-ink:#fff;--ok:#5fd394;--due:#ff8a7a;
+  --font-body:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
+  --font-display:Bahnschrift,"Roboto Condensed","Arial Narrow","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--font-body);-webkit-tap-highlight-color:transparent}
+main{max-width:440px;margin:0 auto;padding:28px 18px calc(28px + env(safe-area-inset-bottom))}
+:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+/* the helmet leads the page: members see it at the door before they type anything */
+.hero{display:flex;flex-direction:column;align-items:center;gap:6px;margin:0 0 24px}
+.hero img{width:104px;height:104px}
+.hero b{font:700 20px/1 var(--font-display);letter-spacing:.14em}
+h1{font:700 30px/1.15 var(--font-display);margin:0 0 6px;text-wrap:balance}
+p{margin:0 0 18px;color:var(--muted)}
+label.field{display:block;margin:0 0 14px}
+label.field span{display:block;font-size:14px;font-weight:600;margin-bottom:6px}
+input[type=text]{width:100%;font:inherit;color:var(--ink);background:var(--raise);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-height:48px}
+input:focus-visible{border-color:var(--accent-text)}
+.trap{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+button{width:100%;font:600 17px/1 var(--font-body);min-height:52px;border:0;border-radius:14px;background:var(--accent);color:var(--accent-ink);cursor:pointer;transition:transform .16s cubic-bezier(.23,1,.32,1)}
+button:active{transform:scale(.97)}
+button[disabled]{opacity:.6;cursor:progress}
+.err{color:var(--due);font-weight:600;margin:-4px 0 14px}
+/* the quiet way to the other form (check out / back to check in): a text link, not a second red button */
+button.link{background:none;color:var(--accent-text);min-height:48px;margin-top:10px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+#c-id{font-variant-numeric:tabular-nums;letter-spacing:.06em}
+.done{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
+.done.ok h1{color:var(--ok)}
+.done .cheer{margin:16px 0 0;padding-top:14px;border-top:1px solid var(--line);color:var(--ink);font-weight:600}
+.done time{display:block;font:700 40px/1 var(--font-display);margin:14px 0 4px;color:var(--ink)}
+@media (prefers-reduced-motion:reduce){button{transition:none}button:active{transform:none}}
+.done p b{color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:.04em}
+@keyframes pop{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:none}}
+.done{animation:pop .22s cubic-bezier(.23,1,.32,1)}
+@media (prefers-reduced-motion:reduce){.done{animation:none}}
+/* Visit goal block (wins.js). Motion uses transform and opacity only, from these tokens. */
+:root{--gold:#ffc94d;--dur-fast:200ms;--dur-base:300ms;--ease-out:cubic-bezier(.22,1,.36,1);--ease-pop:cubic-bezier(.34,1.56,.64,1)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0}
+.goal{margin:16px 0 0;padding:14px 0 0;border-top:1px solid var(--line);opacity:0;transform:translateY(8px);transition:opacity var(--dur-base) var(--ease-out),transform var(--dur-base) var(--ease-out)}
+.goal.shown{opacity:1;transform:none}
+.g-row{display:flex;justify-content:space-between;align-items:baseline;font-weight:600;color:var(--ink);margin:0 0 8px}
+.g-count{font-variant-numeric:tabular-nums}
+.g-count b{font:700 22px/1 var(--font-display);display:inline-block}
+.g-bar{position:relative;height:14px;border-radius:99px;background:var(--raise);overflow:hidden}
+.g-bar i{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(90deg,var(--accent),var(--accent-text));transform-origin:left;transition:transform 650ms var(--ease-out)}
+/* a light sweep across the full bar once the goal is hit */
+.g-bar::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.55) 50%,transparent 70%);transform:translateX(-100%);opacity:0}
+.goal.hit .g-bar i{background:linear-gradient(90deg,var(--ok),#a6f0c6)}
+.goal.hit .g-bar::after{animation:sweep 900ms var(--ease-out) 120ms 1 both}
+@keyframes sweep{0%{opacity:1;transform:translateX(-100%)}100%{opacity:1;transform:translateX(100%)}}
+.g-streak{display:flex;align-items:center;gap:6px;margin:12px 0 0;color:var(--ink);font-weight:600}
+.g-streak b{font:700 22px/1 var(--font-display);color:var(--gold);display:inline-block;font-variant-numeric:tabular-nums}
+.flame svg{width:22px;height:22px;fill:var(--gold);display:block}
+.goal.shown .flame{animation:flick 1.6s ease-in-out 3 alternate}
+@keyframes flick{from{transform:scale(1) rotate(-4deg)}to{transform:scale(1.12) rotate(4deg)}}
+b.bump{animation:bump 360ms var(--ease-pop)}
+@keyframes bump{0%{transform:scale(1)}40%{transform:scale(1.35)}100%{transform:scale(1)}}
+/* the medal for a goal hit or a milestone: hidden until the bar fills, then it springs in */
+.badge{display:flex;align-items:center;gap:12px;margin:0 0 14px;transform:scale(0) rotate(-12deg);opacity:0}
+.badge svg{width:64px;height:64px;flex:none;filter:drop-shadow(0 6px 14px rgba(255,201,77,.35))}
+.badge .rib{fill:var(--accent)}.badge .face{fill:var(--gold)}.badge .ring{fill:none;stroke:#fff3c4;stroke-width:2;opacity:.7}.badge .star{fill:#fff}
+.badge strong{font:800 28px/1.05 var(--font-display);color:var(--gold);letter-spacing:.01em}
+/* medal colours: bronze for 10 and 25 visits, silver for 50 and 100, gold from 150 and for a goal */
+.badge.bronze{--gold:#d58a4f}.badge.silver{--gold:#c9d2dc}
+.badge.bronze svg{filter:drop-shadow(0 6px 14px rgba(213,138,79,.35))}.badge.silver svg{filter:drop-shadow(0 6px 14px rgba(201,210,220,.3))}
+.goal.hit .badge{animation:medal 560ms var(--ease-pop) both}
+@keyframes medal{0%{opacity:0;transform:scale(0) rotate(-12deg)}60%{opacity:1;transform:scale(1.18) rotate(4deg)}100%{opacity:1;transform:none}}
+.big{display:flex;align-items:baseline;gap:10px;margin:0 0 14px}
+.big b{font:800 64px/1 var(--font-display);color:var(--ink);font-variant-numeric:tabular-nums}
+.big span{color:var(--muted);font-weight:600}
+.goal.won,.goal.mile{border-top-color:transparent}
+.done.ok:has(.goal.hit){border-color:rgba(255,201,77,.45)}
+.confetti{position:fixed;inset:0;pointer-events:none;z-index:9;overflow:hidden}
+.confetti i{position:absolute;width:var(--w);height:calc(var(--w) * 1.6);border-radius:2px;opacity:0;animation:burst 1.5s cubic-bezier(.2,.7,.3,1) var(--d) both}
+.confetti i.round{border-radius:50%;height:var(--w)}
+@keyframes burst{0%{opacity:1;transform:translate(-50%,-50%) scale(.4)}30%{opacity:1;transform:translate(calc(var(--dx) * .7),var(--up)) rotate(calc(var(--rot) * .3))}
+  100%{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--rot))}}
+@media (prefers-reduced-motion:reduce){
+  .goal,.g-bar i{transition:none}.goal{opacity:1;transform:none}
+  .goal.hit .g-bar::after,.goal.shown .flame,b.bump{animation:none}
+  .goal.hit .badge{animation:fade var(--dur-fast) linear both}
+  .confetti{display:none}}
+@keyframes fade{from{opacity:0;transform:none}to{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<main id="main">
+<div class="hero"><img src="logo.svg" alt="" width="104" height="104"><b>KRATOS GYM</b></div>
+<noscript><p>Turn on JavaScript to check in, or sign the book at the desk.</p></noscript>
+</main>
+<script src="config.js"></script>
+<script type="module" src="checkin.js"></script>
+</body>
+</html>

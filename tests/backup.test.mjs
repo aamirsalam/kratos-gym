@@ -17,6 +17,20 @@ const good = () => ({
   lastBackup: '2026-11-20T10:00:00.000Z', waTemplate: 'Hello {name}', receiptTemplate: 'Thanks {name}',
 });
 
+test('member numbers restore; bad and repeated numbers are dropped', () => {
+  const d = good();
+  d.members[0].memberNo = 12; d.members[1].memberNo = 12;
+  d.members.push({ ...d.members[0], id: 'm3', memberNo: 'x' }, { ...d.members[0], id: 'm4', memberNo: 100000 }, { ...d.members[0], id: 'm5', memberNo: '7' });
+  const out = sanitizeBackup(d, defaults).members;
+  assert.deepEqual(out.map(m => m.memberNo), [12, undefined, undefined, undefined, 7]);
+  assert.ok(!('memberNo' in out[1]), 'the repeat gets a new number from the app, not a copy');
+});
+
+test('the highest member ID ever given restores, so it is not given out again', () => {
+  assert.equal(sanitizeBackup({ ...good(), lastMemberNo: 41 }, defaults).lastMemberNo, 41);
+  assert.ok(!sanitizeBackup({ ...good(), lastMemberNo: 'x' }, defaults).lastMemberNo);
+});
+
 test('admission form fields restore; unknown and invalid ones are dropped', () => {
   const d = good();
   Object.assign(d.members[0], { admissionNo: '120', address: 'Kalady', phone2: '+91 98765 00000', gender: 'Female', age: 27, guardianName: 'Rao',

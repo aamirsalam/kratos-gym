@@ -105,6 +105,26 @@ timings and no raw errors.
 If a scan never finishes or says "Scanning isn't working", check the key's domain list first. A missing
 domain makes reCAPTCHA answer "Invalid domain for site key", and no scan on that address can work.
 
+## App Check on Firestore (stops spam join requests)
+
+Every page starts App Check with the reCAPTCHA site key from the form scan setup (`scan.recaptchaKey`), so
+do the Admission form scan steps 2 and 3 first (key created, web app registered in App Check). Then, for
+each project (TEST first, PROD after a week of normal use):
+
+1. Deploy the branch, open the app, a join page (QR code) and the check-in page once, and use them as usual.
+2. Firebase console > **App Check** > **APIs** > **Cloud Firestore**. It shows **Unenforced** with a chart of
+   requests. Wait a day or two and check that nearly all requests are **Verified**. Unverified ones are
+   old cached copies of the pages or scripts; a few are fine.
+3. Click **Enforce** on Cloud Firestore. From then on Firestore refuses any request without a valid App
+   Check token, including scripts that copy the join or check-in key.
+4. Test right away: send one join request from a phone, do one check-in, and add a payment in the app. If
+   anything fails, click **Unenforce** (it takes effect within minutes) and check the reCAPTCHA key's
+   domain list.
+
+reCAPTCHA Enterprise checks are free up to a monthly allowance (see the reCAPTCHA page in the Cloud console);
+the app, the join page and the check-in page each use about one check per visit, plus one an hour while
+the app stays open.
+
 ## Gotchas we hit setting up TEST
 
 - **Can't find Authentication:** it moved under **Security** in the sidebar.
