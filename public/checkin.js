@@ -1,5 +1,5 @@
 // Public check-in page (checkin.html?k=<checkinKey>), opened from the QR code at the gym door. No sign-in:
-// members type their member ID to check in, or to check out after the workout. firestore.rules accept the visit
+// members type their member ID once; after that the scan alone checks them in, and a second scan offers Check out. firestore.rules accept the visit
 // (and its check-out time, once) with the current check-in key. The page never reads member data: it only gets
 // a first name by a hashed id (see visits.js), so it shows nothing else about anyone.
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
@@ -9,7 +9,7 @@ import {visitIdNo,memberNoOf,dayOf,keyHash,greetId} from './visits.js';
 import {goalOf,nextStats,progress} from './goals.js';
 import {winBlock,celebrate} from './wins.js';
 
-const STUDIO='kratos',SAVED='kratos-checkin-id';
+const STUDIO='kratos',SAVED='kratos-checkin-id',OUT='kratos-checkin-out';
 const ENV=window.KRATOS_ENV||null;
 const main=document.getElementById('main');
 const qs=new URLSearchParams(location.search),key=qs.get('k')||'';
@@ -18,7 +18,9 @@ const DESK=qs.get('desk')==='1';
 // A success screen goes back to the form, so an old screen can't be shown as today's: after 15 s on the desk
 // phone, and after the time the gym set in Settings (10 to 60 s, 30 by default) on a member's own phone.
 let resetMs=DESK?15000:30000;
-const remember=n=>{if(!DESK)localStorage.setItem(SAVED,String(n))};
+// On a member's own phone the code also leaves the address bar once used, so a reload or a restored tab at home
+// can't check anyone in: it asks for a new scan.
+const remember=n=>{if(DESK)return;localStorage.setItem(SAVED,String(n));history.replaceState(null,'',location.pathname)};
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
 const time=()=>el('time',{textContent:new Date().toLocaleTimeString('en-IN',{hour:'numeric',minute:'2-digit'})});
 const wait=(p,ms,code='timeout')=>Promise.race([p,new Promise((_,r)=>setTimeout(()=>r({code}),ms))]);
@@ -37,6 +39,7 @@ const oldCode=()=>screen('Scan the code at the door',false,el('p',{textContent:'
 async function start(){
   if(!ENV||!ENV.firebase||!ENV.firebase.apiKey||ENV.firebase.apiKey.startsWith('REPLACE'))
     return screen('Not set up yet',false,el('p',{textContent:'Sign the book at the desk today.'}));
+  if(!key)return screen('Scan the code at the door',false,el('p',{textContent:'Scan it again to check in or out.'}));
   if(!/^[A-Za-z0-9]{24}$/.test(key))return oldCode();
   const fb=initializeApp(ENV.firebase);
   startAppCheck(fb,siteKey(ENV));   // so check-in keeps working once App Check is enforced on Firestore
@@ -79,6 +82,13 @@ async function start(){
     if(bad){id.setAttribute('aria-invalid','true');id.setAttribute('aria-describedby','c-err');id.focus()}
     else{id.removeAttribute('aria-invalid');id.removeAttribute('aria-describedby')}};
   const done=(...a)=>{screen(...a);later()};
+  // for a member's own phone: forget the remembered ID, for when someone else is using it
+  const notMe=()=>{if(DESK)return [];const b=el('button',{type:'button',className:'link',textContent:'Not you?'});b.dataset.act='not-me';
+    b.addEventListener('click',()=>{localStorage.removeItem(SAVED);show('in')});return [b]};
+  // already checked in today: one tap checks out
+  const outButton=()=>{const b=el('button',{type:'button',className:'main',textContent:'Check out'});b.dataset.act='checkout';
+    b.addEventListener('click',()=>{show('out');form.requestSubmit()});return b};
+  const outDay=n=>`${dayOf(Date.now())}_${n}`;
   // first name for this ID under the current code; '' when no member has it
   const nameOf=async n=>{const s=await wait(getDoc(doc(db,'studios',STUDIO,'greet',await greetId(key,n))),15000);
     return s.exists()&&typeof s.data().n==='string'?s.data().n.slice(0,30):''};
@@ -112,11 +122,12 @@ async function start(){
         await wait(setDoc(ref,{no:n,at:serverTimestamp(),how:'qr',key}),15000);
         remember(n);
         const g=await goalAfter(n,true);
-        done(`Hearty welcome ${name}`,true,el('p',{textContent:"You're checked in."}),time(),...(g?[winBlock(g)]:[]),cheer());
+        done(`Hearty welcome ${name}`,true,el('p',{textContent:"You're checked in."}),time(),...(g?[winBlock(g)]:[]),cheer(),...notMe());
         if(g)celebrate(main.querySelector('.done'),g,goal);
       }else{
         await wait(updateDoc(ref,{out:serverTimestamp(),key}),15000);
         remember(n);
+        if(!DESK)localStorage.setItem(OUT,outDay(n));
         done(`See you next time, ${name}`,true,el('p',{textContent:"You're checked out."}),time());
       }
     }catch(x){
@@ -126,12 +137,17 @@ async function start(){
         if(current===null)return fail('Couldn’t do that. Scan the code at the door again.');
         remember(n);
         const g=mode==='in'?await goalAfter(n,false):null;
-        done(mode==='in'?'Already checked in':'Already checked out',false,
-          el('p',{textContent:`${name}, you checked ${mode==='in'?'in':'out'} earlier today.`}),...(g?[winBlock(g)]:[]));
+        const left=mode==='out'||(!DESK&&localStorage.getItem(OUT)===outDay(n));
+        const info=[el('p',{textContent:`${name}, you checked ${left?'out':'in'} earlier today.`}),...(g?[winBlock(g)]:[])];
+        if(DESK)done(left?'Already checked out':'Already checked in',false,...info);
+        else if(left)done('Already checked out',false,...info,...notMe());
+        // no timer: the Check out button stays until it is used
+        else screen("You're checked in",true,...info,outButton(),...notMe());
         if(g)celebrate(main.querySelector('.done'),g,goal);
       }else fail('No internet. Try again.');
     }
   });
   show('in');
+  if(!DESK&&memberNoOf(id.value))form.requestSubmit();   // a phone that knows its member: the scan is enough
 }
 start();

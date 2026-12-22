@@ -51,6 +51,11 @@ Put it at the door. A member scans it, types their **member ID** (the phone reme
 check-out form: the member types their ID again and the visit gets the time they left (`out`), once.
 A success screen goes back to the form after 30 seconds (8 on a desk phone), so an old screen can't pass as today's.
 
+**After the first time, the scan is enough.** The phone checks the member in as soon as the page opens, and a
+second scan the same day shows a **Check out** button. **Not you?** forgets the ID. Once used, the door code is
+removed from the address bar, so a reload or a restored tab asks for a new scan. The desk phone always asks for
+the ID.
+
 **Member IDs.** Every member has a fixed number from 1, separate from the Admission no. The first time the app
 loads, members are numbered by joining date, and members who joined the same day A–Z; each new member gets the
 next number. Numbers never change. A backup keeps them; a repeated number is dropped and that member gets a new one.
