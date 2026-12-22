@@ -584,28 +584,41 @@ async def checkin(b):
     check('done screen ends with a short line for the workout', cheer in ('Have a strong session.', 'You showed up. The hard part is done.',
           'One more day in the book.', 'Train well, and drink water between sets.',
           'Good to see you again.', 'Glad you came in today.', 'Enjoy the session.', 'Warm up well before you lift.', 'Every visit counts.', 'Keep a steady pace today.'), cheer)
-    await pg.goto(URL + 'checkin.html?k=' + CKEY); await pg.wait_for_timeout(300)
-    check('the phone remembers the member ID', await pg.input_value('#c-id') == '12' and 'remembers your ID' in await pg.inner_text('main'))
-    await pg.click('form button'); await pg.wait_for_timeout(300)
-    check('a second check-in the same day says already in, by name, still one visit', len(visits(await fs(pg))) == 1
-          and await pg.inner_text('.done h1') == 'Already checked in' and 'Meera' in await pg.inner_text('.done'))
-    # check-out
-    await pg.goto(URL + 'checkin.html?k=' + CKEY); await pg.wait_for_timeout(300)
-    await pg.click('[data-go=out]'); await pg.wait_for_timeout(100)
-    check('Check out opens its own form with the ID field and a way back', await pg.inner_text('form h1') == 'Check out'
-          and await pg.inner_text('form button') == 'Check out' and await pg.locator('[data-go=in]').count() == 1
-          and await pg.locator('#c-id').count() == 1)
-    await pg.fill('#c-id', '3'); await pg.click('form button'); await pg.wait_for_timeout(300)
-    check('check-out with no check-in today says so and writes nothing', 'No check-in today for ID 3' in await pg.inner_text('#c-err')
-          and f'{today}_3' not in visits(await fs(pg)))
-    await pg.fill('#c-id', '12'); await pg.click('form button'); await pg.wait_for_timeout(300)
+    check('after checking in, the door code leaves the address bar', '?' not in pg.url, pg.url)
+    await pg.reload(); await pg.wait_for_timeout(300)
+    check('so a reload or a restored tab asks to scan again and checks nobody in', await pg.locator('form').count() == 0
+          and 'Scan it again' in await pg.inner_text('main'), await pg.inner_text('main'))
+    door = URL + 'checkin.html?k=' + CKEY
+    await pg.goto(door); await pg.wait_for_selector('.done')
+    check('scanning again the same day says checked in, by name, with a Check out button and no tap needed', len(visits(await fs(pg))) == 1
+          and await pg.inner_text('.done h1') == "You're checked in" and 'Meera' in await pg.inner_text('.done')
+          and await pg.locator('.done [data-act=checkout]').count() == 1 and 'out' not in visits(await fs(pg))[f'{today}_12'])
+    await pg.click('.done [data-act=checkout]'); await pg.wait_for_timeout(400)
     v = visits(await fs(pg))[f'{today}_12']
-    check('check-out adds the time they left', isinstance(v.get('out'), (int, float)) and v['no'] == 12, v)
+    check('the Check out button adds the time they left', isinstance(v.get('out'), (int, float)) and v['no'] == 12, v)
     check('check-out screen says goodbye by name', await pg.inner_text('.done h1') == 'See you next time, Meera'
           and "You're checked out." in await pg.inner_text('.done'), await pg.inner_text('.done'))
-    await pg.goto(URL + 'checkin.html?k=' + CKEY); await pg.wait_for_timeout(300)
-    await pg.click('[data-go=out]'); await pg.fill('#c-id', '12'); await pg.click('form button'); await pg.wait_for_timeout(300)
-    check('a second check-out says already out', await pg.inner_text('.done h1') == 'Already checked out' and 'Meera' in await pg.inner_text('.done'))
+    await pg.goto(door); await pg.wait_for_selector('.done')
+    check('a scan after check-out says already out, with nothing to tap', await pg.inner_text('.done h1') == 'Already checked out'
+          and 'Meera' in await pg.inner_text('.done') and await pg.locator('.done [data-act=checkout]').count() == 0)
+    # Not you? forgets the ID on this phone and gives the empty form back
+    await pg.click('.done [data-act=not-me]'); await pg.wait_for_timeout(200)
+    check('Not you? shows an empty check-in form', await pg.input_value('#c-id') == ''
+          and await pg.evaluate("localStorage.getItem('kratos-checkin-id')") is None)
+    await pg.click('[data-go=out]'); await pg.wait_for_timeout(100)
+    check('Check out opens its own form with the ID field and a way back', await pg.inner_text('form h1') == 'Check out'
+          and await pg.inner_text('form button[type=submit]') == 'Check out' and await pg.locator('[data-go=in]').count() == 1
+          and await pg.locator('#c-id').count() == 1)
+    await pg.fill('#c-id', '3'); await pg.click('form button[type=submit]'); await pg.wait_for_timeout(300)
+    check('check-out with no check-in today says so and writes nothing', 'No check-in today for ID 3' in await pg.inner_text('#c-err')
+          and f'{today}_3' not in visits(await fs(pg)))
+    # the next day (a remembered ID and no visit yet): the scan alone checks them in
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos/greet/{gid(5)}',{{n:'Anu'}})")
+    await pg.evaluate("localStorage.setItem('kratos-checkin-id','5')")
+    await pg.goto(door); await pg.wait_for_selector('.done')
+    check('with a remembered ID, the scan alone checks them in', f'{today}_5' in visits(await fs(pg))
+          and await pg.inner_text('.done h1') == 'Hearty welcome Anu' and await pg.locator('.done [data-act=not-me]').count() == 1)
+    await pg.evaluate("localStorage.setItem('kratos-checkin-id','12')")
     # success screens expire: 30 s on a member's own phone, ID kept
     ctx2, p2 = await new_page(b, mobile=True)
     await p2.goto(URL + 'checkin.html?k=' + CKEY); await p2.wait_for_timeout(200)
@@ -640,7 +653,7 @@ async def checkin(b):
     check('desk mode starts empty and does not promise to remember', await pg.input_value('#c-id') == ''
           and 'remembers' not in await pg.inner_text('main'), await pg.inner_text('main'))
     await pg.fill('#c-id', '3'); await pg.click('form button'); await pg.wait_for_timeout(300)
-    check('desk mode checks in and greets', await pg.inner_text('.done h1') == 'Hearty welcome Ravi' and len(visits(await fs(pg))) == 2)
+    check('desk mode checks in and greets', await pg.inner_text('.done h1') == 'Hearty welcome Ravi' and len(visits(await fs(pg))) == 3)
     check('desk mode keeps no ID on the phone', await pg.evaluate("localStorage.getItem('kratos-checkin-id')") == '12')
     await pg.wait_for_timeout(9000)
     held = await pg.locator('.done').count()
