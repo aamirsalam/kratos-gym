@@ -848,7 +848,7 @@ function openCamera(){
   cancel.onclick=()=>view.close();
   shoot.onclick=()=>{
     const c=document.createElement('canvas');c.width=video.videoWidth;c.height=video.videoHeight;c.getContext('2d').drawImage(video,0,0);shoot.disabled=true;
-    c.toBlob(b=>{if(!view.isConnected)return;if(!b)return fail(new Error('no photo'));view.close();runScan(b)},'image/jpeg',0.92)};
+    c.toBlob(b=>{if(!view.isConnected)return;if(!b)return fail(new Error('no photo'));stop();view.close();runScan(b)},'image/jpeg',0.92)};
   document.body.append(view);view.showModal();cancel.focus();
   navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1440}}}).then(async s=>{
     stream=s;if(!view.isConnected)return stop();

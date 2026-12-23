@@ -1375,8 +1375,11 @@ async def scan(b):
     check('camera picture and buttons fit the screen', v[0] > 100 and v[1] <= v[2] + 1 and v[3] <= v[4] + 1, v)
     await pg.click('.cam-view >> text=Cancel'); await pg.wait_for_timeout(100)
     check('Cancel turns the camera off', not await pg.evaluate(live) and await pg.locator('.cam-view').count() == 0 and await pg.evaluate("document.getElementById('dlg').open"))
-    await pg.click('[data-act=scan]'); await pg.click('text=Take photo')
-    await pg.wait_for_selector('.scan-view:not(.cam-view)'); off = not await pg.evaluate(live)
+    await pg.click('[data-act=scan]')
+    # the camera's state at the very moment the scan screen is added
+    await pg.evaluate("window.__off=null;new MutationObserver(m=>m.forEach(r=>r.addedNodes.forEach(n=>{if(n.classList&&n.classList.contains('scan-view')&&!n.classList.contains('cam-view'))window.__off=!(%s)}))).observe(document.body,{childList:true});0" % live)
+    await pg.click('text=Take photo')
+    await pg.wait_for_selector('.scan-view:not(.cam-view)'); off = await pg.evaluate('window.__off')
     await pg.wait_for_selector('.scan-view', state='detached')
     check('Take photo turns the camera off and fills the form', off and await pg.input_value('[name=name]') == 'Test Person')
     pk = pg.locator('dialog [data-act=scan-pick]', has_text='Choose from gallery')
