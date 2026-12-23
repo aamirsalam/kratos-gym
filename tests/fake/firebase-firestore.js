@@ -36,7 +36,7 @@ export async function getDocs(ref){
   if(localStorage.getItem('fake-no-index')&&ref.order&&(ref.filters||[]).some(f=>f.op==='=='))
     throw Object.assign(new Error('The query requires an index.'),{code:'failed-precondition'});
   window.__gets=(window.__gets||0)+1;
-  return snapFor(ref,false)}
+  return snapFor(ref,!!localStorage.getItem('fake-gets-cache'))}   // fake-gets-cache: like offline, answered from the cache
 export function onSnapshot(ref,opts,next,err){
   if(localStorage.getItem('fake-deny')){setTimeout(()=>err({code:'permission-denied'}),20);return()=>{}}
   if(localStorage.getItem('fake-fail-once')&&!window.__failedOnce){setTimeout(()=>{window.__failedOnce=true;err({code:'unavailable'})},20);return()=>{}}

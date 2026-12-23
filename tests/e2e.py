@@ -119,7 +119,7 @@ async def core(b):
     await pg.click('nav >> text=Members'); await pg.locator('#s-list .item').first.click()
     await pg.click('[data-act=member-edit]'); await pg.fill('textarea[name=notes]', 'morning batch'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
     check('one edit = exactly 1 write', await pg.evaluate('window.__ops') - ops0 == 1, await pg.evaluate('window.__ops') - ops0)
-    await pg.click('nav >> text=To collect'); await pg.click('nav >> text=Settings'); await pg.wait_for_timeout(200)
+    await pg.click('nav >> text=Home'); await pg.click('nav >> text=Settings'); await pg.wait_for_timeout(200)
     check('no write loop after snapshots', await pg.evaluate('window.__ops') - ops0 == 1)
     w = await pg.evaluate("document.querySelector('main .card').getBoundingClientRect().width")
     check('layout: settings card spans the page', w > 600, f'width={w}')
@@ -158,7 +158,7 @@ async def core(b):
     await pg.fill('#set-receipt', 'Thanks, ID {id}'); await pg.dispatch_event('#set-receipt', 'input'); await pg.wait_for_timeout(100)
     pv = await pg.inner_text('#receipt-preview')
     check('{id} fills in the member ID in the receipt', '{id}' not in pv and 'ID ' in pv and pv.split('ID ')[1].strip().isdigit(), pv)
-    check('the template hints list {id}', await pg.locator('.hint code', has_text='{id}').count() == 2)
+    check('the template hints list {id}', await pg.locator('.hint code', has_text='{id}').count() == 3)
     await saved_and_redrawn(pg, '#set-receipt')
     await pg.click('text=Advanced'); await pg.click('text=Erase all data'); await pg.wait_for_timeout(300)
     check('erase deletes cloud docs', not members(await fs(pg)))
@@ -504,7 +504,7 @@ async def tabbar(b):
     hid = await pg.evaluate("(()=>{const t=document.querySelector('#toast'),r=t.getBoundingClientRect();return getComputedStyle(t).visibility==='hidden'||r.top>=innerHeight})()")
     check('long toast fully hidden after timeout', hid is True, hid)
     names = await pg.eval_on_selector_all('nav button', "e=>e.map(b=>b.getAttribute('aria-label')||b.textContent.trim())")
-    check('bottom bar order with Join QR in the middle', names == ['To collect', 'Members', 'Join QR code', 'Enquiries', 'Settings'], names)
+    check('bottom bar order with Join QR in the middle', names == ['Home', 'Members', 'Join QR code', 'Enquiries', 'Settings'], names)
     geo = await pg.evaluate("(()=>{const n=document.querySelector('nav').getBoundingClientRect(),q=document.querySelector('nav .navqr').getBoundingClientRect(),o=document.querySelector('nav [data-id=members]').getBoundingClientRect();return [q.height-o.height,Math.abs((q.left+q.width/2)-(n.left+n.width/2)),q.top-n.top]})()")
     check('QR button is larger, centred and raised', geo[0] > 4 and geo[1] < 4 and geo[2] < 0, geo)
     cur = await pg.evaluate("document.querySelector('nav [aria-current=page]').dataset.id")
@@ -846,7 +846,7 @@ async def checkinapp(b):
     await pg.click('[data-act=checkin-qr]'); await pg.wait_for_timeout(200)
     st = (await fs(pg))['studios/kratos']; ck = st.get('checkinKey', '')
     pubck = (await fs(pg)).get('studios/kratos/public/checkin', {})
-    check('Settings opens the check-in QR with its own code', 'check' in (await pg.inner_text('dialog h2')).lower()
+    check('Settings opens the check-in QR with its own code', await pg.inner_text('dialog h2') == 'Attendance QR code'
           and await pg.locator('dialog .qr svg').count() == 1 and len(ck) == 24 and ck != st.get('joinKey')
           and 'checkin.html?k=' + ck in await pg.inner_text('#qr-link'), (ck, st.get('joinKey')))
     check('the page can tell an old code: public hash of the key', pubck.get('keyHash') == hashlib.sha256(ck.encode()).hexdigest(), pubck)
@@ -1018,7 +1018,7 @@ async def joinapp(b):
     mid, mem = next((i, v) for i, v in members(await fs(pg)).items() if v.get('phone'))
     req = lambda rid, name, phone: pg.evaluate(f"window.__fakeRemote('studios/kratos/joinRequests/{rid}',{json.dumps({'name': name, 'phone': phone, 'consent': True, 'key': key2, 'createdAt': {}})})")
     await req('r1', 'Meera Iyer', mem['phone']); await req('r2', '<img src=x onerror=window.__pwned=1>', '98765 44444')
-    await pg.click('nav >> text=To collect'); await pg.wait_for_timeout(200)
+    await pg.click('nav >> text=Home'); await pg.wait_for_timeout(200)
     check('request shows in To collect with same-phone hint', await pg.locator('#l-join').count() == 1
           and await pg.locator('text=Same phone as ' + mem['name']).count() == 1
           and (await pg.inner_text('nav [data-id=collect] .nbadge')).startswith('2'))
@@ -1106,7 +1106,7 @@ async def enquiries(b):
     enqs = lambda d: {k.split('/')[-1]: v for k, v in d.items() if '/enquiries/' in k}
     req = lambda rid, name, phone, plan: pg.evaluate(f"window.__fakeRemote('studios/kratos/joinRequests/{rid}',{json.dumps({'name': name, 'phone': phone, 'planId': plan, 'key': 'K' * 24, 'createdAt': {}})})")
     await req('r1', 'Asha Rao', '98765 70001', 'half'); await req('r2', 'Bala Das', '98765 70002', 'half'); await req('r3', 'Gone Plan', '98765 70003', 'nope')
-    await pg.click('nav >> text=To collect'); await pg.wait_for_timeout(200)
+    await pg.click('nav >> text=Home'); await pg.wait_for_timeout(200)
     check('request has Approve, Enquiry and Delete', await pg.get_attribute('[data-act=jr-enquiry][data-id=r1]', 'aria-label') == 'Move Asha Rao to enquiries'
           and await pg.locator('[data-id=r1][data-act^=jr-]').count() == 3)
     await pg.click('[data-act=jr-enquiry][data-id=r1]'); await pg.wait_for_timeout(300)
@@ -1150,7 +1150,7 @@ async def enquiries(b):
     check('Delete again removes it', 'nophone' not in enqs(await fs(pg)))
     await pg.click('nav >> text=Settings')
     room = await pg.evaluate("(()=>{const b=[...document.querySelectorAll('.tpl')],r=e=>e.getBoundingClientRect(),m=document.getElementById('set-mkt');return [b.length,b.length>1?r(b[1]).top-r(b[0]).bottom:0,b[0]?r(b[0].querySelector('.preview-label')).top-r(b[0].querySelector('textarea')).bottom:0,m.scrollHeight-m.clientHeight]})()")
-    check('message templates sit in separate roomy blocks', room[0] == 3 and room[1] >= 16 and room[2] >= 12, room)
+    check('message templates sit in separate roomy blocks', room[0] == 4 and room[1] >= 16 and room[2] >= 12, room)
     check('enquiry message box shows all its text', room[3] <= 2, room)
     await pg.set_viewport_size({'width': 320, 'height': 900}); await pg.wait_for_timeout(200)
     fit = await pg.evaluate("(()=>{const m=document.getElementById('set-mkt'),c=getComputedStyle(m);return [m.scrollHeight-m.clientHeight,c.overflowY,c.resize]})()")
@@ -1165,7 +1165,7 @@ async def enquiries(b):
     check('no warning once {name} is back', not await pg.is_visible('#mkt-warn'))
     check('marketing message saved from Settings', (await fs(pg))['studios/kratos'].get('marketingTemplate') == 'Offer for {name}')
     looks = await pg.evaluate("[...document.querySelectorAll('.preview')].map(p=>[getComputedStyle(p).backgroundColor,getComputedStyle(document.querySelector('textarea')).backgroundColor,(p.previousElementSibling||{}).textContent])")
-    check('message previews look different from the edit boxes', len(looks) == 3 and all(a != b and 'Preview' in (c or '') for a, b, c in looks), looks)
+    check('message previews look different from the edit boxes', len(looks) == 4 and all(a != b and 'Preview' in (c or '') for a, b, c in looks), looks)
     async with pg.expect_download() as dl: await pg.click('text=Download backup')
     backup = json.load(open(await (await dl.value).path(), encoding='utf-8'))
     check('backup includes enquiries and the marketing message', len(backup.get('enquiries', [])) == 2 and backup.get('marketingTemplate') == 'Offer for {name}')
@@ -1527,6 +1527,101 @@ async def scan(b):
     check('scan off: no scan button in Add member', await pg.locator('[data-act=scan]').count() == 0)
     await ctx.close()
 
+async def absent(b):
+    ctx, pg = await new_page(b, mobile=True)
+    await signed_in_with_sample(pg)
+    today = dt.date.today(); day = lambda n: (today - dt.timedelta(days=n)).isoformat()
+    ms = {v['name'].split()[0]: v for v in members(await fs(pg)).values()}
+    async def came(name, n, how='qr'):
+        d = day(n); at = int(dt.datetime.fromisoformat(d + 'T09:00:00').timestamp() * 1000)
+        await pg.evaluate("([p,v])=>window.__fakeRemote(p,v)", [f"studios/kratos/visits/{d}_{ms[name]['memberNo']}", {'no': ms[name]['memberNo'], 'at': at, 'how': how}])
+    # Sana, Karan and Vikram owe money; Arjun and Pooja are paid up; the others never checked in
+    for name, n in (('Arjun', 5), ('Pooja', 6), ('Sana', 9), ('Sana', 30), ('Karan', 19), ('Vikram', 20), ('Divya', 59)): await came(name, n)
+    await pg.click('nav >> text=Members'); await pg.wait_for_timeout(150)
+    chips = lambda: pg.eval_on_selector_all('.chips [data-act=status]', 'e=>e.map(x=>x.textContent.trim().replace(/\\s+/g," "))')
+    check('no absent filters before check-in is set up', await chips() == ['All 9', 'To pay 7', 'Active 2'], await chips())
+    send = lambda: pg.evaluate("document.querySelector('[data-act=remind-all]').textContent.match(/\\d+/)[0]")
+    await pg.click('nav >> text=Home'); await pg.wait_for_timeout(100); n0 = int(await send())
+    st = (await fs(pg))['studios/kratos']; g0 = await pg.evaluate('window.__gets||0')
+    await pg.evaluate("v=>window.__fakeRemote('studios/kratos',v)", {**st, 'checkinKey': 'k' * 24}); await pg.wait_for_timeout(400)
+    check('past check-ins are read once', await pg.evaluate('window.__gets') == g0 + 1, await pg.evaluate('window.__gets') - g0)
+    check('Home names the payments part To collect', 'To collect' in await pg.eval_on_selector_all('main h2.sect', 'e=>e.map(x=>x.textContent)'))
+    due = await pg.inner_text('main .rowline .hint')
+    check('people who stopped coming are left out of Send reminders', int(await send()) == n0 - 2 and '1 without a phone, 2 stopped coming' in due, (n0, await send(), due))
+    await pg.click('nav >> text=Members'); await pg.wait_for_timeout(150)
+    check('Absent and Stopped coming show with counts; never checked in is in neither', await chips() == ['All 9', 'To pay 7', 'Active 2', 'Absent 3', 'Stopped coming 2'], await chips())
+    for w in (360, 412):
+        await pg.set_viewport_size({'width': w, 'height': 900})
+        check(f'the filters do not widen the page at {w}px', await pg.evaluate('document.documentElement.scrollWidth') <= w)
+    first = lambda: pg.eval_on_selector_all('#s-list .item b', 'e=>e.map(x=>x.textContent.split(" ")[0])')
+    await pg.click('[data-act=status][data-id=absent]'); rows = await pg.inner_text('#s-list')
+    check('Absent: more than 5 days and under 20, latest first, with the last day they came', await first() == ['Pooja', 'Sana', 'Karan'] and '6 days ago' in rows and '19 days ago' in rows, (await first(), rows))
+    await pg.click('[data-act=status][data-id=gone]')
+    check('Stopped coming: 20 days or more, no message button', await first() == ['Vikram', 'Divya'] and await pg.locator('[data-act=absent-all]').count() == 0, await first())
+    # messages, one chat at a time
+    await pg.click('[data-act=status][data-id=absent]')
+    check('Send messages counts the people it goes to', 'Send messages (2)' in await pg.inner_text('#s-list') and '1 without a phone' in await pg.inner_text('#s-list'), await pg.inner_text('#s-list'))
+    await pg.click('[data-act=absent-all]'); await pg.wait_for_timeout(100)
+    msg = await pg.inner_text('#q-msg')
+    check('the message has the name and the days away', msg == f"Hi {ms['Pooja']['name']}, we haven't seen you at Kratos Gym for 6 days. Hope all is well. See you back soon!", msg)
+    await pg.click('[data-act=q-open]'); await pg.wait_for_timeout(100)
+    u = unquote((await opened(pg))[-1])
+    check('it opens their WhatsApp chat with that text', 'wa.me/91' in u and msg in u, u)
+    await came('Sana', 0); await pg.wait_for_timeout(150)
+    await pg.click('[data-act=q-next]'); await pg.wait_for_timeout(100)
+    check('someone who comes in meanwhile is skipped', 'Messages done' in await pg.inner_text('dialog') and '1 chat opened' in await pg.inner_text('dialog'), await pg.inner_text('dialog'))
+    await pg.click('dialog [data-act=dlg-close]'); await pg.wait_for_timeout(200)
+    check('checking in takes them off Absent at once', await first() == ['Pooja', 'Karan'], await first())
+    await pg.locator('#s-list .item').first.click(); await pg.click('[data-act=absent-msg]')
+    check('a member page sends the absent message', len(await opened(pg)) == 2 and msg in unquote((await opened(pg))[-1]), await opened(pg))
+    await pg.click('nav >> text=Members')
+    # desk check-in from Stopped coming, then removed as a mistake
+    await pg.click('[data-act=status][data-id=gone]'); await pg.locator('#s-list .item', has_text='Vikram').click(); await pg.wait_for_timeout(100)
+    page = await pg.inner_text('main')
+    check('a member who stopped coming: last visit shown, no absent message', '20 days ago' in page and await pg.locator('[data-act=absent-msg]').count() == 0, page)
+    await pg.click('[data-act=mark-in]'); await pg.wait_for_timeout(200)
+    await pg.click('nav >> text=Members'); check('a desk check-in takes them off Stopped coming', await first() == ['Divya'], await first())
+    await pg.click('nav >> text=Home'); check('and back into Send reminders', int(await send()) == n0 - 1, await send())
+    await pg.click('[data-act=in-today]'); await pg.wait_for_timeout(150)
+    await pg.click('dialog [data-act=visit-del][aria-label^="Remove Vikram"]'); await pg.wait_for_timeout(5300)
+    await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
+    await pg.click('nav >> text=Members'); check('a removed check-in puts them back', await first() == ['Vikram', 'Divya'], await first())
+    # remove an older visit: the one before it counts
+    await pg.click('nav >> text=Home'); await pg.click('[data-act=in-today]'); await pg.fill('#v-day', day(6)); await pg.dispatch_event('#v-day', 'change'); await pg.wait_for_timeout(200)
+    await pg.locator('dialog [data-act=visit-del]').first.click(); await pg.wait_for_timeout(5300); await pg.keyboard.press('Escape'); await pg.wait_for_timeout(200)
+    seen = await pg.evaluate("JSON.parse(localStorage['kratos-seen'])")
+    check('removing an old check-in also clears it from the phone', seen['last'].get(str(ms['Pooja']['memberNo'])) == [] and seen['to'] == day(0), seen)
+    await pg.click('nav >> text=Members'); await pg.click('[data-act=status][data-id=absent]')
+    check('with no check-in left, the member is in neither list', await first() == ['Karan'], await first())
+    # settings
+    await pg.click('nav >> text=Settings'); await pg.wait_for_timeout(150)
+    check('the QR code is called Attendance QR code', 'Attendance QR code' in await pg.inner_text('[data-act=checkin-qr]') and 'check in and out' in await pg.inner_text('[data-act=checkin-qr]'))
+    await pg.fill('#away-gone', '19'); await saved_and_redrawn(pg, '#away-gone')
+    await pg.fill('#set-absent', 'Miss you {name}, {days} days'); check('the preview follows the typing', 'Miss you' in await pg.inner_text('#absent-preview') and '7 days' in await pg.inner_text('#absent-preview'), await pg.inner_text('#absent-preview'))
+    await pg.dispatch_event('#set-absent', 'change'); await pg.wait_for_timeout(150)
+    st = (await fs(pg))['studios/kratos']
+    check('the numbers and the message are saved', st['absence'] == {'absent': 5, 'gone': 19} and st['absentTemplate'] == 'Miss you {name}, {days} days', st)
+    await pg.evaluate("document.activeElement.blur()"); await pg.wait_for_timeout(500)
+    await pg.click('nav >> text=Members'); await pg.click('[data-act=status][data-id=gone]')
+    check('the new number moves people between the lists', await first() == ['Karan', 'Vikram', 'Divya'], await first())
+    # reads: a restart the same day reads nothing; a day later only the days since
+    await pg.reload(); await pg.wait_for_timeout(700)
+    check('opening again the same day reads no past check-ins', not await pg.evaluate('window.__gets||0'), await pg.evaluate('window.__gets||0'))
+    await pg.evaluate("d=>{const s=JSON.parse(localStorage['kratos-seen']);s.to=d;s.last={'%s':['2026-01-05']};localStorage['kratos-seen']=JSON.stringify(s)}" % ms['Neha']['memberNo'], day(10))
+    await pg.reload(); await pg.wait_for_timeout(700)
+    seen = await pg.evaluate("JSON.parse(localStorage['kratos-seen'])")
+    check('later it reads only the days since, and keeps what it knew', seen['to'] == day(0) and str(ms['Vikram']['memberNo']) not in seen['last'] and str(ms['Karan']['memberNo']) not in seen['last'] and str(ms['Neha']['memberNo']) in seen['last'], seen)
+    await pg.click('nav >> text=Members'); await pg.click('[data-act=status][data-id=gone]')
+    check('someone last seen long ago stays on the list', await first() == ['Neha'], await first())
+    # no connection: the reads come from the cache, which may miss people who came
+    await pg.evaluate("d=>{const s=JSON.parse(localStorage['kratos-seen']);s.to=d;localStorage['kratos-seen']=JSON.stringify(s);localStorage['fake-gets-cache']='1'}", day(3))
+    await pg.reload(); await pg.wait_for_timeout(700); await pg.click('nav >> text=Members'); await pg.click('[data-act=status][data-id=absent]')
+    check('without a connection nobody is called absent', 'Couldn’t load check-ins' in await pg.inner_text('#s-list') and (await chips())[-1] == 'Stopped coming', await pg.inner_text('#s-list'))
+    await pg.evaluate("localStorage.removeItem('fake-gets-cache')"); await pg.click('[data-act=seen-load]'); await pg.wait_for_timeout(200)
+    check('Try again loads them', (await chips())[-1].endswith(' 1'), await chips())
+    check('no JS errors (absent)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
 async def goals(b):
     # visit goals: the owner switches them on in Settings, and the check-in page shows progress, streaks and milestones
     ctx, pg = await new_page(b)
@@ -1640,7 +1735,7 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
         only = [x for x in os.environ.get('E2E_ONLY', '').split(',') if x]  # e.g. E2E_ONLY=checkin,checkinapp
-        for suite in (core, collect, billing, resilience, tabbar, offline_sw, push, restore_safety, join, checkin, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, goals):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, push, restore_safety, join, checkin, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, goals, absent):
             if only and suite.__name__ not in only: continue
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])

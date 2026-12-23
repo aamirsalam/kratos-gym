@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { sanitizeBackup } from '../public/backup.js';
 import { SEED_PLANS } from '../public/billing.js';
 
-const defaults = { version: 4, members: [], payments: [], enquiries: [], plans: SEED_PLANS, lastBackup: null, waTemplate: 'wa', receiptTemplate: 'rc', marketingTemplate: 'mk' };
+const defaults = { version: 4, members: [], payments: [], enquiries: [], plans: SEED_PLANS, lastBackup: null, waTemplate: 'wa', receiptTemplate: 'rc', marketingTemplate: 'mk', absentTemplate: 'ab' };
 
 const good = () => ({
   version: 4,
@@ -154,4 +154,13 @@ test('an old backup without enquiries restores with an empty list and the defaul
   const out = sanitizeBackup(good(), defaults);
   assert.deepEqual(out.enquiries, []);
   assert.equal(out.marketingTemplate, 'mk');
+});
+
+test('absent members: message and the two day counts are kept, bad ones fall back', () => {
+  const out = sanitizeBackup({ ...good(), absentTemplate: 'Miss you {name}', absence: { absent: 7, gone: 25, x: 1 } }, defaults);
+  assert.equal(out.absentTemplate, 'Miss you {name}');
+  assert.deepEqual(out.absence, { absent: 7, gone: 25 });
+  const bad = sanitizeBackup({ ...good(), absentTemplate: 5, absence: 'no' }, defaults);
+  assert.equal(bad.absentTemplate, 'ab');
+  assert.deepEqual(bad.absence, { absent: 5, gone: 20 });
 });

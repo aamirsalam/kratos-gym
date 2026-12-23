@@ -32,6 +32,33 @@ export function todayVisits(visits, members, day) {
 export function memberVisits(visits, member) {
   return member ? visits.filter(v => isMine(v, member)).sort(newest) : [];
 }
+// Who has not come for a while. `last` is kept on the phone: member number (or 10-digit phone for old visits) ->
+// the last 3 days they came, newest first. Three, so removing a mistaken check-in falls back to the one before.
+const dayGap = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+export function addSeen(last, visits) {
+  const out = { ...last };
+  for (const v of visits) {
+    const k = v.no ?? v.phone;
+    if (k && Number.isFinite(atMs(v.at))) out[k] = [...new Set([dayOf(v.at), ...(out[k] || [])])].sort().reverse().slice(0, 3);
+  }
+  return out;
+}
+// The last day a member came, or null if they never checked in. hidden: ids of visits removed on screen.
+export function lastSeen(m, last, visits, hidden = new Set()) {
+  const stored = [memberNoOf(m.memberNo), phone10(m.phone)].filter(Boolean).flatMap(k => (last[k] || []).filter(d => !hidden.has(`${d}_${k}`)));
+  return [...stored, ...memberVisits(visits, m).map(v => dayOf(v.at))].sort().at(-1) || null;
+}
+// 'absent' after more than s.absent days, 'gone' (stopped coming) from s.gone days, else null.
+export function absenceOf(day, today, s) {
+  const n = day ? dayGap(day, today) : 0;
+  return n >= s.gone ? 'gone' : n > s.absent ? 'absent' : null;
+}
+// The two numbers from Settings. 45 at most: a new phone looks back 60 days, so it must still find people who stopped.
+export function cleanAbsence(a) {
+  const num = (v, lo, hi, def) => { const n = Math.round(Number(v)); return n >= 1 ? Math.min(hi, Math.max(lo, n)) : Math.max(lo, def); };
+  const absent = num(a && a.absent, 2, 30, 5);
+  return { absent, gone: num(a && a.gone, absent + 2, 45, 20) };
+}
 // The check-in page greets members by first name. The owner app publishes one doc per active member in
 // studios/<id>/greet/<greetId>, holding only {n: first name}. Its id is a SHA-256 of the check-in code and
 // the member number, so the list shows no numbers, and a new code replaces every id. The rules allow reading one

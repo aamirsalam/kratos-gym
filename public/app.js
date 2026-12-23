@@ -1,7 +1,7 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
 import {PROFILE,cleanProfile,normPhone,pickScan,TERMS_VERSION} from './fields.js';
-import {dayOf,atMs,todayVisits,memberVisits,keyHash,greetId,firstName,memberNoOf,assignNumbers,visitIdNo} from './visits.js';
+import {dayOf,atMs,todayVisits,memberVisits,keyHash,greetId,firstName,memberNoOf,assignNumbers,visitIdNo,addSeen,lastSeen,absenceOf,cleanAbsence} from './visits.js';
 import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,termLabel,nextDue,monthsOf,planDays,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
@@ -17,6 +17,7 @@ const GYM=THEME.name||'Kratos Gym';
 const DEFAULT_MSG="Hi {name}, this is Kratos Gym. Your membership end date is {expiry}. Renewal fee: {amount}. Thank you.";
 const DEFAULT_RECEIPT="Received {amount} from {name} on {date} at Kratos Gym. Your membership is now paid until {expiry}. Thank you.";
 const DEFAULT_MKT="Hi {name}, this is Kratos Gym. You asked about joining us. Reply here or come to the desk and we'll get you started. Reply STOP if you'd rather not hear from us.";
+const DEFAULT_ABSENT="Hi {name}, we haven't seen you at Kratos Gym for {days} days. Hope all is well. See you back soon!";
 const MODES=['UPI','Cash','Bank transfer','Other'];
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
@@ -44,7 +45,7 @@ const cleanGoal=g=>{g=g&&typeof g==='object'?g:{};const per=PERIODS[g.per]?g.per
     holidays:cleanHolidays(g.holidays,today),screen:Math.min(60,Math.max(10,Math.round(Number(g.screen))||30))}};
 const pubGoal=()=>goalOf(state.visitGoal)||{on:false};
 const ckSig=()=>state.checkinKey+'|'+stable(pubGoal())+'|'+state.visitGoal.screen;
-const fresh=()=>({version:4,members:[],payments:[],enquiries:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,marketingTemplate:DEFAULT_MKT,joinKey:null,checkinKey:null,visitGoal:{...GOAL_DEFAULT},lastMemberNo:0});
+const fresh=()=>({version:4,members:[],payments:[],enquiries:[],plans:SEED_PLANS.map(p=>({...p})),lastBackup:null,waTemplate:DEFAULT_MSG,receiptTemplate:DEFAULT_RECEIPT,marketingTemplate:DEFAULT_MKT,absentTemplate:DEFAULT_ABSENT,absence:cleanAbsence(),joinKey:null,checkinKey:null,visitGoal:{...GOAL_DEFAULT},lastMemberNo:0});
 
 let state=fresh(), tab='collect';
 let today=ymd(new Date()), thisMonth=today.slice(0,7);
@@ -52,7 +53,7 @@ const ui={month:thisMonth,search:'',status:'all',showArchived:false,lastMode:'UP
 
 /* ---------- cloud data layer (Firebase Auth + Firestore) ----------
    Data lives in Firestore under studios/kratos:
-     studios/kratos                 -> settings (plans, waTemplate, receiptTemplate, marketingTemplate, lastBackup, joinKey, checkinKey)
+     studios/kratos                 -> settings (plans, waTemplate, receiptTemplate, marketingTemplate, absentTemplate, absence, lastBackup, joinKey, checkinKey)
      studios/kratos/public/checkin  -> {keyHash}, SHA-256 of checkinKey, so the check-in page can spot an old code
      studios/kratos/visits/{day_phone} -> {phone, at, how:'qr'|'desk', key?}, one per number per day, from the check-in page or the desk
      studios/kratos/public/plans    -> {plans:[{id,name,price,days}]}, readable by anyone, for the join page
@@ -80,7 +81,7 @@ let greet=null, greetBusy=false, greetAgain=false;
 const clean=o=>JSON.parse(JSON.stringify(o));
 const sortKeys=v=>Array.isArray(v)?v.map(sortKeys):(v&&typeof v==='object')?Object.keys(v).sort().reduce((o,k)=>(o[k]=sortKeys(v[k]),o),{}):v;
 const stable=o=>JSON.stringify(sortKeys(o));
-const settingsOf=()=>({visitGoal:state.visitGoal,plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,marketingTemplate:state.marketingTemplate,lastBackup:state.lastBackup,joinKey:state.joinKey,checkinKey:state.checkinKey,lastMemberNo:state.lastMemberNo});
+const settingsOf=()=>({visitGoal:state.visitGoal,plans:state.plans,waTemplate:state.waTemplate,receiptTemplate:state.receiptTemplate,marketingTemplate:state.marketingTemplate,absentTemplate:state.absentTemplate,absence:state.absence,lastBackup:state.lastBackup,joinKey:state.joinKey,checkinKey:state.checkinKey,lastMemberNo:state.lastMemberNo});
 function toDocs(){
   const byId=a=>new Map(a.map(x=>{const d=clean(x);delete d.id;return [x.id,d]}));
   return {members:byId(state.members),payments:byId(state.payments),enquiries:byId(state.enquiries)};
@@ -154,7 +155,7 @@ function onData(name,snap,sig,apply){
   if(phase==='loading'&&SOURCES.every(n=>loaded[n])&&(serverSynced||state.members.length)){phase='ready';changed=true}
   if(changed&&phase==='ready'&&serverSynced&&(rechain()||assignNumbers(state.members).length||synced.pub!==stable({plans:publicPlans(state.plans)})))save();
   if(changed&&phase==='ready')softRender();
-  if(changed&&phase==='ready'&&serverSynced){syncGreet();if(!pushChecked){pushChecked=true;pushRefresh()}}
+  if(changed&&phase==='ready'&&serverSynced){syncGreet();loadSeen();if(!pushChecked){pushChecked=true;pushRefresh()}}
 }
 // Two devices that took a payment for the same member offline both extended from the same paidUntil.
 // Once the server copy is complete, move the overlapping cover periods so both payments count.
@@ -189,6 +190,7 @@ function subscribe(keep){
       const f=fresh(),x=d||{};
       state.plans=Array.isArray(x.plans)&&x.plans.length?x.plans:f.plans;
       state.waTemplate=x.waTemplate||f.waTemplate;state.receiptTemplate=x.receiptTemplate||f.receiptTemplate;state.lastBackup=x.lastBackup??null;state.marketingTemplate=x.marketingTemplate||f.marketingTemplate;
+      state.absentTemplate=x.absentTemplate||f.absentTemplate;state.absence=cleanAbsence(x.absence);
       state.joinKey=typeof x.joinKey==='string'?x.joinKey:null;
       state.checkinKey=typeof x.checkinKey==='string'?x.checkinKey:null;
       state.visitGoal=cleanGoal(x.visitGoal);
@@ -254,6 +256,30 @@ async function loadHistory(m){
   }catch(e){console.error(e);if(hist.id===m.id)hist.err=true}
   if(tab==='member'&&ui.member===m.id)softRender();
 }
+// When each member last came, for the Absent and Stopped coming filters. Kept on this phone as {to, last}: every day
+// before `to` has been read (see addSeen). The first time reads 60 days; after that, once a day, only the days since.
+// Today's check-ins come from the live list.
+const SEEN='kratos-seen';
+let seen=null,seenBusy=false,seenErr=false;
+try{const s=JSON.parse(localStorage.getItem(SEEN));if(s&&isRealDate(s.to)&&s.last&&typeof s.last==='object')seen=s}catch(e){}
+const seenReady=()=>!!seen&&seen.to>=today;
+const keepSeen=()=>{try{localStorage.setItem(SEEN,JSON.stringify(seen))}catch(e){console.error(e)}};
+async function loadSeen(){
+  if(seenBusy||!db||!state.checkinKey||seenReady())return;
+  seenBusy=true;seenErr=false;
+  const to=today,from=seen&&seen.to>histFrom()?seen.to:histFrom();
+  try{const s=await getDocs(query(collection(db,...BASE,'visits'),where('at','>=',dayStart(from)),where('at','<',dayStart(to))));
+    if(s.metadata.fromCache)throw new Error('offline: check-ins may be missing');   // people who came would look absent
+    seen={to,last:addSeen(seen?seen.last:{},s.docs.map(visitOf))};keepSeen()}
+  catch(e){console.error(e);seenErr=true}
+  seenBusy=false;if(phase==='ready')softRender();
+}
+const lastCame=m=>lastSeen(m,seen?seen.last:{},visits,hiddenVisits);
+const absence=m=>m.active&&state.checkinKey&&seenReady()?absenceOf(lastCame(m),today,state.absence):null;
+const daysAway=m=>daysBetween(lastCame(m),today);
+const cameText=m=>`Last came ${fmtDay(lastCame(m))}, ${plural(daysAway(m),'day')} ago`;
+// A removed check-in must not count from the phone's copy either (its id is `${day}_${number or phone}`).
+function forgetSeen(id){const [d,k]=id.split('_');if(seen&&seen.last[k]){seen.last[k]=seen.last[k].filter(x=>x!==d);keepSeen()}}
 // One past day for the In today list, read once (a range on one field needs no extra index).
 let dayView=null;
 async function dayVisits(d){
@@ -284,6 +310,7 @@ async function doSignOut(){
   try{await Promise.race([pushDrop(),new Promise(r=>setTimeout(r,4000))])}catch(e){console.error(e)}
   stopSync();
   try{await terminate(db);await clearIndexedDbPersistence(db)}catch(e){}
+  localStorage.removeItem(SEEN);
   try{await signOut(auth)}catch(e){}
   location.reload();
 }
@@ -351,6 +378,7 @@ const fill=(tpl,vals)=>tpl.replace(/\{(\w+)\}/g,(x,k)=>vals[k]??x);
 const fillMsg=m=>fill(state.waTemplate||DEFAULT_MSG,{name:m.name,id:m.memberNo?String(m.memberNo):'—',amount:rupee(planOf(m).price),expiry:fmtDate(m.paidUntil)||'—'});
 const fillReceipt=(m,p)=>fill(state.receiptTemplate||DEFAULT_RECEIPT,{name:m.name,id:m.memberNo?String(m.memberNo):'—',amount:rupee(p.amount),date:fmtDate(p.date),mode:p.mode,expiry:fmtDate(p.coverEnd||m.paidUntil)||'—',plan:(planById(p.planId)||{}).name||''});
 const fillMkt=e=>fill(state.marketingTemplate||DEFAULT_MKT,{name:e.name});
+const fillAbsent=(m,days)=>fill(state.absentTemplate||DEFAULT_ABSENT,{name:m.name,id:m.memberNo?String(m.memberNo):'—',days});
 const waLink=(m,text)=>'https://wa.me/'+waNumber(m.phone)+'?text='+encodeURIComponent(text);
 const sendReceipt=(m,p)=>{if(waNumber(m.phone))window.open(waLink(m,fillReceipt(m,p)),'_blank')};
 const welcomeMsg=m=>`Hi ${m.name}, welcome to Kratos Gym! Your member ID is ${m.memberNo}. Use it to check in when you come to train.`;
@@ -399,7 +427,7 @@ function backupBanner(){
 const monthInput=id=>`<label class="field month"><span>Month</span><input type="month" id="${id}" value="${ui.month}" max="${addMonth(thisMonth,1)}"></label>`;
 const demoLink=()=>IS_PROD?'':'<p class="hint" style="margin-top:14px"><a href="#" data-act="demo">Load sample data</a></p>';
 
-/* ---------- To collect ---------- */
+/* ---------- Home: join requests, who is in today, payments to collect ---------- */
 // Age, gender and terms on a join request card, from the form the person filled in.
 function reqFacts(r){const g=GENDER_LABEL[r.gender],a=r.age?(g?`${g}, age ${r.age}`:`Age ${r.age}`):g;
   const t=[a,r.terms?'Terms accepted':''].filter(Boolean).join('. ');return t?`<small>${esc(t)}</small>`:''}
@@ -429,8 +457,8 @@ function viewEnquiries(){
 }
 const refreshEnqBar=()=>{const b=document.getElementById('enq-bar');if(b)b.outerHTML=enqBar();const l=document.getElementById('enq-live');if(l)l.textContent=ui.enqSel.size+' selected'};
 const QR={
-  join:{key:'joinKey',page:'join.html',title:'Join QR code',hint:'Requests appear in To collect.',print:['Join Kratos Gym','Scan with your phone camera and send your name and number.']},
-  checkin:{key:'checkinKey',page:'checkin.html',title:'Check-in QR code',hint:'Put it at the door. Members scan it each visit.',print:['Check in','Scan with your phone camera each time you come in.']}};
+  join:{key:'joinKey',page:'join.html',title:'Join QR code',hint:'Requests appear on Home.',print:['Join Kratos Gym','Scan with your phone camera and send your name and number.']},
+  checkin:{key:'checkinKey',page:'checkin.html',title:'Attendance QR code',hint:'Put it at the door. Members scan it to check in and out.',print:['Check in and out','Scan with your phone camera when you come in and when you leave.']}};
 let qrKind='join';
 const qrUrl=()=>new URL(QR[qrKind].page+'?k='+encodeURIComponent(state[QR[qrKind].key]||''),location.href).href;
 function qrDialog(kind=qrKind){
@@ -446,18 +474,20 @@ function qrDialog(kind=qrKind){
     <p class="qr-foot"><button type="button" class="link u" data-act="qr-new">Make a new code</button></p>`,()=>false,true);
   dlg.querySelector('[data-act=qr-copy]').focus();
 }
+// Who Send reminders goes to: people who stopped coming are left alone.
+function toRemind(){const L=collectLists();return [...L.today,...L.soon,...L.expired].filter(m=>waNumber(m.phone)&&absence(m)!=='gone')}
 function viewCollect(){
   if(!state.members.length)return joinRequestsHtml()+empty('Add your first member','',`<button class="btn primary" data-act="member-new">Add a member</button>${scanOn()?SCAN_BTN.replace('data-act="scan"','data-act="scan-new"'):''}${demoLink()}`);
-  const L=collectLists(), dueList=[...L.today,...L.soon,...L.expired], queue=dueList.filter(m=>waNumber(m.phone)), noPhone=dueList.length-queue.length;
+  const L=collectLists(), dueList=[...L.today,...L.soon,...L.expired], stopped=dueList.filter(m=>absence(m)==='gone').length, queue=toRemind(), noPhone=dueList.length-stopped-queue.length;
   const due=dueList.reduce((t,m)=>t+Number(planOf(m).price||0),0);
   const inc=received(thisMonth).total;
-  let h=backupBanner()+joinRequestsHtml()+inTodayRow()+`<div class="stats">
+  let h=backupBanner()+joinRequestsHtml()+inTodayRow()+`<h2 class="sect">To collect</h2><div class="stats">
       <div class="stat up"><small>Expires soon</small><b>${L.soon.length}</b></div>
       <div class="stat up"><small>Expires today</small><b>${L.today.length}</b></div>
       <div class="stat due"><small>Expired</small><b>${L.expired.length}</b></div>
       <div class="stat ok"><small>Received in ${shortMonth(thisMonth)}</small><b>${rupee(inc)}</b></div></div>`;
-  if(queue.length)h+=`<div class="rowline" style="margin:0 2px 6px"><button class="btn primary" data-act="remind-all">Send reminders (${queue.length})</button><span class="hint" style="margin:0">Due ${rupee(due)}${noPhone?`, ${noPhone} without a phone`:''}</span></div>`;
-  else if(dueList.length)h+=`<p class="hint" style="margin:0 2px 6px">Due ${rupee(due)}. No phone numbers to remind.</p>`;
+  if(queue.length)h+=`<div class="rowline" style="margin:0 2px 6px"><button class="btn primary" data-act="remind-all">Send reminders (${queue.length})</button><span class="hint" style="margin:0">Due ${rupee(due)}${noPhone?`, ${noPhone} without a phone`:''}${stopped?`, ${stopped} stopped coming`:''}</span></div>`;
+  else if(dueList.length)h+=`<p class="hint" style="margin:0 2px 6px">Due ${rupee(due)}. ${stopped?'No one to remind.':'No phone numbers to remind.'}</p>`;
   else h+='<p class="hint" style="text-align:center;margin:8px 0">All paid up.</p>';
   const row=m=>{const p=planOf(m),ph=waNumber(m.phone);
     return `<div class="item">${dayCounter(m)}<span class="grow"><button class="link" data-act="open-member" data-id="${esc(m.id)}">${esc(m.name)}</button><small>${esc(p.name)}, ${rupee(p.price)}</small><small>${m.paidUntil?'Paid until '+fmtDate(m.paidUntil):'No payment yet'}</small>${m.paidUntil?`<small class="sr">${statusText(m)}</small>`:''}</span>
@@ -540,10 +570,14 @@ function visitsCard(m){
   const more=!db?'':h.err?'<p class="hint">Couldn’t load visits. Check the connection.</p><button class="btn sm ghost" data-act="hist-load" data-id="'+esc(m.id)+'">Try again</button>'
     :h.list?(list.length?`<p class="hint">Last ${HIST} days, ${plural(list.length,'visit')}.</p>`:`<p class="hint">No visits in the last ${HIST} days.</p>`)
     :h.id?'<p class="hint">Loading visits…</p>':`<button class="btn sm ghost" data-act="hist-load" data-id="${esc(m.id)}">Show check-ins, last ${HIST} days</button>`;
-  return `<div class="card" id="visits"><div class="rowline card-head"><h2>Visits</h2>${act}</div>${goalLine(h.stats)}${rows}${more}</div>`;
+  return `<div class="card" id="visits"><div class="rowline card-head"><h2>Visits</h2>${act}</div>${absence(m)?`<p class="hint">${cameText(m)}.</p>`:''}${goalLine(h.stats)}${rows}${more}</div>`;
 }
 
 /* ---------- Members ---------- */
+// The two away filters show once check-in is set up; without check-ins nobody can be told apart.
+const AWAY=['absent','gone'];
+const filters=()=>state.checkinKey?[...STATUS_FILTERS,...AWAY]:STATUS_FILTERS;
+const awayList=(members,k)=>members.filter(m=>absence(m)===k).sort((a,b)=>daysAway(a)-daysAway(b)||byName(a,b));
 function viewMembers(){
   let h=`<div class="bar"><input class="grow" id="s-search" type="search" value="${esc(ui.search)}" placeholder="Name, phone or ID" aria-label="Search members" style="flex:1 1 180px">
     <button class="btn primary" data-act="member-new">+ Add member</button></div>`;
@@ -551,7 +585,8 @@ function viewMembers(){
   if(cur.length){
     h+=`<p class="sub" style="margin:2px 2px 10px"><b style="color:var(--ink)">${plural(cur.length,'member')}</b></p>`;
     const c=statusCounts(cur,today);
-    h+=`<div class="chips" role="group" aria-label="Show members by status">${STATUS_FILTERS.map(k=>`<button type="button" class="fchip" data-act="status" data-id="${k}" aria-pressed="${ui.status===k}">${CHIP_LABEL[k]} <span class="n">${c[k]}</span></button>`).join('')}</div>`;
+    if(seenReady())AWAY.forEach(k=>c[k]=cur.filter(m=>absence(m)===k).length);
+    h+=`<div class="chips" role="group" aria-label="Show members by status">${filters().map(k=>`<button type="button" class="fchip" data-act="status" data-id="${k}" aria-pressed="${ui.status===k}">${CHIP_LABEL[k]} <span class="n">${c[k]??''}</span></button>`).join('')}</div>`;
   }
   return h+`<div id="s-list">${memberListHtml()}</div>`;
 }
@@ -559,11 +594,15 @@ function memberListHtml(){
   const q=ui.search.toLowerCase().trim(), arch=state.members.filter(m=>!m.active).length;
   const found=state.members.filter(m=>(ui.showArchived||m.active)&&(!q||m.name.toLowerCase().includes(q)||(m.phone||'').includes(q)||(memberNoOf(q)&&m.memberNo===memberNoOf(q))));
   // a status chip shows current members only, in the order that chip needs (see filterByStatus)
-  const list=ui.status==='all'?found.sort(byName):filterByStatus(found.filter(m=>m.active),ui.status,today);
+  const away=AWAY.includes(ui.status);
+  if(away&&!seenReady())return seenErr?empty('Couldn’t load check-ins','Connect to the internet and try again.','<button class="btn" data-act="seen-load">Try again</button>'):'<p class="hint">Loading check-ins…</p>';
+  const list=away?awayList(found,ui.status):ui.status==='all'?found.sort(byName):filterByStatus(found.filter(m=>m.active),ui.status,today);
   let h='';
+  if(ui.status==='absent'&&!q&&list.length){const n=list.filter(m=>waNumber(m.phone)).length,no=list.length-n;
+    h+=`<div class="rowline" style="margin:0 2px 12px">${n?`<button class="btn primary" data-act="absent-all">Send messages (${n})</button>`:''}${no?`<span class="hint" style="margin:0">${no} without a phone</span>`:''}</div>`}
   if(!list.length&&ui.status!=='all'&&!q)h+=empty('No one here',EMPTY_STATUS[ui.status],'<button class="btn" data-act="status" data-id="all">Show all members</button>');
   else if(!list.length)h+=empty(q?'No matches':'No members yet',q?`No member name, phone or ID matches “${esc(q)}”.`:'Add your members and choose their plan.',q?'<button class="btn" data-act="search-clear">Clear search</button>':demoLink());
-  else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${m.memberNo?`#${m.memberNo}, `:''}${esc(planOf(m).name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):''}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}</span>${m.active?statusChip(m):''}<span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
+  else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${m.memberNo?`#${m.memberNo}, `:''}${away?cameText(m).replace('Last','last'):esc(planOf(m).name)+(m.paidUntil?', paid until '+fmtDate(m.paidUntil):'')}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}</span>${m.active?statusChip(m):''}<span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
   if(arch&&ui.status==='all')h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past members (${arch})</button></p>`;
   return h;
 }
@@ -582,7 +621,7 @@ const unclampFacts=()=>document.querySelectorAll('.facts .clamp').forEach(l=>{if
 function viewMember(){
   const m=memberById(ui.member);
   if(!m){tab='members';return viewMembers()}
-  const p=planOf(m), ph=waNumber(m.phone);
+  const p=planOf(m), ph=waNumber(m.phone), gone=absence(m);
   const pays=paysOf(m.id).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.kind==='plan')-(a.kind==='plan'));
   const payRow=x=>{const pl=planById(x.planId);
     return `<div class="item compact"><span class="grow"><b>${x.kind==='join'?'Joining fee':esc(pl?pl.name:'Membership')}</b><small class="okt">${rupee(x.amount)} received ${fmtDate(x.date)} by ${esc(x.mode)}</small>${x.kind==='plan'?`<small>Covers ${fmtDate(x.coverStart)} – ${fmtDate(x.coverEnd)}</small>`:''}</span>
@@ -591,7 +630,7 @@ function viewMember(){
     <div class="card"><div class="profile"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><div class="grow"><div class="rowline"><h2 class="pname">${esc(m.name)}</h2>${m.memberNo?`<span class="idchip" title="Member ID ${m.memberNo}">ID ${m.memberNo}</span>`:''}${m.active?statusChip(m):'<span class="pill">left</span>'}<button class="btn sm" style="margin-left:auto" data-act="member-edit" data-id="${esc(m.id)}">Edit</button></div>
       <small>${esc(p.name)}, ${rupee(p.price)} for ${termLabel(p.days)}</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div>${factsHtml(m)}</div>
     <div class="stats"><div class="stat ${{expired:'due',soon:'up',today:'up',active:'ok',new:''}[statusOf(m.paidUntil,today)]}"><small>${paidUp(m)?'<span class="okt" aria-hidden="true">✓ </span>':''}Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b><small>${statusText(m)}</small></div></div>
-    <div class="row" style="margin-bottom:16px"><button class="btn${paidUp(m)?'':' primary'}" data-act="pay" data-id="${esc(m.id)}">${paidUp(m)?'Pay in advance':'Take payment'}</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}</div>
+    <div class="row" style="margin-bottom:16px"><button class="btn${paidUp(m)?'':' primary'}" data-act="pay" data-id="${esc(m.id)}">${paidUp(m)?'Pay in advance':'Take payment'}</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}${ph&&gone==='absent'?`<button class="btn" data-act="absent-msg" data-id="${esc(m.id)}">Send absent message</button>`:''}</div>
     <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':`<p class="hint">${olderKnown(m.id)||(m.joined||'')>=PAY_CUT?'No payments yet.':'No payments in the last 6 months.'}</p>`}${olderBtn(m)}</div>${visitsCard(m)}`;
 }
 
@@ -635,10 +674,17 @@ function viewSettings(){
     <textarea id="set-mkt" rows="4">${esc(state.marketingTemplate)}</textarea>
     <p class="preview-label">Preview</p><div class="preview" id="mkt-preview">${esc(fillMkt({name:'Asha'}))}</div>
     <p class="warn" id="mkt-warn"${state.marketingTemplate.includes('{name}')?' hidden':''}>This message has no <code>{name}</code>, so it won't greet people by name.</p>
-    <p class="hint">Keep <code>{name}</code>. It fills in automatically. Send it from the Enquiries page. <button class="link u" data-act="reset-mkt">Reset</button></p></div></div>
+    <p class="hint">Keep <code>{name}</code>. It fills in automatically. Send it from the Enquiries page. <button class="link u" data-act="reset-mkt">Reset</button></p></div>
+    <div class="tpl"><label class="field" for="set-absent"><span>Message to absent members</span></label>
+    <textarea id="set-absent" rows="4">${esc(state.absentTemplate)}</textarea>
+    <p class="preview-label">Preview</p><div class="preview" id="absent-preview">${esc(fillAbsent(s,state.absence.absent+2))}</div>
+    <p class="hint">Keep <code>{name}</code> <code>{days}</code>. Add <code>{id}</code> for the member ID. They fill in automatically. Send it from Members, Absent. <button class="link u" data-act="reset-absent">Reset</button></p></div></div>
   <button class="item" data-act="join-qr" style="margin-bottom:12px"><span class="grow"><b>Join QR code</b><small>New members scan it to send their details</small></span><span class="chev" aria-hidden="true">›</span></button>
-  <button class="item" data-act="checkin-qr" style="margin-bottom:12px"><span class="grow"><b>Check-in QR code</b><small>Members scan it at the door each visit</small></span><span class="chev" aria-hidden="true">›</span></button>
+  <button class="item" data-act="checkin-qr" style="margin-bottom:12px"><span class="grow"><b>Attendance QR code</b><small>Members scan it to check in and out</small></span><span class="chev" aria-hidden="true">›</span></button>
   <label class="field" style="margin:0 0 12px"><span>Seconds the welcome stays on a member's phone</span><input type="number" id="ck-screen" inputmode="numeric" min="10" max="60" value="${state.visitGoal.screen}"></label>
+  <div class="card" id="away-card"><h2>Absent members</h2><p class="hint">Counted from the last check-in. People who stopped coming are left out of Send reminders.</p>
+    <div class="row"><label class="field grow"><span>Absent after more than (days)</span><input type="number" id="away-absent" inputmode="numeric" min="2" max="30" value="${state.absence.absent}"></label>
+    <label class="field grow"><span>Stopped coming from (days)</span><input type="number" id="away-gone" inputmode="numeric" min="${state.absence.absent+2}" max="45" value="${state.absence.gone}"></label></div></div>
   ${goalCard()}
   <button class="item compact reports-row" style="margin-bottom:16px" data-act="tab" data-id="reports"><span class="grow"><b>Reports &amp; income</b><small>Income by month, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
   ${pushCard()}
@@ -1116,16 +1162,16 @@ let queue=null;
 function showQueue(){
   const q=queue;
   if(q.i>=q.ids.length){
-    openDlg(`<h2>${q.kind==='mkt'?'Messages done':'Reminders done'}</h2><p>${plural(q.opened,'chat')} opened${q.skipped?`, ${q.skipped} skipped`:''}.</p><div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Close</button></div>`,()=>{});
+    openDlg(`<h2>${q.kind?'Messages done':'Reminders done'}</h2><p>${plural(q.opened,'chat')} opened${q.skipped?`, ${q.skipped} skipped`:''}.</p><div class="dlg-actions"><button type="button" class="btn primary" data-act="dlg-close">Close</button></div>`,()=>{});
     dlg.querySelector('.btn.primary').focus();
     return;
   }
-  const mkt=q.kind==='mkt', m=mkt?state.enquiries.find(e=>e.id===q.ids[q.i]):memberById(q.ids[q.i]);
-  if(!m){q.i++;return showQueue()}
+  const mkt=q.kind==='mkt', abs=q.kind==='absent', m=mkt?state.enquiries.find(e=>e.id===q.ids[q.i]):memberById(q.ids[q.i]);
+  if(!m||(abs&&!q.sent&&absence(m)!=='absent')){q.i++;return showQueue()}   // came in meanwhile: no message
   const ph=waNumber(m.phone);
-  openDlg(`<h2>${mkt?'Send messages':'Send reminders'}</h2><p class="hint" style="margin:-6px 0 0" id="q-pos">${q.i+1} of ${q.ids.length}</p>
-    <div class="rowline"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b id="q-name">${esc(m.name)}</b><small style="display:block;color:var(--muted)">${mkt?esc(enqPlan(m)):statusText(m)+(m.paidUntil?', paid until '+fmtDate(m.paidUntil):'')}</small></span></div>
-    ${ph?`<div class="preview" id="q-msg">${esc(mkt?fillMkt(m):fillMsg(m))}</div>
+  openDlg(`<h2>${q.kind?'Send messages':'Send reminders'}</h2><p class="hint" style="margin:-6px 0 0" id="q-pos">${q.i+1} of ${q.ids.length}</p>
+    <div class="rowline"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b id="q-name">${esc(m.name)}</b><small style="display:block;color:var(--muted)">${mkt?esc(enqPlan(m)):abs?cameText(m):statusText(m)+(m.paidUntil?', paid until '+fmtDate(m.paidUntil):'')}</small></span></div>
+    ${ph?`<div class="preview" id="q-msg">${esc(mkt?fillMkt(m):abs?fillAbsent(m,daysAway(m)):fillMsg(m))}</div>
       <p class="hint" style="margin:0">${q.sent?'Send it in WhatsApp, then come back.':''}</p>`
       :'<p class="warn" id="q-nophone">No valid phone number. This member will be skipped.</p>'}
     <div class="dlg-actions"><span class="left"><button type="button" class="btn ghost" data-act="dlg-close">Stop</button></span>
@@ -1140,8 +1186,8 @@ function showQueue(){
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
 const csv=rows=>'﻿'+rows.map(r=>r.map(v=>{v=String(v??'');if(/^[=+\-@\t\r]/.test(v))v="'"+v;// stop Excel running a cell as a formula
     return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
-const EMPTY_STATUS={pay:'All paid up.',active:'Nobody has more than 3 days left.'};
-const CHIP_LABEL={all:'All',pay:'To pay',active:'Active'};
+const EMPTY_STATUS={pay:'All paid up.',active:'Nobody has more than 3 days left.',absent:'Everyone who checks in has come lately.',gone:'Nobody has stopped coming.'};
+const CHIP_LABEL={all:'All',pay:'To pay',active:'Active',absent:'Absent',gone:'Stopped coming'};
 const STATUS_LABEL={new:'Not paid yet',active:'Active',soon:'Expires soon',today:'Expires today',expired:'Expired'};
 
 /* ---------- sample data (test environment only) ---------- */
@@ -1231,7 +1277,7 @@ const ACT={
       if(was.day&&dayView&&dayView.list&&!dayView.list.some(x=>x.id===id))dayView.list.push(was.day);if(was.hist&&hist.list&&!hist.list.some(x=>x.id===id))hist.list.push(was.hist);
       if(dlg.open&&document.getElementById('v-day'))inTodayDlg(document.getElementById('v-day').value||today);else softRender()};
     withUndo(`Removed ${v.member?v.member.name:visitWho(v)||'the visit'}`,back,()=>{
-      const b=writeBatch(db);b.delete(doc(db,...BASE,'visits',id));b.commit().then(()=>hiddenVisits.delete(id),e=>{console.error(e);back();toast('Couldn’t remove. Try again.')})})},
+      const b=writeBatch(db);b.delete(doc(db,...BASE,'visits',id));b.commit().then(()=>{forgetSeen(id);hiddenVisits.delete(id)},e=>{console.error(e);back();toast('Couldn’t remove. Try again.')})})},
   'qr-new':()=>{if(!confirm('Make a new code? Printed copies of the old code stop working.'))return;const k=QR[qrKind].key,was=state[k];state[k]=randomKey(24);save();
     if(k==='checkinKey')moveStats(was,state[k]);qrDialog();toast('New code made')},
   'hist-load':id=>{const m=memberById(id);if(m&&db){loadHistory(m);render()}},
@@ -1283,17 +1329,21 @@ const ACT={
     state.visitGoal=cleanGoal({...state.visitGoal,holidays:[...state.visitGoal.holidays,d]});save();render();toast(`Holiday added: ${fmtDate(d)}`)},
   'hol-del':(_,b)=>{const d=b.dataset.d;state.visitGoal=cleanGoal({...state.visitGoal,holidays:state.visitGoal.holidays.filter(x=>x!==d)});save();render();toast('Holiday removed')},
   undo:()=>{clearTimeout(undoT);const j=undoJob;undoJob=null;toastEl?.classList.remove('show');if(j)j.restore()},
-  status:k=>{if(!STATUS_FILTERS.includes(k))return;ui.status=k;render();document.querySelector(`[data-act=status][data-id=${k}]`)?.focus()},
+  status:k=>{if(!filters().includes(k))return;ui.status=k;render();document.querySelector(`[data-act=status][data-id=${k}]`)?.focus()},
   'search-clear':()=>{ui.search='';render();document.getElementById('s-search')?.focus()},
-  'remind-all':()=>{const L=collectLists();queue={ids:[...L.today,...L.soon,...L.expired].filter(m=>waNumber(m.phone)).map(m=>m.id),i:0,opened:0,skipped:0,sent:false};if(queue.ids.length)showQueue()},
+  'remind-all':()=>{queue={ids:toRemind().map(m=>m.id),i:0,opened:0,skipped:0,sent:false};if(queue.ids.length)showQueue()},
+  'seen-load':()=>{loadSeen();render()},
+  'absent-all':()=>{queue={kind:'absent',ids:awayList(state.members,'absent').filter(m=>waNumber(m.phone)).map(m=>m.id),i:0,opened:0,skipped:0,sent:false};if(queue.ids.length)showQueue()},
+  'absent-msg':id=>{const m=memberById(id);if(absence(m)==='absent')window.open(waLink(m,fillAbsent(m,daysAway(m))),'_blank')},
   'q-open':()=>{if(!queue)return;
     if(queue.kind==='mkt'){const e=state.enquiries.find(x=>x.id===queue.ids[queue.i]);if(!e)return;window.open(waLink(e,fillMkt(e)),'_blank')}
-    else{const m=memberById(queue.ids[queue.i]);window.open(waLink(m,fillMsg(m)),'_blank')}
+    else{const m=memberById(queue.ids[queue.i]);window.open(waLink(m,queue.kind==='absent'?fillAbsent(m,daysAway(m)):fillMsg(m)),'_blank')}
     queue.opened++;queue.sent=true;showQueue()},
   'q-sent':()=>{if(!queue)return;const e=state.enquiries.find(x=>x.id===queue.ids[queue.i]);if(e){e.lastMessaged=today;save()}queue.i++;queue.sent=false;showQueue()},
   'q-next':()=>{if(!queue)return;if(!queue.sent)queue.skipped++;queue.i++;queue.sent=false;showQueue()},
   'reset-msg':()=>{state.waTemplate=DEFAULT_MSG;save();render();toast('Message reset')},
   'reset-mkt':()=>{state.marketingTemplate=DEFAULT_MKT;save();render();toast('Message reset')},
+  'reset-absent':()=>{state.absentTemplate=DEFAULT_ABSENT;save();render();toast('Message reset')},
   'reset-receipt':()=>{state.receiptTemplate=DEFAULT_RECEIPT;save();render();toast('Receipt reset')},
   'csv-pay':async()=>{
     if(!older.all){toast('Getting every payment…');try{await loadOlder()}catch(e){console.error(e);toast('Couldn’t load older payments. Try again when online.');return}}
@@ -1327,6 +1377,8 @@ document.addEventListener('change',e=>{
   const t=e.target;
   if(t.id==='r-month'&&t.value){ui.month=t.value;render()}
   else if(t.id==='ck-screen'){state.visitGoal=cleanGoal({...state.visitGoal,screen:t.value});save();render();toast(`Welcome shows for ${state.visitGoal.screen} seconds`)}
+  else if(t.id==='away-absent'||t.id==='away-gone'){const v=id=>document.getElementById(id).value;
+    state.absence=cleanAbsence({absent:v('away-absent'),gone:v('away-gone')});save();render();toast(`Absent after ${state.absence.absent} days, stopped coming from ${state.absence.gone}`)}
   else if(t.id.startsWith('goal-')){
     const v=id=>document.getElementById(id),prev=state.visitGoal;
     state.visitGoal=cleanGoal({...prev,on:v('goal-on').checked,per:v('goal-per').value,n:v('goal-n').value,grace:v('goal-grace').checked,
@@ -1338,6 +1390,7 @@ document.addEventListener('change',e=>{
   else if(t.id==='set-msg'){state.waTemplate=t.value.trim().slice(0,1000)||DEFAULT_MSG;save();toast('Message saved')}
   else if(t.id==='set-receipt'){state.receiptTemplate=t.value.trim().slice(0,1000)||DEFAULT_RECEIPT;save();toast('Receipt message saved')}
   else if(t.id==='set-mkt'){state.marketingTemplate=t.value.trim().slice(0,1000)||DEFAULT_MKT;save();toast('Message saved')}
+  else if(t.id==='set-absent'){state.absentTemplate=t.value.trim().slice(0,1000)||DEFAULT_ABSENT;save();toast('Message saved')}
   else if(t.id==='pay-plan'){const pl=planById(t.value);if(pl){document.getElementById('pay-amount').value=pl.price;const j=document.getElementById('pay-join');if(j)j.value=pl.joinFee}paySummary(memberById(dlgMember()))}
   else if(t.id==='import-file'&&t.files[0]){
     const r=new FileReader();
@@ -1356,6 +1409,7 @@ document.addEventListener('input',e=>{
   if(t.id==='s-search'){ui.search=t.value;const el=document.getElementById('s-list');if(el)el.innerHTML=memberListHtml()}
   else if(t.id==='set-msg'){const keep=state.waTemplate;state.waTemplate=t.value||DEFAULT_MSG;document.getElementById('msg-preview').textContent=fillMsg(previewMember());state.waTemplate=keep}
   else if(t.id==='set-mkt'){const keep=state.marketingTemplate;state.marketingTemplate=t.value||DEFAULT_MKT;document.getElementById('mkt-preview').textContent=fillMkt({name:'Asha'});document.getElementById('mkt-warn').hidden=t.value.includes('{name}')||!t.value.trim();state.marketingTemplate=keep}
+  else if(t.id==='set-absent'){const keep=state.absentTemplate;state.absentTemplate=t.value||DEFAULT_ABSENT;document.getElementById('absent-preview').textContent=fillAbsent(previewMember(),state.absence.absent+2);state.absentTemplate=keep}
   else if(t.id==='set-receipt'){const s=previewMember(),keep=state.receiptTemplate;state.receiptTemplate=t.value||DEFAULT_RECEIPT;document.getElementById('receipt-preview').textContent=fillReceipt(s,{amount:planOf(s).price,date:today,mode:'UPI',coverEnd:s.paidUntil,planId:planOf(s).id});state.receiptTemplate=keep}
   else if(['pay-amount','pay-join','pay-date'].includes(t.id))paySummary(memberById(dlgMember()));
 });
@@ -1373,13 +1427,14 @@ function refreshDay(){
   const wasMonth=ui.month===thisMonth;
   today=t;thisMonth=t.slice(0,7);
   if(relistenVisits)relistenVisits();
+  loadSeen();
   if(wasMonth)ui.month=thisMonth;
   if(phase==='ready')softRender();
 }
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')refreshDay()});
 window.addEventListener('focus',refreshDay);
 setInterval(refreshDay,60000);
-window.addEventListener('online',()=>{if(retryT)scheduleResync(true);if(phase!=='ready')render();else if(tab==='settings')softRender()});
+window.addEventListener('online',()=>{if(phase==='ready')loadSeen();if(retryT)scheduleResync(true);if(phase!=='ready')render();else if(tab==='settings')softRender()});
 window.addEventListener('offline',()=>{if(phase!=='ready')render();else if(tab==='settings')softRender()});
 (async()=>{
   applyTheme();
