@@ -34,8 +34,14 @@ Billing is rolling, not by calendar month. Each member has a `paidUntil` date (t
   `.github/workflows/notify.yml`. GitHub runs the schedule from `main` only, so daily sending is for PROD. It can be late,
   and GitHub pauses it after 60 days without a commit (Actions, Morning notification, Enable). On TEST, re-run its last run.
   Push tokens are in `studios/kratos/devices`, readable by the owner only.
-- The To collect screen lists members expiring in 3 days, expiring today, and expired (with days
+- The Home screen shows join requests, who is in today, and To collect: members expiring in 3 days, expiring today, and expired (with days
   overdue). "Send reminders" opens one WhatsApp chat at a time with the message filled in.
+- **Absent** and **Stopped coming** (Members filters, shown once the attendance code exists) count days since the last
+  check-in: more than 5, and 20 or more. Both numbers are in Settings, Absent members. Checking in takes a member off either
+  list. Members who never checked in are in neither. Absent members can be sent a WhatsApp message, one chat at a time;
+  people who stopped coming are left out of "Send reminders". Each phone keeps the last days every member came
+  (`kratos-seen` in localStorage), so it reads the past 60 days of check-ins once, then only the new days, once a day.
+  A new phone doesn't know about anyone last seen more than 60 days ago.
 - The Members screen has status chips: All, Expired, Expires today, Expires soon, Active and Not paid
   yet, each with a count. Expired lists the most recently expired first; the others list whoever runs
   out soonest first.
@@ -45,7 +51,7 @@ Billing is rolling, not by calendar month. Each member has a `paidUntil` date (t
 The round QR button in the middle of the bottom bar (or Settings → Join QR code) shows a QR code, its
 link (Copy) and a Print button. A new member scans it at the desk and opens `join.html?k=<joinKey>`, a
 public page with no sign-in, where they send their name, mobile number and the plan they want (or
-"Not sure yet, just asking"). The request appears at the top of To collect (with a nav badge).
+"Not sure yet, just asking"). The request appears at the top of Home (with a nav badge).
 **Approve** adds them as a member on the plan they picked, with no payment yet, and opens Take payment;
 **Enquiry** moves them to the Enquiries page; **Delete** removes the request. A request whose phone
 matches a current member shows "Same phone as …".
@@ -53,9 +59,9 @@ matches a current member shows "Same phone as …".
 The join page reads plan names and prices from `studios/kratos/public/plans`, the only public document.
 The app rewrites it whenever plans change. If it can't load, the page still works with "Not sure yet".
 
-## Check-in QR code (members mark themselves in)
+## Attendance QR code (members check themselves in and out)
 
-Settings → **Check-in QR code** shows a second QR code, with its own link, Copy, Print and **Make a new code**.
+Settings → **Attendance QR code** shows a second QR code, with its own link, Copy, Print and **Make a new code**.
 Put it at the door. A member scans it, types their **member ID** (the phone remembers it) and taps
 **I'm here**. That saves one visit for that member for the day: `studios/kratos/visits/<day>_<member ID>`,
 `{no, at, how, key}`. The page says **Hearty welcome <first name>**. **Check out** under the form opens the
@@ -84,7 +90,7 @@ code says to scan the code at the door: the app publishes a SHA-256 hash of the 
 so the page can tell without seeing the key. Visits saved before member IDs (`<day>_<10 digits>`, `{phone}`)
 still show against the right member.
 
-To collect shows **In today: N**, which opens today's list with the time, member ID and name (or "Not a member"),
+Home shows **In today: N**, which opens today's list with the time, member ID and name (or "Not a member"),
 when they left and how long they stayed, the plan status, and **Remove** for a check-in made by mistake. Each
 member page shows the member ID, lists their visits from the last 30 days and has a **Check in** button for the
 desk, which works without a phone number. Visits and the check-in key are not in backup files.
