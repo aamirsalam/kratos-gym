@@ -1,7 +1,7 @@
 // Run: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover, monthsOf, termLabel, nextDue, STATUS_FILTERS, filterByStatus, statusCounts, waNumber, fmtPhone, randomKey, publicPlans, marketingQueue } from '../public/billing.js';
+import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover, monthsOf, planDays, termLabel, nextDue, STATUS_FILTERS, filterByStatus, statusCounts, waNumber, fmtPhone, randomKey, publicPlans, marketingQueue } from '../public/billing.js';
 
 const MONTHLY = SEED_PLANS.find(p => p.id === 'monthly');
 const QUARTERLY = SEED_PLANS.find(p => p.id === 'quarterly');
@@ -34,6 +34,12 @@ test('monthsOf: 30-day steps and full years are months, anything else stays days
   assert.deepEqual([30, 60, 90, 180, 330, 360, 365, 730].map(monthsOf), [1, 2, 3, 6, 11, 12, 12, 24]);
   assert.deepEqual([1, 7, 15, 45, 100].map(monthsOf), [0, 0, 0, 0, 0]);
   assert.deepEqual([30, 90, 365, 15, 1].map(termLabel), ['1 month', '3 months', '12 months', '15 days', '1 day']);
+});
+
+test('planDays stores 1 to 60 months so that monthsOf reads the same number back', () => {
+  assert.deepEqual([1, 3, 6, 12, 24].map(planDays), [30, 90, 180, 365, 730]);
+  for (let n = 1; n <= 60; n++) assert.equal(monthsOf(planDays(n)), n);
+  assert.equal(monthsOf(10), 0);   // a 10-day plan stays in days
 });
 
 test('nextDue keeps the day of the month, and a 31st comes back after a short month', () => {

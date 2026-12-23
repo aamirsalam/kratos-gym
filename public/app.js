@@ -2,7 +2,7 @@ import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
 import {PROFILE,cleanProfile,normPhone,pickScan,TERMS_VERSION} from './fields.js';
 import {dayOf,atMs,todayVisits,memberVisits,keyHash,greetId,firstName,memberNoOf,assignNumbers,visitIdNo} from './visits.js';
-import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,termLabel,nextDue,monthsOf,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
+import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,termLabel,nextDue,monthsOf,planDays,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,getDoc,getDocs,writeBatch,query,where,orderBy,limit,serverTimestamp,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
@@ -992,16 +992,20 @@ function memberForm(m,prefill={},scanned=new Set(),note=''){
 
 function planForm(p){
   const isNew=!p; p=p||{name:'',price:'',days:30,joinFee:0};
+  const mon=monthsOf(p.days);
   const used=!isNew&&state.members.some(m=>m.planId===p.id);
   openDlg(`<h2>${isNew?'New plan':'Edit plan'}</h2>
     <label class="field"><span>Plan name</span><input name="name" required maxlength="50" value="${esc(p.name)}" placeholder="e.g. Half-yearly" autocomplete="off"></label>
     <div class="bar" style="margin:0"><label class="field grow"><span>Price (₹)</span><input name="price" type="number" min="0" step="50" inputmode="numeric" required value="${esc(p.price)}"></label>
-    <label class="field grow"><span>Days covered</span><input name="days" type="number" min="1" max="3650" inputmode="numeric" required value="${esc(p.days)}"></label></div>
-    <p class="hint" style="margin:-6px 0 0">30 days counts as 1 month, 90 as 3 and 365 as 12, so the payment date stays the same.</p>
-    <label class="field"><span>Joining fee (₹), charged on the first payment</span><input name="joinFee" type="number" min="0" step="50" inputmode="numeric" value="${esc(p.joinFee)}"></label>
+    <label class="field grow"><span>Joining fee (₹)</span><input name="joinFee" type="number" min="0" step="50" inputmode="numeric" value="${esc(p.joinFee)}"></label></div>
+    <div class="bar" style="margin:0"><label class="field grow"><span>Length</span><input name="len" type="number" min="1" inputmode="numeric" required value="${mon||esc(p.days)}"></label>
+    <label class="field grow"><span>Months or days</span><select name="unit"><option value="m"${mon?' selected':''}>Months</option><option value="d"${mon?'':' selected'}>Days</option></select></label></div>
     <div class="dlg-actions">${isNew||used||state.plans.length<2?'':`<span class="left"><button type="button" class="btn danger sm" data-act="plan-delete" data-id="${esc(p.id)}">Delete</button></span>`}${cancelBtns(isNew?'Add plan':'Save')}</div>`,
-  fd=>{const d={name:fd.get('name').trim(),price:Math.max(0,Number(fd.get('price'))||0),days:Math.round(Number(fd.get('days'))),joinFee:Math.max(0,Number(fd.get('joinFee'))||0)};
-    if(!d.name||!(d.days>=1&&d.days<=3650))return false;
+  fd=>{const d={name:fd.get('name').trim(),price:Math.max(0,Number(fd.get('price'))||0),days:0,joinFee:Math.max(0,Number(fd.get('joinFee'))||0)};
+    const n=Math.round(Number(fd.get('len'))),max=fd.get('unit')==='m'?60:3650;
+    if(!d.name)return false;
+    if(!(n>=1&&n<=max))return fieldErr('len',max===60?'Up to 60 months.':'Up to 3650 days.');
+    d.days=max===60?planDays(n):n;
     if(isNew)state.plans=[...state.plans,{id:uid(),...d}];
     else state.plans=state.plans.map(x=>x.id===p.id?{...x,...d}:x);
     toast('Plan saved')});

@@ -322,7 +322,19 @@ async def billing(b):
     check('Edit records the last payment', members(await fs(pg))['zzold']['paidUntil'] == '2026-02-15' and len(zp) == 1 and zp[0]['prevPaidUntil'] == '2026-01-10', zp)
     # plan edited in settings -> new price used in the payment dialog
     await pg.click('nav >> text=Settings'); await pg.click("[data-act=plan-edit][data-id='monthly']")
+    check('a saved 30-day plan opens as 1 month', await pg.input_value('[name=len]') == '1' and await pg.input_value('[name=unit]') == 'm')
     await pg.fill('input[name=price]', '1200'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    plan0 = lambda d: d['studios/kratos']['plans'][0]
+    check('saving it keeps the stored length', plan0(await fs(pg))['days'] == 30)
+    for name, n, unit, days, label in (('Two Months', '2', 'm', 60, '2 months'), ('Ten Days', '10', 'd', 10, '10 days'), ('Two Years', '24', 'm', 730, '24 months')):
+        await pg.click('[data-act=plan-new]'); await pg.fill('[name=name]', name); await pg.fill('[name=price]', '500'); await pg.fill('[name=len]', n); await pg.select_option('[name=unit]', unit)
+        await pg.click('dialog button.primary'); await pg.wait_for_timeout(150)
+        pl = [x for x in (await fs(pg))['studios/kratos']['plans'] if x['name'] == name]; row = pg.locator('[data-act=plan-edit]', has_text=name)
+        ok = len(pl) == 1 and pl[0]['days'] == days and label in await row.inner_text()
+        await row.click(); ok = ok and await pg.input_value('[name=len]') == n and await pg.input_value('[name=unit]') == unit; await pg.keyboard.press('Escape')
+        check(f'new plan of {label} saves, shows and reopens the same', ok, pl)
+    await pg.click('[data-act=plan-new]'); await pg.fill('[name=name]', 'Too Long'); await pg.fill('[name=price]', '500'); await pg.fill('[name=len]', '61'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(100)
+    check('more than 60 months is refused with a message', 'Up to 60 months' in await pg.inner_text('#mf-err')); await pg.keyboard.press('Escape')
     check('plan edit synced to settings', (await fs(pg))['studios/kratos']['plans'][0]['price'] == 1200)
     await pg.click('nav >> text=Members'); await pg.click(f"[data-act=open-member][data-id='{mid}']"); await pg.click('main [data-act=pay]')
     check('payment dialog uses the edited price', await pg.input_value('#pay-amount') == '1200')
