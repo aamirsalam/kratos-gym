@@ -28,7 +28,9 @@ export const isRealDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.te
 
 // Plans store days. 30-day steps and full years mean calendar months (30 = 1 month, 365 = 12), so the
 // payment date stays the same every month. 0 = a plan counted in days, such as 15.
-export const monthsOf = days => days % 365 === 0 ? days / 365 * 12 : days === 360 ? 12 : days % 30 === 0 && days < 360 ? days / 30 : 0;
+export const monthsOf = days => days % 365 === 0 ? days / 365 * 12 : days % 30 === 0 ? days / 30 : 0;
+// The days stored for a plan of n months (1 to 60): the reverse of monthsOf.
+export const planDays = n => n % 12 ? n * 30 : n / 12 * 365;
 export const termLabel = days => { const m = monthsOf(days), n = m || days; return n + (m ? ' month' : ' day') + (n === 1 ? '' : 's'); };
 
 // The same day n months later, or the last day of a shorter month. From a month's last day, `anchor`

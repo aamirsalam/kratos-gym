@@ -322,7 +322,19 @@ async def billing(b):
     check('Edit records the last payment', members(await fs(pg))['zzold']['paidUntil'] == '2026-02-15' and len(zp) == 1 and zp[0]['prevPaidUntil'] == '2026-01-10', zp)
     # plan edited in settings -> new price used in the payment dialog
     await pg.click('nav >> text=Settings'); await pg.click("[data-act=plan-edit][data-id='monthly']")
+    check('a saved 30-day plan opens as 1 month', await pg.input_value('[name=len]') == '1' and await pg.input_value('[name=unit]') == 'm')
     await pg.fill('input[name=price]', '1200'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
+    plan0 = lambda d: d['studios/kratos']['plans'][0]
+    check('saving it keeps the stored length', plan0(await fs(pg))['days'] == 30)
+    for name, n, unit, days, label in (('Two Months', '2', 'm', 60, '2 months'), ('Ten Days', '10', 'd', 10, '10 days'), ('Two Years', '24', 'm', 730, '24 months')):
+        await pg.click('[data-act=plan-new]'); await pg.fill('[name=name]', name); await pg.fill('[name=price]', '500'); await pg.fill('[name=len]', n); await pg.select_option('[name=unit]', unit)
+        await pg.click('dialog button.primary'); await pg.wait_for_timeout(150)
+        pl = [x for x in (await fs(pg))['studios/kratos']['plans'] if x['name'] == name]; row = pg.locator('[data-act=plan-edit]', has_text=name)
+        ok = len(pl) == 1 and pl[0]['days'] == days and label in await row.inner_text()
+        await row.click(); ok = ok and await pg.input_value('[name=len]') == n and await pg.input_value('[name=unit]') == unit; await pg.keyboard.press('Escape')
+        check(f'new plan of {label} saves, shows and reopens the same', ok, pl)
+    await pg.click('[data-act=plan-new]'); await pg.fill('[name=name]', 'Too Long'); await pg.fill('[name=price]', '500'); await pg.fill('[name=len]', '61'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(100)
+    check('more than 60 months is refused with a message', 'Up to 60 months' in await pg.inner_text('#mf-err')); await pg.keyboard.press('Escape')
     check('plan edit synced to settings', (await fs(pg))['studios/kratos']['plans'][0]['price'] == 1200)
     await pg.click('nav >> text=Members'); await pg.click(f"[data-act=open-member][data-id='{mid}']"); await pg.click('main [data-act=pay]')
     check('payment dialog uses the edited price', await pg.input_value('#pay-amount') == '1200')
@@ -1363,8 +1375,11 @@ async def scan(b):
     check('camera picture and buttons fit the screen', v[0] > 100 and v[1] <= v[2] + 1 and v[3] <= v[4] + 1, v)
     await pg.click('.cam-view >> text=Cancel'); await pg.wait_for_timeout(100)
     check('Cancel turns the camera off', not await pg.evaluate(live) and await pg.locator('.cam-view').count() == 0 and await pg.evaluate("document.getElementById('dlg').open"))
-    await pg.click('[data-act=scan]'); await pg.click('text=Take photo')
-    await pg.wait_for_selector('.scan-view:not(.cam-view)'); off = not await pg.evaluate(live)
+    await pg.click('[data-act=scan]')
+    # the camera's state at the very moment the scan screen is added
+    await pg.evaluate("window.__off=null;new MutationObserver(m=>m.forEach(r=>r.addedNodes.forEach(n=>{if(n.classList&&n.classList.contains('scan-view')&&!n.classList.contains('cam-view'))window.__off=!(%s)}))).observe(document.body,{childList:true});0" % live)
+    await pg.click('text=Take photo')
+    await pg.wait_for_selector('.scan-view:not(.cam-view)'); off = await pg.evaluate('window.__off')
     await pg.wait_for_selector('.scan-view', state='detached')
     check('Take photo turns the camera off and fills the form', off and await pg.input_value('[name=name]') == 'Test Person')
     pk = pg.locator('dialog [data-act=scan-pick]', has_text='Choose from gallery')
