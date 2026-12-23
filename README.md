@@ -17,12 +17,23 @@ Firebase project (PROD next), follow `docs/SETUP.md`.
 
 Billing is rolling, not by calendar month. Each member has a `paidUntil` date (the last covered day).
 
-- Taking a payment: `coverStart = max(paidUntil + 1 day, payment date)` and
-  `paidUntil = coverStart + plan days - 1`. Early renewals continue; late ones restart on the payment date.
+- Taking a payment moves `paidUntil`, the next payment date.
+  A plan's length is set in months or days. Months are stored as days (30, 90, 180, 365) and read back as 1, 3, 6 and 12
+  months, so older plans follow the same rule and the payment date stays the same: join and pay on
+  28 Jan, due 28 Feb. A 31st falls on the last day of a shorter month. Paying early or late keeps the date; after a full
+  month away it restarts from the payment. A first payment counts from the joining date if that is less than a month back.
+  Plans of other lengths, such as 15 days, count days and restart when paid late.
+- Add member has **Last paid on** for someone who paid before they were added: it records that payment on its own date,
+  counts the plan from that day and adds no joining fee.
 - The joining fee (Monthly plan: ₹1,000) is charged on a member's first payment only, as its own record.
 - Status: **Active**, **Expires soon** (1 to 3 days left), **Expires today**, **Expired**, **Not paid yet** (never paid).
-- Plans are edited in Settings. Seeded with Monthly (₹1,000, 30 days, joining fee ₹1,000) and
-  Quarterly (₹3,000, 90 days, no joining fee).
+- Plans are edited in Settings. Seeded with Monthly (₹1,000, 1 month, joining fee ₹1,000) and
+  Quarterly (₹3,000, 3 months, no joining fee).
+- **Members** has three filters: All, To pay (expired, ending within 3 days or never paid, most urgent first) and Active.
+- **Morning notification** (Settings, per phone): one summary with counts only. `tools/notify.mjs` sends it, run by
+  `.github/workflows/notify.yml`. GitHub runs the schedule from `main` only, so daily sending is for PROD. It can be late,
+  and GitHub pauses it after 60 days without a commit (Actions, Morning notification, Enable). On TEST, re-run its last run.
+  Push tokens are in `studios/kratos/devices`, readable by the owner only.
 - The To collect screen lists members expiring in 3 days, expiring today, and expired (with days
   overdue). "Send reminders" opens one WhatsApp chat at a time with the message filled in.
 - The Members screen has status chips: All, Expired, Expires today, Expires soon, Active and Not paid
@@ -50,6 +61,11 @@ Put it at the door. A member scans it, types their **member ID** (the phone reme
 `{no, at, how, key}`. The page says **Hearty welcome <first name>**. **Check out** under the form opens the
 check-out form: the member types their ID again and the visit gets the time they left (`out`), once.
 A success screen goes back to the form after 30 seconds (8 on a desk phone), so an old screen can't pass as today's.
+
+**After the first time, the scan is enough.** The phone checks the member in as soon as the page opens, and a
+second scan the same day shows a **Check out** button. **Not you?** forgets the ID. Once used, the door code is
+removed from the address bar, so a reload or a restored tab asks for a new scan. The desk phone always asks for
+the ID.
 
 **Member IDs.** Every member has a fixed number from 1, separate from the Admission no. The first time the app
 loads, members are numbered by joining date, and members who joined the same day A–Z; each new member gets the

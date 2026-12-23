@@ -2,7 +2,7 @@ import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
 import {PROFILE,cleanProfile,normPhone,pickScan,TERMS_VERSION} from './fields.js';
 import {dayOf,atMs,todayVisits,memberVisits,keyHash,greetId,firstName,memberNoOf,assignNumbers,visitIdNo} from './visits.js';
-import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
+import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,termLabel,nextDue,monthsOf,planDays,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import {getAuth,onAuthStateChanged,GoogleAuthProvider,signInWithPopup,signInWithRedirect,getRedirectResult,signOut} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
 import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,doc,collection,onSnapshot,getDoc,getDocs,writeBatch,query,where,orderBy,limit,serverTimestamp,terminate,clearIndexedDbPersistence,waitForPendingWrites} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
@@ -144,6 +144,7 @@ function flushRender(){clearTimeout(flushT);if(pendingRender&&!dlg.open&&!typing
 // After the box loses focus, wait for the tap that moved it (so the button under the finger isn't swapped out), then catch up.
 document.getElementById('main').addEventListener('focusout',()=>{if(pendingRender){clearTimeout(flushT);flushT=setTimeout(flushRender,400)}});
 addEventListener('click',()=>{if(pendingRender)setTimeout(flushRender,0)});
+let pushChecked=false;
 function onData(name,snap,sig,apply){
   if(!snap.metadata.fromCache){server[name]=true;retryN=0}
   let changed=!loaded[name];loaded[name]=true;
@@ -153,7 +154,7 @@ function onData(name,snap,sig,apply){
   if(phase==='loading'&&SOURCES.every(n=>loaded[n])&&(serverSynced||state.members.length)){phase='ready';changed=true}
   if(changed&&phase==='ready'&&serverSynced&&(rechain()||assignNumbers(state.members).length||synced.pub!==stable({plans:publicPlans(state.plans)})))save();
   if(changed&&phase==='ready')softRender();
-  if(changed&&phase==='ready'&&serverSynced)syncGreet();
+  if(changed&&phase==='ready'&&serverSynced){syncGreet();if(!pushChecked){pushChecked=true;pushRefresh()}}
 }
 // Two devices that took a payment for the same member offline both extended from the same paidUntil.
 // Once the server copy is complete, move the overlapping cover periods so both payments count.
@@ -161,7 +162,7 @@ function rechain(){
   let any=false;const by=new Map();
   state.payments.forEach(p=>{if(p.kind==='plan')(by.get(p.memberId)||by.set(p.memberId,[]).get(p.memberId)).push(p)});
   state.members.forEach(m=>{
-    const mine=by.get(m.id)||[],r=chainCover(mine,m.id);
+    const mine=by.get(m.id)||[],r=chainCover(mine,m.id,id=>(planById(id)||{}).days);
     r.changed.forEach(f=>{Object.assign(mine.find(p=>p.id===f.id),f);any=true});
     if(r.paidUntil&&r.paidUntil>(m.paidUntil||'')){m.paidUntil=r.paidUntil;any=true}
   });
@@ -279,6 +280,8 @@ async function doSignOut(){
     try{await Promise.race([waitForPendingWrites(db),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),8000))])}
     catch(e){if(!confirm("Some recent changes haven't reached the cloud yet. Sign out anyway? Those changes will be lost."))return}
   }
+  // a signed-out phone gets no more notifications
+  try{await Promise.race([pushDrop(),new Promise(r=>setTimeout(r,4000))])}catch(e){console.error(e)}
   stopSync();
   try{await terminate(db);await clearIndexedDbPersistence(db)}catch(e){}
   try{await signOut(auth)}catch(e){}
@@ -300,6 +303,13 @@ const olderOf=id=>older.all?older.all.filter(p=>p.memberId===id):older.mine.get(
 const paysOf=id=>[...state.payments.filter(p=>p.memberId===id),...olderOf(id)];
 const allPays=()=>older.all?[...state.payments,...older.all]:state.payments;
 const hasPlanPayment=id=>paysOf(id).some(p=>p.kind==='plan');
+// A payment dated before PAY_CUT is written on its own and kept with the older ones: the live list would drop it.
+function addPayment(p){
+  if(p.date>=PAY_CUT){state.payments.push(p);return}
+  const {id,...d}=clean(p),b=writeBatch(db);b.set(doc(db,...BASE,'payments',id),d);
+  b.commit().catch(e=>{console.error(e);toast('Could not save the payment. Try again when online.')});
+  if(older.all)older.all.push(p);else older.mine.set(p.memberId,[...olderOf(p.memberId),p]);
+}
 async function loadOlderFor(id){
   if(olderKnown(id)||!db)return;
   const s=await getDocs(query(collection(db,...BASE,'payments'),where('memberId','==',id)));
@@ -319,6 +329,8 @@ function withOlder(id,f){
 }
 const PILL_CLASS={new:'none',active:'ok',soon:'up',today:'up',expired:'due'};
 const statusChip=m=>{const s=statusOf(m.paidUntil,today);return `<span class="chip ${PILL_CLASS[s]}">${STATUS_LABEL[s]}</span>`};
+// Nothing to collect yet: more than 3 days left on the membership.
+const paidUp=m=>statusOf(m.paidUntil,today)==='active';
 function statusText(m){
   const k=statusOf(m.paidUntil,today);
   if(k==='new')return 'No payment yet';
@@ -341,6 +353,7 @@ const fillReceipt=(m,p)=>fill(state.receiptTemplate||DEFAULT_RECEIPT,{name:m.nam
 const fillMkt=e=>fill(state.marketingTemplate||DEFAULT_MKT,{name:e.name});
 const waLink=(m,text)=>'https://wa.me/'+waNumber(m.phone)+'?text='+encodeURIComponent(text);
 const sendReceipt=(m,p)=>{if(waNumber(m.phone))window.open(waLink(m,fillReceipt(m,p)),'_blank')};
+const welcomeMsg=m=>`Hi ${m.name}, welcome to Kratos Gym! Your member ID is ${m.memberNo}. Use it to check in when you come to train.`;
 const sampleMember=()=>state.members.find(m=>m.active&&m.paidUntil)||{name:'Arjun',memberNo:12,planId:state.plans[0].id,paidUntil:addDays(today,3)};
 // The three to-collect lists (active members only), most urgent first inside each list
 function collectLists(){
@@ -467,15 +480,29 @@ function inTodayRow(){
 const stayed=ms=>{const m=Math.max(0,Math.round(ms/6e4)),h=Math.floor(m/60);return h?`${h} h ${m%60} min`:`${m} min`};
 const leftText=v=>v.out?`Left ${timeOf(v.out)}, stayed ${stayed(v.out-v.at)}`:'';
 const visitWho=v=>v.member?`#${v.member.memberNo} ${v.member.name}`:v.no?`#${v.no}`:'';
+// One line for the person, one for the visit. The status shows only when there is something to collect.
+function visitRow(v){
+  const m=v.member,who=m?m.name:v.no?`#${v.no}, not a member`:'Not a member';
+  return `<li><span class="grow"><b>${esc(who)}</b><small>${m?`#${m.memberNo}, `:!v.no&&v.phone?esc(fmtPhone(v.phone))+', ':''}<time>${timeOf(v.at)}</time>${v.how==='desk'?', at the desk':''}</small>${v.out?`<small>${leftText(v)}</small>`:''}${m&&m.active&&!paidUp(m)?statusChip(m):''}</span>
+    <button type="button" class="dlg-x vdel" data-act="visit-del" data-id="${esc(v.id)}" aria-label="Remove ${esc(who)}, ${timeOf(v.at)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></button></li>`;
+}
+function showDay(d){
+  if(!isRealDate(d)||d>today)return;
+  if(d<histFrom()){toast(`Check-ins go back ${HIST} days`);return}
+  if(d===today)inTodayDlg();else if(dayView&&dayView.d===d&&!dayView.err)inTodayDlg(d);else{dayView={d,list:null,err:false};inTodayDlg(d);dayVisits(d)}
+}
 function inTodayDlg(d=today){
   const live=d===today, dv=!live&&dayView&&dayView.d===d?dayView:null;
   const list=live?todayVisits(visits,state.members,today):dv&&dv.list?todayVisits(dv.list,state.members,d):null, inNow=live?list.filter(v=>!v.out).length:0;
   const body=!live&&dv&&dv.err?'<p class="hint">Couldn’t load that day. Check the connection and pick it again.</p>'
     :!list?'<p class="hint">Loading…</p>'
-    :list.length?`<p class="hint">${plural(list.length,'person','people')}${live?`, ${inNow} in now`:''}</p><ul class="vlist">${list.map(v=>`<li><time class="vt">${timeOf(v.at)}</time><span class="grow"><b>${v.member?esc(visitWho(v)):v.no?`${esc(visitWho(v))}, not a member`:'Not a member'}</b>${!v.member&&v.phone?`<small>${esc(fmtPhone(v.phone))}</small>`:''}${v.out?`<small>${leftText(v)}</small>`:''}${v.how==='desk'?'<small>At the desk</small>':''}<span class="vact">${v.member&&v.member.active?statusChip(v.member):''}<button class="btn sm ghost" data-act="visit-del" data-id="${esc(v.id)}">Remove</button></span></span></li>`).join('')}</ul>`
+    :list.length?`<p class="hint vsum">${plural(list.length,'person','people')}${live?`, ${inNow} in now`:''}</p><ul class="vlist">${list.map(visitRow).join('')}</ul>`
     :`<p class="hint">${live?'No one yet today.':'No check-ins that day.'}</p>`;
+  const had=dlg.open&&document.activeElement?.dataset.act==='v-step'?document.activeElement.dataset.id:'';   // the arrow in use keeps the focus when the day loads
+  const step=(n,label,path,off)=>`<button type="button" class="dlg-x" data-act="v-step" data-id="${n}" aria-label="${label}"${off?' disabled':n<0?' autofocus':''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></button>`;
   openDlg(`<h2>${live?'In today':'Check-ins, '+esc(fmtDay(d))}</h2>
-    <label class="field vday"><span>Day</span><input type="date" id="v-day" value="${d}" min="${histFrom()}" max="${today}"></label><p class="hint" style="margin-top:-6px">Any day in the last ${HIST} days.</p><label hidden></label>${body}`,()=>false,true);
+    <div class="vday">${step(-1,'Day before','M15 5l-7 7 7 7',d<=histFrom())}<input type="date" id="v-day" aria-label="Day" value="${d}" min="${histFrom()}" max="${today}">${step(1,'Day after','M9 5l7 7-7 7',live)}</div>${body}`,()=>false,true);
+  if(had)(dlg.querySelector(`[data-act=v-step][data-id="${had}"]:not(:disabled)`)||dlg.querySelector('[data-act=v-step]:not(:disabled)'))?.focus();
 }
 // A desk check-in counts toward the member's visit goal, like a scan at the door (the owner writes it, without the key).
 async function deskGoal(no){
@@ -522,8 +549,7 @@ function viewMembers(){
     <button class="btn primary" data-act="member-new">+ Add member</button></div>`;
   const cur=state.members.filter(m=>m.active);
   if(cur.length){
-    const per=state.plans.map(p=>[p.name,cur.filter(m=>planOf(m).id===p.id).length]).filter(x=>x[1]);
-    h+=`<p class="sub" style="margin:2px 2px 10px"><b style="color:var(--ink)">${plural(cur.length,'member')}</b>${per.length>1?', '+per.map(([n,c])=>`${esc(n)} ${c}`).join(', '):''}</p>`;
+    h+=`<p class="sub" style="margin:2px 2px 10px"><b style="color:var(--ink)">${plural(cur.length,'member')}</b></p>`;
     const c=statusCounts(cur,today);
     h+=`<div class="chips" role="group" aria-label="Show members by status">${STATUS_FILTERS.map(k=>`<button type="button" class="fchip" data-act="status" data-id="${k}" aria-pressed="${ui.status===k}">${CHIP_LABEL[k]} <span class="n">${c[k]}</span></button>`).join('')}</div>`;
   }
@@ -563,9 +589,9 @@ function viewMember(){
       <span class="actions">${x.kind==='plan'&&ph?`<button class="btn sm ghost" data-act="receipt" data-id="${esc(x.id)}">Receipt</button>`:''}${canUndo(state.payments,x.id)?`<button class="btn sm ghost" data-act="pay-undo" data-id="${esc(x.id)}">Undo</button>`:''}</span></div>`};
   return `<button class="link back" data-act="tab" data-id="members">Back to members</button>
     <div class="card"><div class="profile"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><div class="grow"><div class="rowline"><h2 class="pname">${esc(m.name)}</h2>${m.memberNo?`<span class="idchip" title="Member ID ${m.memberNo}">ID ${m.memberNo}</span>`:''}${m.active?statusChip(m):'<span class="pill">left</span>'}<button class="btn sm" style="margin-left:auto" data-act="member-edit" data-id="${esc(m.id)}">Edit</button></div>
-      <small>${esc(p.name)}, ${rupee(p.price)} for ${p.days} days</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div>${factsHtml(m)}</div>
-    <div class="stats"><div class="stat ${{expired:'due',soon:'up',today:'up',active:'ok',new:''}[statusOf(m.paidUntil,today)]}"><small>Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b><small>${statusText(m)}</small></div></div>
-    <div class="row" style="margin-bottom:16px"><button class="btn primary" data-act="pay" data-id="${esc(m.id)}">Take payment</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}</div>
+      <small>${esc(p.name)}, ${rupee(p.price)} for ${termLabel(p.days)}</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div>${factsHtml(m)}</div>
+    <div class="stats"><div class="stat ${{expired:'due',soon:'up',today:'up',active:'ok',new:''}[statusOf(m.paidUntil,today)]}"><small>${paidUp(m)?'<span class="okt" aria-hidden="true">✓ </span>':''}Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b><small>${statusText(m)}</small></div></div>
+    <div class="row" style="margin-bottom:16px"><button class="btn${paidUp(m)?'':' primary'}" data-act="pay" data-id="${esc(m.id)}">${paidUp(m)?'Pay in advance':'Take payment'}</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}</div>
     <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':`<p class="hint">${olderKnown(m.id)||(m.joined||'')>=PAY_CUT?'No payments yet.':'No payments in the last 6 months.'}</p>`}${olderBtn(m)}</div>${visitsCard(m)}`;
 }
 
@@ -593,7 +619,7 @@ function viewReports(){
 /* ---------- Settings ---------- */
 function viewSettings(){
   const s=sampleMember(), lb=state.lastBackup;
-  return `<div class="card"><h2>Plans</h2><div class="list">${state.plans.map(p=>`<button class="item compact" data-act="plan-edit" data-id="${esc(p.id)}"><span class="grow"><b>${esc(p.name)}</b><small>${rupee(p.price)} for ${p.days} days</small><small>${Number(p.joinFee)>0?'Joining fee '+rupee(p.joinFee):'No joining fee'}</small></span><span class="chev" aria-hidden="true">›</span></button>`).join('')}</div>
+  return `<div class="card"><h2>Plans</h2><div class="list">${state.plans.map(p=>`<button class="item compact" data-act="plan-edit" data-id="${esc(p.id)}"><span class="grow"><b>${esc(p.name)}</b><small>${rupee(p.price)} for ${termLabel(p.days)}</small><small>${Number(p.joinFee)>0?'Joining fee '+rupee(p.joinFee):'No joining fee'}</small></span><span class="chev" aria-hidden="true">›</span></button>`).join('')}</div>
     <p class="hint" style="margin-top:10px">The joining fee is added to a member's first payment only.</p>
     <button class="btn primary" data-act="plan-new">+ Add plan</button></div>
   <div class="card"><h2>WhatsApp messages</h2>
@@ -615,6 +641,7 @@ function viewSettings(){
   <label class="field" style="margin:0 0 12px"><span>Seconds the welcome stays on a member's phone</span><input type="number" id="ck-screen" inputmode="numeric" min="10" max="60" value="${state.visitGoal.screen}"></label>
   ${goalCard()}
   <button class="item compact reports-row" style="margin-bottom:16px" data-act="tab" data-id="reports"><span class="grow"><b>Reports &amp; income</b><small>Income by month, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
+  ${pushCard()}
   <div class="card"><h2>Backup</h2><p class="hint">Your data is safe in your account and on all your devices. A backup file is an extra copy, so download one now and then.</p>
     <div class="rowline"><button class="btn" data-act="backup">Download backup</button><span class="hint" style="margin:0">Last: ${lb?fmtDate(lb):'never'}</span></div></div>
   <div class="card"><h2>Account</h2><div class="rowline"><span class="grow" style="min-width:0;overflow-wrap:anywhere">${esc(user&&user.email||'')}${IS_PROD?'':` <span class="pill">${esc(ENV.name)}</span>`}</span><button class="btn sm" data-act="signout">Sign out</button></div>
@@ -624,6 +651,40 @@ function viewSettings(){
       <div class="row"><label class="btn sm">Restore from backup<input type="file" id="import-file" accept=".json,application/json" hidden></label>${state.members.length||IS_PROD?'':'<button class="btn sm" data-act="demo">Load sample data</button>'}<button class="btn sm danger" data-act="wipe">Erase all data</button></div>
       <p class="hint" style="margin-top:8px">Restoring a backup replaces everything on all devices.</p></details></div>`;
 }
+
+/* ---------- morning notification: one summary a day, on the phones that turn it on (tools/notify.mjs sends it) ---------- */
+const PUSH='kratos-push';                                    // {id, day}: this phone's doc in devices, and when its token was last checked
+const pushSaved=()=>{try{return JSON.parse(localStorage.getItem(PUSH))}catch(e){return null}};
+const pushOk=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+let pushBusy=false;
+function pushCard(){
+  const on=pushSaved()&&pushOk()&&Notification.permission==='granted';
+  const why=!pushOk()?(/iPhone|iPad/.test(navigator.userAgent)?'On iPhone, add this app to your home screen first: Share, then Add to Home Screen.':'This browser can’t show notifications.')
+    :Notification.permission==='denied'?'Notifications are blocked. Allow them for this app in your phone’s settings.':'';
+  return `<div class="card" id="push-card"><h2>Morning notification</h2><p class="hint">Who expires today or soon, who expired yesterday, and join requests. Sent each morning to this phone.</p>
+    ${why?`<p class="hint" style="margin:0"><b>${why}</b></p>`:`<button class="btn" data-act="${on?'push-off':'push-on'}"${pushBusy?' disabled':''}>${pushBusy?'One moment…':on?'Turn off':'Turn on'}</button>`}</div>`;
+}
+const deviceRef=id=>doc(db,...BASE,'devices',id);
+// Store this phone's token, and drop the one it replaces.
+async function pushStore(){
+  const t=await (await import('./push.js')).token(fbApp),id=await keyHash(t),was=pushSaved();
+  const b=writeBatch(db);b.set(deviceRef(id),{t});if(was&&was.id!==id)b.delete(deviceRef(was.id));await b.commit();
+  localStorage.setItem(PUSH,JSON.stringify({id,day:today}));
+}
+async function pushDrop(){
+  const was=pushSaved();if(!was)return;
+  const b=writeBatch(db);b.delete(deviceRef(was.id));await b.commit();localStorage.removeItem(PUSH);
+  await (await import('./push.js')).forget(fbApp).catch(e=>console.error(e));
+}
+async function pushDo(f,ok){
+  if(pushBusy)return;if(!navigator.onLine){toast('Connect to the internet first.');return}
+  pushBusy=true;render();
+  try{await f();toast(ok)}catch(e){console.error(e);toast('Couldn’t change notifications. Try again.')}
+  pushBusy=false;render();
+}
+// Tokens can change, so check once a day while the app is open.
+function pushRefresh(){const p=pushSaved();if(p&&p.day!==today&&pushOk()&&Notification.permission==='granted'&&navigator.onLine)pushStore().catch(e=>console.error(e))}
+if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data&&e.data.open==='collect'&&!dlg.open)ACT.tab('collect')});
 
 function goalCard(){
   const g=state.visitGoal,off=g.on?'':' disabled',hol=g.holidays.filter(d=>d>=today);
@@ -749,7 +810,7 @@ function openDlg(html,onSubmit,pop){
   dlg.innerHTML=`<form>${html}</form>`;dlgSubmit=onSubmit;
   if(dlg.open)return;
   dlg.classList.toggle('pop',!!pop);dlg.style.transformOrigin='';dlg.showModal();
-  if(document.activeElement?.classList.contains('dlg-x'))dlg.querySelector('input,select,textarea,button:not(.dlg-x)')?.focus();
+  if(document.activeElement?.matches('.dlg-x:not([autofocus])'))dlg.querySelector('input,select,textarea,button:not(.dlg-x)')?.focus();
   if(pop&&opener&&opener.isConnected&&!dlg.contains(opener)){
     dlg.style.animation='none';const r=dlg.getBoundingClientRect(),b=opener.getBoundingClientRect();dlg.style.animation='';
     dlg.style.transformOrigin=`${b.left+b.width/2-r.left}px ${b.top+b.height/2-r.top}px`;
@@ -761,9 +822,10 @@ let downOnBackdrop=false;
 dlg.addEventListener('pointerdown',e=>{downOnBackdrop=e.target===dlg});
 dlg.addEventListener('click',e=>{if(e.target===dlg&&downOnBackdrop&&dlg.classList.contains('pop'))dlg.close()});
 dlg.addEventListener('close',()=>{if(scanCtl)scanCtl.abort();queue=null;if(pendingRender){pendingRender=false;render()}});
-dlg.addEventListener('submit',e=>{e.preventDefault();if(dlgSubmit&&dlgSubmit(new FormData(e.target))!==false){dlg.close();save();render()}});
+// a submit handler may return false (stay open) or a function to run after the save
+dlg.addEventListener('submit',e=>{let then;e.preventDefault();if(dlgSubmit&&(then=dlgSubmit(new FormData(e.target)))!==false){dlg.close();save();render();if(typeof then==='function')then()}});
 const cancelBtns=label=>`<button type="button" class="btn ghost" data-act="dlg-close">Cancel</button><button class="btn primary">${label}</button>`;
-const planOptions=sel=>state.plans.map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)}, ${rupee(p.price)}, ${p.days} days</option>`).join('');
+const planOptions=sel=>state.plans.map(p=>`<option value="${esc(p.id)}"${p.id===sel?' selected':''}>${esc(p.name)}, ${rupee(p.price)}, ${termLabel(p.days)}</option>`).join('');
 
 const GENDER_LABEL={male:'Male',female:'Female',other:'Other'};
 const TERMS_KEYS=['termsAt','termsVersion','termsHow'];
@@ -818,6 +880,35 @@ const warmScan=()=>scanMod=scanMod||import('./scan.js').then(s=>{s.warm(fbApp,EN
 let pick=null;
 function startScan(camera){
   scanCam=camera;primeBeep();warmScan().catch(()=>{});
+  if(camera&&navigator.mediaDevices?.getUserMedia)openCamera();else pickPhoto(camera);
+}
+// Android camera apps often ignore capture="environment" and open the selfie camera, so the app shows its own
+// camera on the back lens. If it can't open, the phone's camera app is one tap away.
+function openCamera(){
+  const view=document.createElement('dialog');view.className='scan-view cam-view';view.setAttribute('aria-label','Photo of the paper form');
+  view.innerHTML=`<div class="scan-stage"><video autoplay playsinline muted></video></div>
+    <div class="scan-foot"><b class="scan-title" role="status">Opening the camera…</b><span class="scan-sub"></span>
+      <div class="scan-acts"><button type="button" class="btn">Cancel</button><button type="button" class="btn primary" disabled>Take photo</button></div></div>`;
+  const q=sel=>view.querySelector(sel),video=q('video'),[cancel,shoot]=view.querySelectorAll('button');
+  let stream=null;const stop=()=>stream&&stream.getTracks().forEach(t=>t.stop());
+  const fail=e=>{console.error(e);stop();video.hidden=true;q('.scan-title').textContent='Can’t open the camera';
+    q('.scan-sub').textContent=e.name==='NotAllowedError'?'Allow the camera for this app in your browser settings, or use the phone’s camera.':'Use the phone’s camera instead.';
+    shoot.textContent='Use phone camera';shoot.disabled=false;shoot.onclick=()=>{view.close();pickPhoto(true)};shoot.focus()};
+  view.addEventListener('close',()=>{stop();view.remove()});
+  dlg.addEventListener('close',()=>view.close(),{once:true});
+  cancel.onclick=()=>view.close();
+  shoot.onclick=()=>{
+    const c=document.createElement('canvas');c.width=video.videoWidth;c.height=video.videoHeight;c.getContext('2d').drawImage(video,0,0);shoot.disabled=true;
+    c.toBlob(b=>{if(!view.isConnected)return;if(!b)return fail(new Error('no photo'));stop();view.close();runScan(b)},'image/jpeg',0.92)};
+  document.body.append(view);view.showModal();cancel.focus();
+  navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:2560},height:{ideal:1440}}}).then(async s=>{
+    stream=s;if(!view.isConnected)return stop();
+    s.getVideoTracks()[0].addEventListener('ended',()=>{if(view.isConnected)fail(new Error('camera ended'))});
+    video.srcObject=s;await video.play();
+    q('.scan-title').textContent='Fit the whole form in view';shoot.disabled=false;shoot.focus();
+  }).catch(e=>{if(view.isConnected)fail(e)});
+}
+function pickPhoto(camera){
   if(pick)pick.remove();
   const inp=pick=document.createElement('input');inp.type='file';inp.accept='image/*';inp.hidden=true;if(camera)inp.setAttribute('capture','environment');
   const done=()=>{inp.remove();if(pick===inp)pick=null};
@@ -895,8 +986,10 @@ function memberForm(m,prefill={},scanned=new Set(),note=''){
     ${fl('phone','Phone, for WhatsApp reminders',`<input name="phone" type="tel" inputmode="tel" maxlength="20" value="${val('phone')}" placeholder="98765 43210">`)}
     <label class="field"><span>Plan</span><select name="planId">${planOptions(v.planId)}</select></label>
     ${fl('joined','Joined on',`<input name="joined" type="date" required value="${val('joined')}">`)}
-    ${canSetPaid?`<label class="field"><span>Already paid until (optional)</span><input name="paidUntil" type="date" value="${esc(v.paidUntil||'')}"></label>
-    <p class="hint" style="margin:-6px 0 0">Only if they paid before you used this app.</p>`:''}
+    ${canSetPaid?`<label class="field"><span>Last paid on (optional)</span><input name="lastPaid" type="date" max="${today}" value="${val('lastPaid')}"></label>
+    <div id="lp-more" hidden><div class="bar" style="margin:0"><label class="field grow"><span>Amount paid (₹)</span><input name="lastAmount" type="number" min="0" inputmode="numeric" value="${val('lastAmount')}"></label>
+      <label class="field grow"><span>Mode</span><select name="lastMode">${MODES.map(x=>`<option${x===(v.lastMode||ui.lastMode)?' selected':''}>${x}</option>`).join('')}</select></label></div>
+      <div class="paybox" id="lp-summary" style="margin-top:12px" aria-live="polite"></div></div>`:''}
     <label class="field"><span>Notes (optional)</span><textarea name="notes" rows="2" maxlength="500">${val('notes')}</textarea></label>
     <details class="more"${isNew||scanned.size?' open':''}><summary>Admission details</summary>
       <div class="pair">${tx('admissionNo','Admission no.',20)}${fl('age','Age when joining',`<input name="age" type="number" inputmode="numeric" min="5" max="100" autocomplete="off" value="${val('age')}">`)}</div>
@@ -915,14 +1008,34 @@ function memberForm(m,prefill={},scanned=new Set(),note=''){
     if(!d.name||!isRealDate(d.joined))return false;
     const raw=Object.fromEntries(PROFILE.map(f=>[f.key,(fd.get(f.key)??'').trim()]));
     for(const k of ['phone2','guardianPhone'])if(normPhone(raw[k])===null)return fieldErr(k,'Enter a 10-digit phone or leave empty.');
-    if(canSetPaid){const pu=fd.get('paidUntil')||'';if(pu&&!isRealDate(pu)){toast('Check the paid-until date');return false}d.paidUntil=pu||null}
+    // a payment made before they were added here: recorded like any other, counted from the day they paid, with no joining fee
+    const paidOn=canSetPaid?fd.get('lastPaid')||'':'',pl=planById(d.planId)||planOf(m),paidAmt=Math.max(0,Number(fd.get('lastAmount'))||0);
+    if(paidOn){
+      if(!isRealDate(paidOn)||paidOn>today)return fieldErr('lastPaid','Pick today or an earlier date.');
+      if(d.joined>paidOn)return fieldErr('joined','This is after the last payment. Check the date.');
+      if((paidAmt===0||paidAmt>pl.price*5)&&!confirm(`Save a payment of ${rupee(paidAmt)}? The ${pl.name} plan is ${rupee(pl.price)}.`))return false;
+    }
+    const addLastPaid=x=>{if(!paidOn)return;
+      const [p]=paymentRecords({member:{id:x.id,paidUntil:null},plan:pl,payments:[],date:paidOn,amount:paidAmt,joinFee:0,mode:fd.get('lastMode'),newId:uid});
+      p.prevPaidUntil=x.paidUntil||null;addPayment(p);x.paidUntil=p.coverEnd;ui.lastMode=p.mode};
     // terms: a tick keeps or records paper acceptance; untick removes it. Online acceptance is never touched here.
     const terms=m.termsHow==='online'?null:fd.get('termsPaper')?(m.termsHow==='paper'?{termsAt:m.termsAt,termsVersion:m.termsVersion,termsHow:'paper'}:{termsAt:today,termsVersion:TERMS_VERSION,termsHow:'paper'}):{};
     const prof=cleanProfile({...raw,...terms});
-    if(isNew){state.members.push({id:uid(),active:true,...d,...prof});toast(d.name+' added')}
-    else{const t=memberById(m.id)||m;Object.assign(t,d);PROFILE.forEach(f=>delete t[f.key]);if(terms)TERMS_KEYS.forEach(k=>delete t[k]);Object.assign(t,prof)}});
+    if(isNew){const id=uid(),x={id,active:true,...d,paidUntil:null,...prof};state.members.push(x);addLastPaid(x);return ()=>memberAdded(id)}
+    else{const t=memberById(m.id)||m;Object.assign(t,d);addLastPaid(t);PROFILE.forEach(f=>delete t[f.key]);if(terms)TERMS_KEYS.forEach(k=>delete t[k]);Object.assign(t,prof)}});
   const form=dlg.querySelector('form'),dupe=form.querySelector('#mf-dupe');
   const upd=()=>{const w=dupesFor({name:form.elements.name.value,phone:form.elements.phone.value,admissionNo:form.elements.admissionNo.value},m.id);dupe.textContent=w.join(' ')};
+  // Last paid on: the amount follows the plan until it is typed over, and the paid-until date shows before saving
+  const f=form.elements,lp=f.lastPaid;let own=!!lp&&!!lp.value&&!state.plans.some(p=>p.price===Number(f.lastAmount.value));
+  const updPaid=()=>{if(!lp)return;
+    const p=planById(f.planId.value)||planOf(m),on=lp.value;form.querySelector('#lp-more').hidden=!on;
+    if(!own)f.lastAmount.value=p.price;
+    if(!isRealDate(on))return;
+    const c=coverFor(null,on,p.days),s=statusOf(c.coverEnd,today);
+    form.querySelector('#lp-summary').innerHTML=`<span>Paid until</span><b>${fmtDate(c.coverEnd)}</b><small>${s==='active'?'':STATUS_LABEL[s]+'. '}Recorded as a payment on ${fmtDate(on)}</small>`};
+  form.addEventListener('input',e=>{if(e.target===f.lastAmount)own=true;else if(e.target===lp||e.target===f.planId)updPaid()});
+  if(lp)lp.addEventListener('change',()=>{if(isRealDate(lp.value)&&lp.value<=today&&f.joined.value>lp.value)f.joined.value=lp.value});
+  updPaid();
   form.addEventListener('input',e=>{
     const l=e.target.closest('label.scanned');if(l){l.classList.remove('scanned');l.querySelector('.from-scan').remove()}   // checked now
     if(['name','phone','admissionNo'].includes(e.target.name))upd()});upd();
@@ -930,15 +1043,20 @@ function memberForm(m,prefill={},scanned=new Set(),note=''){
 
 function planForm(p){
   const isNew=!p; p=p||{name:'',price:'',days:30,joinFee:0};
+  const mon=monthsOf(p.days);
   const used=!isNew&&state.members.some(m=>m.planId===p.id);
   openDlg(`<h2>${isNew?'New plan':'Edit plan'}</h2>
     <label class="field"><span>Plan name</span><input name="name" required maxlength="50" value="${esc(p.name)}" placeholder="e.g. Half-yearly" autocomplete="off"></label>
     <div class="bar" style="margin:0"><label class="field grow"><span>Price (₹)</span><input name="price" type="number" min="0" step="50" inputmode="numeric" required value="${esc(p.price)}"></label>
-    <label class="field grow"><span>Days covered</span><input name="days" type="number" min="1" max="3650" inputmode="numeric" required value="${esc(p.days)}"></label></div>
-    <label class="field"><span>Joining fee (₹), charged on the first payment</span><input name="joinFee" type="number" min="0" step="50" inputmode="numeric" value="${esc(p.joinFee)}"></label>
+    <label class="field grow"><span>Joining fee (₹)</span><input name="joinFee" type="number" min="0" step="50" inputmode="numeric" value="${esc(p.joinFee)}"></label></div>
+    <div class="bar" style="margin:0"><label class="field grow"><span>Length</span><input name="len" type="number" min="1" inputmode="numeric" required value="${mon||esc(p.days)}"></label>
+    <label class="field grow"><span>Months or days</span><select name="unit"><option value="m"${mon?' selected':''}>Months</option><option value="d"${mon?'':' selected'}>Days</option></select></label></div>
     <div class="dlg-actions">${isNew||used||state.plans.length<2?'':`<span class="left"><button type="button" class="btn danger sm" data-act="plan-delete" data-id="${esc(p.id)}">Delete</button></span>`}${cancelBtns(isNew?'Add plan':'Save')}</div>`,
-  fd=>{const d={name:fd.get('name').trim(),price:Math.max(0,Number(fd.get('price'))||0),days:Math.round(Number(fd.get('days'))),joinFee:Math.max(0,Number(fd.get('joinFee'))||0)};
-    if(!d.name||!(d.days>=1&&d.days<=3650))return false;
+  fd=>{const d={name:fd.get('name').trim(),price:Math.max(0,Number(fd.get('price'))||0),days:0,joinFee:Math.max(0,Number(fd.get('joinFee'))||0)};
+    const n=Math.round(Number(fd.get('len'))),max=fd.get('unit')==='m'?60:3650;
+    if(!d.name)return false;
+    if(!(n>=1&&n<=max))return fieldErr('len',max===60?'Up to 60 months.':'Up to 3650 days.');
+    d.days=max===60?planDays(n):n;
     if(isNew)state.plans=[...state.plans,{id:uid(),...d}];
     else state.plans=state.plans.map(x=>x.id===p.id?{...x,...d}:x);
     toast('Plan saved')});
@@ -948,12 +1066,20 @@ function planForm(p){
 // date is shown before saving.
 // the member the open payment dialog is for, so live updates know who it is
 let payMember=null;
+// After someone joins: their member ID to read out, a welcome message, and the first payment. save() has given the ID.
+function memberAdded(id){
+  const m=memberById(id);if(!m)return;
+  openDlg(`<h2>Member added</h2>
+    <div class="paybox newid" role="status"><span>${esc(m.name)}</span><b>${m.memberNo||'—'}</b><small>Member ID, used to check in</small></div>
+    ${waNumber(m.phone)&&m.memberNo?`<button type="button" class="btn" data-act="welcome" data-id="${esc(id)}">Send welcome on WhatsApp</button>`:''}
+    <div class="dlg-actions"><button type="button" class="btn ghost" data-act="dlg-close">Done</button>${paidUp(m)?'':`<button type="button" class="btn primary" data-act="pay" data-id="${esc(id)}">Take payment</button>`}</div>`,()=>false);
+}
 const dlgMember=()=>payMember;
 function payForm(mid){
   const m=memberById(mid);if(!m)return;
   payMember=mid;
   const plan=planOf(m), first=!hasPlanPayment(m.id);
-  openDlg(`<h2>Take payment</h2><p class="hint" style="margin:-6px 0 0">${esc(m.name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):', first payment'}</p>
+  openDlg(`<h2>${paidUp(m)?'Pay in advance':'Take payment'}</h2><p class="hint" style="margin:-6px 0 0">${esc(m.name)}${m.paidUntil?', paid until '+fmtDate(m.paidUntil):', first payment'}</p>
     <label class="field"><span>Plan</span><select name="planId" id="pay-plan">${planOptions(plan.id)}</select></label>
     <div class="bar" style="margin:0"><label class="field grow"><span>Membership (₹)</span><input name="amount" id="pay-amount" type="number" min="0" inputmode="numeric" required value="${plan.price}"></label>
     ${first?`<label class="field grow"><span>Joining fee (₹)</span><input name="joinFee" id="pay-join" type="number" min="0" inputmode="numeric" value="${plan.joinFee}"></label>`:''}</div>
@@ -981,8 +1107,8 @@ function paySummary(m){
   const amt=Math.max(0,Number(document.getElementById('pay-amount').value)||0), jf=document.getElementById('pay-join');
   const join=jf?Math.max(0,Number(jf.value)||0):0;
   if(!isRealDate(date)){box.textContent='Pick the date the money was received.';return}
-  const c=coverFor(m.paidUntil||null,date,pl.days);
-  box.innerHTML=`<span>New paid-until date</span><b id="pay-until">${fmtDate(c.coverEnd)}</b><small>Covers ${fmtDate(c.coverStart)} – ${fmtDate(c.coverEnd)} (${pl.days} days)${join?`. Total ${rupee(amt+join)} incl. joining fee`:''}</small>`;
+  const c=coverFor(m.paidUntil||null,date,pl.days,m.joined);
+  box.innerHTML=`<span>New paid-until date</span><b id="pay-until">${fmtDate(c.coverEnd)}</b><small>Covers ${fmtDate(c.coverStart)} – ${fmtDate(c.coverEnd)} (${termLabel(pl.days)})${join?`. Total ${rupee(amt+join)} incl. joining fee`:''}</small>`;
 }
 
 /* ---------- reminder queue: one WhatsApp chat at a time ---------- */
@@ -1014,8 +1140,8 @@ function showQueue(){
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
 const csv=rows=>'﻿'+rows.map(r=>r.map(v=>{v=String(v??'');if(/^[=+\-@\t\r]/.test(v))v="'"+v;// stop Excel running a cell as a formula
     return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
-const EMPTY_STATUS={expired:'No current member has expired.',today:'Nobody’s plan ends today.',soon:'Nobody’s plan ends in the next 3 days.',active:'Nobody has more than 3 days left.',new:'Everyone has paid at least once.'};
-const CHIP_LABEL={all:'All',expired:'Expired',today:'Expires today',soon:'Expires soon',active:'Active',new:'Not paid yet'};
+const EMPTY_STATUS={pay:'All paid up.',active:'Nobody has more than 3 days left.'};
+const CHIP_LABEL={all:'All',pay:'To pay',active:'Active'};
 const STATUS_LABEL={new:'Not paid yet',active:'Active',soon:'Expires soon',today:'Expires today',expired:'Expired'};
 
 /* ---------- sample data (test environment only) ---------- */
@@ -1029,9 +1155,10 @@ function loadDemo(){
     const m={id:uid(),name,phone,joined:addDays(today,-120),planId:plan.id,paidUntil:null,notes:'',active:true};
     state.members.push(m);
     if(left===null)return;
-    const last=addDays(today,left-plan.days+1), dates=i%2?[last]:[addDays(last,-plan.days),last];
+    const until=addDays(today,left), n=monthsOf(plan.days)||1, dates=i%2?[nextDue(until,-n)]:[nextDue(until,-2*n),nextDue(until,-n)];
     dates.forEach(d=>{const recs=paymentRecords({member:m,plan,payments:state.payments,date:d,amount:plan.price,joinFee:plan.joinFee,mode:i%3?'Cash':'UPI',newId:uid});
       state.payments.push(...recs);m.paidUntil=recs[recs.length-1].coverEnd});
+    m.paidUntil=state.payments[state.payments.length-1].coverEnd=until;   // a short month can move it by a day or two
   });
   ui.member=null;save();render();toast('Sample data loaded');
 }
@@ -1040,6 +1167,9 @@ function loadDemo(){
 const ACT={
   tab:id=>{tab=id;render();window.scrollTo(0,0)},
   signin:()=>signIn(),
+  // asked straight from the tap: iPhone ignores the request otherwise
+  'push-on':()=>Notification.requestPermission().then(p=>p==='granted'?pushDo(pushStore,'Morning notification on'):(render(),toast('Notifications are not allowed on this phone'))),
+  'push-off':()=>pushDo(pushDrop,'Morning notification off'),
   signout:()=>{if(phase==='ready'&&!confirm(`Sign out of ${GYM} on this device?`))return;doSignOut()},
   'dlg-close':()=>dlg.close(),
   'toggle-arch':()=>{ui.showArchived=!ui.showArchived;render()},
@@ -1070,6 +1200,7 @@ const ACT={
   'plan-edit':id=>planForm(planById(id)),
   'plan-delete':id=>{if(state.members.some(m=>m.planId===id)||state.plans.length<2)return;if(!confirm('Delete this plan?'))return;state.plans=state.plans.filter(p=>p.id!==id);dlg.close();save();render()},
   pay:id=>withOlder(id,()=>payForm(id)),
+  welcome:id=>{const m=memberById(id);if(m)window.open(waLink(m,welcomeMsg(m)),'_blank')},
   receipt:id=>{const p=state.payments.find(x=>x.id===id),m=p&&memberById(p.memberId);if(m)sendReceipt(m,p)},
   'pay-undo':id=>{
     const p=state.payments.find(x=>x.id===id);if(!p||!canUndo(state.payments,id))return;
@@ -1089,6 +1220,7 @@ const ACT={
     const v={id:vid,phone:'',no,at:Date.now(),out:null,how:'desk'};deskPending.set(vid,v);if(!visits.some(x=>x.id===vid))visits.push(v);render();toast(m.name+' checked in');
     deskGoal(no)},
   // The desk removes a check-in made by mistake.
+  'v-step':n=>{showDay(addDays(document.getElementById('v-day').value||today,Number(n)))},
   'visit-del':id=>{const d=document.getElementById('v-day')?.value||today,src=d===today?visits:(dayView&&dayView.list)||[];
     const v=todayVisits(src,state.members,d).find(x=>x.id===id);if(!v||!db)return;
     // gone from every list now; the delete is written when Undo runs out
@@ -1116,7 +1248,7 @@ const ACT={
     const m={id:uid(),name:r.name||'New member',phone:fmtPhone(r.phone),joined:today,planId:planIdOr(r.planId),paidUntil:null,notes:'',active:true,
       ...cleanProfile({...r,admissionNo:nextAdmissionNo(),termsAt:r.terms?(r.at?ymd(new Date(r.at)):today):null,termsVersion:r.terms,termsHow:'online'})};
     state.members.push(m);
-    save([doc(db,...BASE,'joinRequests',id)]);render();toast(m.name+' added');payForm(m.id);
+    save([doc(db,...BASE,'joinRequests',id)]);render();memberAdded(m.id);
   },
   'jr-enquiry':id=>{
     const r=joinReqs.find(x=>x.id===id);if(!r||handledReqs.has(id))return;
@@ -1128,7 +1260,7 @@ const ACT={
     const e=state.enquiries.find(x=>x.id===id);if(!e)return;
     const m={id:uid(),name:e.name||'New member',phone:fmtPhone(e.phone),joined:today,planId:planIdOr(e.planId),paidUntil:null,notes:e.notes||'',active:true};
     state.members.push(m);state.enquiries=state.enquiries.filter(x=>x.id!==id);ui.enqSel.delete(id);
-    save();render();toast(m.name+' added');payForm(m.id);
+    save();render();memberAdded(m.id);
   },
   'enq-delete':id=>{
     const e=state.enquiries.find(x=>x.id===id);if(!e)return;
@@ -1191,7 +1323,7 @@ document.addEventListener('keydown',e=>{const t=e.target;if((e.key==='Enter'||e.
 document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;opener=t;if(t.tagName==='A')e.preventDefault();const f=ACT[t.dataset.act];if(f)f(t.dataset.id,t)});
 const previewMember=()=>sampleMember();
 document.addEventListener('change',e=>{
-  if(e.target.id==='v-day'){const d=e.target.value;if(!isRealDate(d)||d>today)return;if(d<histFrom()){toast(`Check-ins go back ${HIST} days`);return}if(d===today)inTodayDlg();else if(dayView&&dayView.d===d&&!dayView.err)inTodayDlg(d);else{dayView={d,list:null,err:false};inTodayDlg(d);dayVisits(d)}return}
+  if(e.target.id==='v-day'){showDay(e.target.value);return}
   const t=e.target;
   if(t.id==='r-month'&&t.value){ui.month=t.value;render()}
   else if(t.id==='ck-screen'){state.visitGoal=cleanGoal({...state.visitGoal,screen:t.value});save();render();toast(`Welcome shows for ${state.visitGoal.screen} seconds`)}

@@ -2,7 +2,7 @@
 // __BUILD__ is replaced with the commit SHA by the deploy workflow, so every deploy gets a fresh cache.
 const CACHE = 'kratos-__BUILD__';
 const SDK = 'https://www.gstatic.com/firebasejs/13.5.0/';
-const FILES = ['./', './index.html', './app.js', './appcheck.js', './backup.js', './billing.js', './fields.js', './scan.js', './visits.js', './goals.js', './boot.js', './config.js', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './logo.svg', './logo-small.svg', './durlin.svg', './qr.js'];
+const FILES = ['./', './index.html', './app.js', './appcheck.js', './backup.js', './billing.js', './fields.js', './scan.js', './visits.js', './goals.js', './boot.js', './config.js', './manifest.json', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './logo.svg', './logo-small.svg', './durlin.svg', './qr.js', './push.js'];
 const SDK_FILES = ['firebase-app.js', 'firebase-auth.js', 'firebase-firestore.js', 'firebase-app-check.js'].map(f => SDK + f);
 
 self.addEventListener('install', e => {
@@ -16,6 +16,20 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))));
   self.clients.claim();
+});
+
+// The morning summary (tools/notify.mjs). One at a time: a new one replaces yesterday's.
+self.addEventListener('push', e => {
+  let d = {}; try { d = e.data.json().data || {}; } catch (_) {}
+  e.waitUntil(self.registration.showNotification(d.title || 'Kratos Gym', {
+    body: d.body || 'Open the app to see who is due.', icon: './icon-192.png', tag: 'summary', renotify: true }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    const c = list.find(x => !/\/(join|checkin)\.html/.test(x.url));
+    return c ? c.focus().then(w => (w || c).postMessage({ open: 'collect' })) : self.clients.openWindow('./');
+  }));
 });
 
 self.addEventListener('fetch', e => {

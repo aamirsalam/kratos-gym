@@ -1,7 +1,7 @@
 // Run: node --test tests/*.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover, STATUS_FILTERS, filterByStatus, statusCounts, waNumber, fmtPhone, randomKey, publicPlans, marketingQueue } from '../public/billing.js';
+import { addDays, daysBetween, isRealDate, coverFor, paymentRecords, statusOf, undoPayment, canUndo, SEED_PLANS, chainCover, monthsOf, planDays, termLabel, nextDue, STATUS_FILTERS, filterByStatus, statusCounts, waNumber, fmtPhone, randomKey, publicPlans, marketingQueue } from '../public/billing.js';
 
 const MONTHLY = SEED_PLANS.find(p => p.id === 'monthly');
 const QUARTERLY = SEED_PLANS.find(p => p.id === 'quarterly');
@@ -30,30 +30,69 @@ test('isRealDate accepts real calendar dates only', () => {
   for (const bad of ['2026-02-30', '2026-13-01', '2026-1-1', '2026-01-30T00:00', '', null, 20260130]) assert.equal(isRealDate(bad), false, String(bad));
 });
 
-test('new member pays Monthly on 2026-01-01 -> paidUntil 2026-01-30', () => {
-  assert.deepEqual(coverFor(null, '2026-01-01', 30), { coverStart: '2026-01-01', coverEnd: '2026-01-30' });
+test('monthsOf: 30-day steps and full years are months, anything else stays days', () => {
+  assert.deepEqual([30, 60, 90, 180, 330, 360, 365, 730].map(monthsOf), [1, 2, 3, 6, 11, 12, 12, 24]);
+  assert.deepEqual([1, 7, 15, 45, 100].map(monthsOf), [0, 0, 0, 0, 0]);
+  assert.deepEqual([30, 90, 365, 15, 1].map(termLabel), ['1 month', '3 months', '12 months', '15 days', '1 day']);
 });
 
-test('early renewal on 2026-01-25 continues -> paidUntil 2026-03-01', () => {
-  assert.deepEqual(coverFor('2026-01-30', '2026-01-25', 30), { coverStart: '2026-01-31', coverEnd: '2026-03-01' });
+test('planDays stores 1 to 60 months so that monthsOf reads the same number back', () => {
+  assert.deepEqual([1, 3, 6, 12, 24].map(planDays), [30, 90, 180, 365, 730]);
+  for (let n = 1; n <= 60; n++) assert.equal(monthsOf(planDays(n)), n);
+  assert.equal(monthsOf(10), 0);   // a 10-day plan stays in days
 });
 
-test('late renewal on 2026-02-10 after paidUntil 2026-01-30 restarts at the payment date', () => {
-  assert.deepEqual(coverFor('2026-01-30', '2026-02-10', 30), { coverStart: '2026-02-10', coverEnd: '2026-03-11' });
+test('nextDue keeps the day of the month, and a 31st comes back after a short month', () => {
+  assert.equal(nextDue('2026-01-28', 1), '2026-02-28');
+  assert.equal(nextDue('2026-12-28', 1), '2027-01-28');
+  assert.equal(nextDue('2026-01-31', 1), '2026-02-28');
+  assert.equal(nextDue('2028-01-31', 1), '2028-02-29');
+  assert.equal(nextDue('2026-02-28', 1, 31), '2026-03-31');
+  assert.equal(nextDue('2026-02-28', 1, 30), '2026-03-30');
+  assert.equal(nextDue('2026-03-15', 1, 31), '2026-04-15');  // not a month end: the anchor is not used
 });
 
-test('renewal on the day after paidUntil continues with no gap', () => {
-  assert.deepEqual(coverFor('2026-01-30', '2026-01-31', 30), { coverStart: '2026-01-31', coverEnd: '2026-03-01' });
+test('joined and paid on the 28th -> due on the next 28th', () => {
+  assert.deepEqual(coverFor(null, '2026-01-28', 30, '2026-01-28'), { coverStart: '2026-01-28', coverEnd: '2026-02-28' });
+});
+
+test('first payment a few days after joining still counts from the joining date', () => {
+  assert.deepEqual(coverFor(null, '2026-02-05', 30, '2026-01-28'), { coverStart: '2026-01-28', coverEnd: '2026-02-28' });
+  assert.deepEqual(coverFor(null, '2026-01-25', 30, '2026-01-28'), { coverStart: '2026-01-28', coverEnd: '2026-02-28' });
+  // joined long ago, first payment in the app: from the payment date
+  assert.deepEqual(coverFor(null, '2026-06-05', 30, '2024-01-28'), { coverStart: '2026-06-05', coverEnd: '2026-07-05' });
+});
+
+test('early renewal continues on the same date', () => {
+  assert.deepEqual(coverFor('2026-02-28', '2026-02-20', 30, '2026-01-28'), { coverStart: '2026-03-01', coverEnd: '2026-03-28' });
+});
+
+test('a 31st joiner goes 28 Feb, 31 Mar, 30 Apr, 31 May', () => {
+  let until = null; const got = [];
+  for (const d of ['2026-01-31', '2026-02-28', '2026-03-31', '2026-04-30']) got.push(until = coverFor(until, d, 30, '2026-01-31').coverEnd);
+  assert.deepEqual(got, ['2026-02-28', '2026-03-31', '2026-04-30', '2026-05-31']);
+});
+
+test('late by less than a month keeps the date; a full month or more restarts it', () => {
+  assert.deepEqual(coverFor('2026-03-28', '2026-04-05', 30), { coverStart: '2026-03-29', coverEnd: '2026-04-28' });
+  assert.equal(coverFor('2026-03-28', '2026-04-27', 30).coverEnd, '2026-04-28');
+  assert.deepEqual(coverFor('2026-03-28', '2026-04-28', 30), { coverStart: '2026-04-28', coverEnd: '2026-05-28' });
+  assert.equal(coverFor('2026-03-28', '2026-06-10', 90).coverEnd, '2026-09-10');
 });
 
 test('back-dated payment never shortens cover', () => {
-  assert.deepEqual(coverFor('2026-03-01', '2026-01-05', 30), { coverStart: '2026-03-02', coverEnd: '2026-03-31' });
+  assert.equal(coverFor('2026-03-01', '2026-01-05', 30).coverEnd, '2026-04-01');
 });
 
-test('Quarterly -> 90 days and no joining fee record', () => {
+test('a plan in days still counts days and restarts when late', () => {
+  assert.deepEqual(coverFor(null, '2026-01-01', 15), { coverStart: '2026-01-01', coverEnd: '2026-01-15' });
+  assert.deepEqual(coverFor('2026-01-15', '2026-01-20', 15), { coverStart: '2026-01-20', coverEnd: '2026-02-03' });
+});
+
+test('Quarterly -> 3 months and no joining fee record', () => {
   const recs = pay({ id: 'm1', paidUntil: null }, QUARTERLY, [], '2026-01-01');
   assert.equal(recs.length, 1);
-  assert.deepEqual(recs[0], { id: recs[0].id, memberId: 'm1', kind: 'plan', planId: 'quarterly', amount: 3000, date: '2026-01-01', mode: 'UPI', coverStart: '2026-01-01', coverEnd: '2026-03-31', prevPaidUntil: null });
+  assert.deepEqual(recs[0], { id: recs[0].id, memberId: 'm1', kind: 'plan', planId: 'quarterly', amount: 3000, date: '2026-01-01', mode: 'UPI', coverStart: '2026-01-01', coverEnd: '2026-04-01', prevPaidUntil: null });
 });
 
 test('Monthly first payment -> two records (1000 + 1000), second payment -> one', () => {
@@ -61,9 +100,9 @@ test('Monthly first payment -> two records (1000 + 1000), second payment -> one'
   const first = pay(m, MONTHLY, [], '2026-01-01');
   assert.deepEqual(first.map(r => [r.kind, r.amount]), [['join', 1000], ['plan', 1000]]);
   assert.equal('coverEnd' in first[0], false);
-  assert.equal(first[1].coverEnd, '2026-01-30');
-  const second = pay({ ...m, paidUntil: '2026-01-30' }, MONTHLY, first, '2026-01-25');
-  assert.deepEqual(second.map(r => [r.kind, r.amount, r.coverEnd, r.prevPaidUntil]), [['plan', 1000, '2026-03-01', '2026-01-30']]);
+  assert.equal(first[1].coverEnd, '2026-02-01');
+  const second = pay({ ...m, paidUntil: '2026-02-01' }, MONTHLY, first, '2026-01-25');
+  assert.deepEqual(second.map(r => [r.kind, r.amount, r.coverEnd, r.prevPaidUntil]), [['plan', 1000, '2026-03-01', '2026-02-01']]);
 });
 
 test('joining fee set to 0 in the dialog adds no join record; edited amounts are kept', () => {
@@ -90,13 +129,13 @@ test('status buckets at the 3-day boundary, today and yesterday', () => {
 test('undo of the latest payment restores the previous paidUntil and drops its joining fee', () => {
   const m = { id: 'm1', paidUntil: null };
   const first = pay(m, MONTHLY, [], '2026-01-01');
-  const second = pay({ ...m, paidUntil: '2026-01-30' }, MONTHLY, first, '2026-01-25');
+  const second = pay({ ...m, paidUntil: '2026-02-01' }, MONTHLY, first, '2026-01-25');
   const other = pay({ id: 'm2', paidUntil: null }, QUARTERLY, [], '2026-01-01');
   const all = [...first, ...second, ...other];
   assert.equal(canUndo(all, first[1].id), false, 'older plan payment cannot be undone');
   assert.equal(canUndo(all, second[0].id), true);
   let r = undoPayment(all, second[0].id);
-  assert.equal(r.paidUntil, '2026-01-30');
+  assert.equal(r.paidUntil, '2026-02-01');
   assert.deepEqual(r.payments.map(p => p.id), [...first, ...other].map(p => p.id));
   r = undoPayment(r.payments, first[1].id);
   assert.equal(r.paidUntil, null);
@@ -131,10 +170,10 @@ test('chainCover re-chains two payments that two offline devices started from th
   const a = pay(m, MONTHLY, [{ memberId: 'm10', kind: 'plan' }], '2026-12-10')[0];
   const b = pay(m, MONTHLY, [{ memberId: 'm10', kind: 'plan' }], '2026-12-10')[0];
   assert.equal(a.coverStart, b.coverStart);              // the conflict
-  const r = chainCover([a, b], 'm10');
-  assert.equal(r.paidUntil, '2027-02-10');               // 13 Dec + 60 days - 1
+  const r = chainCover([a, b], 'm10', () => 30);
+  assert.equal(r.paidUntil, '2027-02-12');               // two months on, same date
   assert.equal(r.changed.length, 1);
-  assert.deepEqual(r.changed[0], { id: b.id, coverStart: '2027-01-12', coverEnd: '2027-02-10', prevPaidUntil: '2027-01-11' });
+  assert.deepEqual(r.changed[0], { id: b.id, coverStart: '2027-01-13', coverEnd: '2027-02-12', prevPaidUntil: '2027-01-12' });
 });
 
 test('chainCover leaves normal early and late renewals alone', () => {
@@ -160,14 +199,11 @@ test('filters and sorts by status', () => {
     { id: 'n', name: 'Ned', paidUntil: null },
   ];
   const ids = k => filterByStatus(ms, k, T).map(m => m.id);
-  assert.deepEqual(STATUS_FILTERS, ['all', 'expired', 'today', 'soon', 'active', 'new']);
-  assert.deepEqual(ids('expired'), ['e2', 'e1']);
-  assert.deepEqual(ids('today'), ['t']);
-  assert.deepEqual(ids('soon'), ['s1', 's2']);
+  assert.deepEqual(STATUS_FILTERS, ['all', 'pay', 'active']);
+  assert.deepEqual(ids('pay'), ['e2', 'e1', 't', 's1', 's2', 'n']);        // expired (latest first), today, soon, never paid
   assert.deepEqual(ids('active'), ['a']);
-  assert.deepEqual(ids('new'), ['n']);
   assert.deepEqual(ids('all'), ['e2', 'a', 'n', 's1', 's2', 't', 'e1']);   // by name
-  assert.deepEqual(statusCounts(ms, T), { all: 7, expired: 2, today: 1, soon: 2, active: 1, new: 1 });
+  assert.deepEqual(statusCounts(ms, T), { all: 7, pay: 6, active: 1 });
 });
 
 test('phone helpers', () => {

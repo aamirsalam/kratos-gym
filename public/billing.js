@@ -26,11 +26,34 @@ export const addDays = (s, n) => { const d = toDate(s); d.setDate(d.getDate() + 
 export const daysBetween = (a, b) => Math.round((toDate(b) - toDate(a)) / 864e5);
 export const isRealDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && fromDate(toDate(s)) === s;
 
-// Early renewals continue from the day after paidUntil; late ones restart on the payment date.
-export function coverFor(paidUntil, payDate, days) {
-  const next = paidUntil ? addDays(paidUntil, 1) : payDate;
-  const coverStart = next > payDate ? next : payDate;
-  return { coverStart, coverEnd: addDays(coverStart, days - 1) };
+// Plans store days. 30-day steps and full years mean calendar months (30 = 1 month, 365 = 12), so the
+// payment date stays the same every month. 0 = a plan counted in days, such as 15.
+export const monthsOf = days => days % 365 === 0 ? days / 365 * 12 : days % 30 === 0 ? days / 30 : 0;
+// The days stored for a plan of n months (1 to 60): the reverse of monthsOf.
+export const planDays = n => n % 12 ? n * 30 : n / 12 * 365;
+export const termLabel = days => { const m = monthsOf(days), n = m || days; return n + (m ? ' month' : ' day') + (n === 1 ? '' : 's'); };
+
+// The same day n months later, or the last day of a shorter month. From a month's last day, `anchor`
+// (the usual day, e.g. 31) brings the date back after a short month: 31 Jan, 28 Feb, 31 Mar.
+export function nextDue(from, n, anchor = 0) {
+  const [y, m, d] = from.split('-').map(Number), last = (yy, mm) => new Date(yy, mm, 0).getDate();
+  const day = d === last(y, m) ? Math.max(d, anchor) : d;
+  return fromDate(new Date(y, m - 1 + n, Math.min(day, last(y, m + n))));
+}
+const dayNo = s => s ? Number(s.slice(8)) : 0;
+
+// Month plans: coverEnd is the next payment date. It stays the same when someone pays early or late, and
+// restarts from the payment once they have been away a full month. A first payment counts from the joining
+// date when that is less than a month back. Day plans: early renewals continue, late ones restart.
+export function coverFor(paidUntil, payDate, days, joined) {
+  const n = monthsOf(days), anchor = dayNo(joined);
+  if (!n) {
+    const next = paidUntil ? addDays(paidUntil, 1) : payDate, coverStart = next > payDate ? next : payDate;
+    return { coverStart, coverEnd: addDays(coverStart, days - 1) };
+  }
+  if (paidUntil && payDate < nextDue(paidUntil, 1, anchor)) return { coverStart: addDays(paidUntil, 1), coverEnd: nextDue(paidUntil, n, anchor) };
+  const coverStart = !paidUntil && joined && payDate < nextDue(joined, 1) ? joined : payDate;
+  return { coverStart, coverEnd: nextDue(coverStart, n) };
 }
 
 // Records for one payment. A joining fee is charged only on the member's first plan payment, and only
@@ -40,7 +63,7 @@ export function paymentRecords({ member, plan, payments, date, amount, joinFee, 
   const out = [];
   if (first && Number(joinFee) > 0) out.push({ id: newId(), memberId: member.id, kind: 'join', planId: plan.id, amount: Number(joinFee), date, mode });
   const prevPaidUntil = member.paidUntil || null;
-  out.push({ id: newId(), memberId: member.id, kind: 'plan', planId: plan.id, amount: Number(amount), date, mode, ...coverFor(prevPaidUntil, date, plan.days), prevPaidUntil });
+  out.push({ id: newId(), memberId: member.id, kind: 'plan', planId: plan.id, amount: Number(amount), date, mode, ...coverFor(prevPaidUntil, date, plan.days, member.joined), prevPaidUntil });
   return out;
 }
 
@@ -75,19 +98,20 @@ export function undoPayment(payments, id) {
 }
 
 // Two devices that take a payment offline both start from the same paidUntil, so their cover periods
-// overlap. Normal renewals never overlap (early ones start the day after, late ones on the payment date).
+// overlap. Normal renewals never overlap (they start the day after, or later).
 // Walk the member's plan payments in order and move any overlapping one to start after the one before.
 // Returns the payments that need new dates and the paidUntil the member should have
-// (undefined when the member has no plan payments).
-export function chainCover(payments, memberId) {
+// (undefined when the member has no plan payments). daysOf(planId) gives a plan's days, if it still exists.
+export function chainCover(payments, memberId, daysOf = () => 0) {
   const plans = payments.filter(p => p.memberId === memberId && p.kind === 'plan')
     .sort((a, b) => a.coverStart.localeCompare(b.coverStart) || a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id)));
   const changed = [];
   let end;
   for (const p of plans) {
     if (end && p.coverStart <= end) {
-      const coverStart = addDays(end, 1);
-      const fix = { id: p.id, coverStart, coverEnd: addDays(coverStart, daysBetween(p.coverStart, p.coverEnd)), prevPaidUntil: end };
+      const coverStart = addDays(end, 1), n = monthsOf(daysOf(p.planId) || 1);
+      const fix = { id: p.id, coverStart, prevPaidUntil: end,
+        coverEnd: n ? nextDue(end, n, dayNo(p.coverEnd)) : addDays(coverStart, daysBetween(p.coverStart, p.coverEnd)) };
       changed.push(fix);
       end = fix.coverEnd;
     } else if (!end || p.coverEnd > end) end = p.coverEnd;
@@ -95,20 +119,20 @@ export function chainCover(payments, memberId) {
   return { changed, paidUntil: end };
 }
 
-// Members tab filter chips. 'all' and 'new' sort by name; expired shows the most recently expired first;
-// the rest show whoever runs out soonest first.
-export const STATUS_FILTERS = ['all', 'expired', 'today', 'soon', 'active', 'new'];
+// Members tab filter chips. 'pay' is everyone to collect from: expired (most recent first), ending today,
+// ending in 1-3 days, then never paid. 'active' shows whoever runs out soonest first, 'all' sorts by name.
+export const STATUS_FILTERS = ['all', 'pay', 'active'];
+const PAY_ORDER = ['expired', 'today', 'soon', 'new'];
 const byName = (a, b) => a.name.localeCompare(b.name);
 export function filterByStatus(members, key, today) {
-  const list = key === 'all' ? [...members] : members.filter(m => statusOf(m.paidUntil, today) === key);
-  if (key === 'expired') return list.sort((a, b) => b.paidUntil.localeCompare(a.paidUntil) || byName(a, b));
-  if (key === 'today' || key === 'soon' || key === 'active') return list.sort((a, b) => a.paidUntil.localeCompare(b.paidUntil) || byName(a, b));
-  return list.sort(byName);
+  if (key === 'all') return [...members].sort(byName);
+  const rank = m => PAY_ORDER.indexOf(statusOf(m.paidUntil, today)), until = m => m.paidUntil || '';
+  return members.filter(m => (rank(m) < 0) === (key === 'active')).sort((a, b) =>
+    rank(a) - rank(b) || (rank(a) === 0 ? until(b).localeCompare(until(a)) : until(a).localeCompare(until(b))) || byName(a, b));
 }
 export function statusCounts(members, today) {
-  const c = { all: members.length, expired: 0, today: 0, soon: 0, active: 0, new: 0 };
-  members.forEach(m => { c[statusOf(m.paidUntil, today)]++; });
-  return c;
+  const active = members.filter(m => statusOf(m.paidUntil, today) === 'active').length;
+  return { all: members.length, pay: members.length - active, active };
 }
 
 // WhatsApp number: digits only, 10-digit Indian numbers get the 91 prefix. '' when too short to be real.
