@@ -236,7 +236,9 @@ nav[hidden]{display:none!important}
 .vlist .grow{min-width:0;overflow-wrap:anywhere}
 .vt{color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap}
 /* In today: the plan chip and Remove sit under the name, so a phone keeps the name on one line */
-.vlist .vact{display:flex;align-items:center;gap:8px;margin-top:6px}.vlist .vact .chip{margin:0}
+.vlist .chip{display:inline-block;margin:6px 0 0}
+.vday{display:flex;align-items:center;gap:8px}.vday input{flex:1;min-width:0;text-align:center}.vday ::-webkit-date-and-time-value{text-align:center}
+.dlg-x:disabled{opacity:.35;cursor:default}.vdel{background:none;color:var(--muted)}.vsum{margin:0}
 .idchip{font:700 13px/1 var(--font-body);font-variant-numeric:tabular-nums;padding:5px 9px;border-radius:8px;background:var(--raise);color:var(--ink);border:1px solid var(--line);white-space:nowrap}
 .reports-row{min-height:56px;transition:background-color var(--dur-instant) var(--ease-out),transform var(--dur-instant) var(--ease-out)}
 .reports-row:active{transform:scale(.98)}
