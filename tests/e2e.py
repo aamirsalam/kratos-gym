@@ -436,6 +436,49 @@ async def offline_sw(b):
     check('opens offline with data (service worker)', await pg.locator('main .list .item').count() > 0)
     await ctx.close()
 
+async def push(b):
+    ctx, pg = await new_page(b, sw=True, mobile=True)
+    # headless Chromium never grants notifications, so the app sees a stand-in for the permission
+    await ctx.add_init_script("Object.defineProperty(Notification,'permission',{get:()=>localStorage.getItem('fake-perm')||'default'})")
+    await signed_in_with_sample(pg)
+    devs = lambda d: {k.split('/')[-1]: v for k, v in d.items() if '/devices/' in k}
+    card = lambda: pg.inner_text('#push-card')
+    await pg.click('nav >> text=Settings'); await pg.wait_for_timeout(200)
+    check('morning notification starts off, with nothing stored', await pg.inner_text('#push-card button') == 'Turn on' and not devs(await fs(pg)))
+    await pg.evaluate("Notification.requestPermission=async()=>'denied';0"); await pg.click('#push-card button'); await pg.wait_for_timeout(300)
+    check('refused: nothing stored, says so', not devs(await fs(pg)) and 'not allowed' in (await pg.inner_text('#toast')).lower(), await pg.inner_text('#toast'))
+    await pg.evaluate("Notification.requestPermission=async()=>{localStorage.setItem('fake-perm','granted');return 'granted'};localStorage.setItem('fake-push','fail')")
+    await pg.click('#push-card button'); await pg.wait_for_timeout(500)
+    check('a failed set-up stays off and says so', not devs(await fs(pg)) and 'Try again' in await pg.inner_text('#toast') and await pg.inner_text('#push-card button') == 'Turn on')
+    await pg.evaluate("localStorage.removeItem('fake-push')"); await pg.click('#push-card button'); await pg.wait_for_timeout(500)
+    dv = devs(await fs(pg)); h1 = hashlib.sha256(b'phone-token-1').hexdigest()
+    check('turned on: this phone is stored under a hash of its token', list(dv) == [h1] and dv[h1]['t'] == 'phone-token-1' and await pg.inner_text('#push-card button') == 'Turn off', dv)
+    # a later day: the phone has a new token, the old one is replaced
+    await pg.evaluate("localStorage.setItem('fake-token','phone-token-2');const p=JSON.parse(localStorage['kratos-push']);p.day='2020-01-01';localStorage['kratos-push']=JSON.stringify(p)")
+    await pg.reload(); await pg.wait_for_timeout(1500); dv = devs(await fs(pg))
+    check('a changed token replaces the old one', list(dv) == [hashlib.sha256(b'phone-token-2').hexdigest()], dv)
+    # a real push event through the service worker
+    w = ctx.service_workers[0]; await w.evaluate("self.__n=[];self.registration.showNotification=async(t,o)=>{self.__n.push([t,o.body])};0")
+    cdp = await ctx.new_cdp_session(pg); regs = []
+    cdp.on('ServiceWorker.workerRegistrationUpdated', lambda e: regs.extend(e['registrations'])); await cdp.send('ServiceWorker.enable'); await pg.wait_for_timeout(300)
+    await cdp.send('ServiceWorker.deliverPushMessage', {'origin': URL.rstrip('/'), 'registrationId': regs[-1]['registrationId'], 'data': json.dumps({'data': {'title': 'Kratos Gym', 'body': '2 expire today'}})})
+    await pg.wait_for_timeout(500)
+    note = await w.evaluate('self.__n')
+    check('the push shows as a notification', note == [['Kratos Gym', '2 expire today']], note)
+    await pg.click('nav >> text=Settings'); await pg.evaluate("navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:{open:'collect'}}))"); await pg.wait_for_timeout(200)
+    check('tapping it opens To collect', await pg.evaluate("document.querySelector('nav button[aria-current=page]').dataset.id") == 'collect')
+    await pg.click('nav >> text=Settings'); await pg.click('#push-card button'); await pg.wait_for_timeout(500)
+    check('turned off: this phone is forgotten', not devs(await fs(pg)) and await pg.evaluate("localStorage['fake-deleted']") == '1' and await pg.inner_text('#push-card button') == 'Turn on')
+    await pg.evaluate("localStorage.setItem('fake-perm','denied')"); await pg.click('nav >> text=Members'); await pg.click('nav >> text=Settings')
+    check('blocked in the phone settings: says where to allow it', 'blocked' in await card() and await pg.locator('#push-card button').count() == 0)
+    check('no JS errors (notifications)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+    ctx, pg = await new_page(b, mobile=True, user_agent='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1')
+    await ctx.add_init_script('delete window.PushManager'); await sign_in(pg); await pg.evaluate("document.querySelector('nav [data-id=settings]').click()"); await pg.wait_for_timeout(200)
+    t = await pg.inner_text('#push-card')
+    check('iPhone in the browser: says to add the app to the home screen', 'home screen' in t and await pg.locator('#push-card button').count() == 0, t)
+    await ctx.close()
+
 async def tabbar(b):
     ctx, pg = await new_page(b, mobile=True, has_touch=False)
     await signed_in_with_sample(pg)
@@ -1010,14 +1053,15 @@ async def statuschips(b):
     await signed_in_with_sample(pg)
     await pg.click('nav >> text=Members'); await pg.wait_for_timeout(100)
     first = lambda: pg.eval_on_selector_all('#s-list .item b', 'e=>e.map(x=>x.textContent.split(" ")[0])')
-    await pg.click('[data-act=status][data-id=expired]'); exp = await first()
-    pressed = await pg.get_attribute('[data-act=status][data-id=expired]', 'aria-pressed')
+    check('three filters: All, To pay, Active', [' '.join(x.split()) for x in await pg.locator('[data-act=status]').all_inner_texts()] == ['All 9', 'To pay 7', 'Active 2'], await pg.locator('[data-act=status]').all_inner_texts())
+    check('the line above shows only the member count', (await pg.inner_text('main .sub')).strip() == '9 members')
+    await pg.click('[data-act=status][data-id=pay]'); pay = await first()
+    pressed = await pg.get_attribute('[data-act=status][data-id=pay]', 'aria-pressed')
     focused = await pg.evaluate("document.activeElement.dataset.id")
-    await pg.click('[data-act=status][data-id=soon]'); soon = await first()
-    label = await pg.inner_text('[data-act=status][data-id=soon]')
-    check('status chips filter and order members', exp == ['Sana', 'Karan'] and soon == ['Divya', 'Vikram', 'Neha']
-          and pressed == 'true' and await pg.get_attribute('[data-act=status][data-id=expired]', 'aria-pressed') == 'false'
-          and '3' in label and focused == 'expired', (exp, soon, pressed, label, focused))
+    await pg.click('[data-act=status][data-id=active]'); active = await first()
+    check('status chips filter and order members', pay == ['Sana', 'Karan', 'Rahul', 'Divya', 'Vikram', 'Neha', 'Imran'] and active == ['Arjun', 'Pooja']
+          and pressed == 'true' and await pg.get_attribute('[data-act=status][data-id=pay]', 'aria-pressed') == 'false'
+          and focused == 'pay', (pay, active, pressed, focused))
     await pg.fill('#s-search', 'zzz'); await pg.dispatch_event('#s-search', 'input')
     check('search applies inside a status chip', await pg.locator('#s-list .item').count() == 0)
     await pg.fill('#s-search', ''); await pg.dispatch_event('#s-search', 'input')
@@ -1029,7 +1073,9 @@ async def statuschips(b):
     check('row pills use the chip names', pills.get('Rahul') == 'Expires today' and pills.get('Imran') == 'Not paid yet', pills)
     out = await pg.evaluate("[...document.querySelectorAll('[data-act=status]')].filter(c=>c.getBoundingClientRect().right>innerWidth).length")
     check('every status chip is on screen at 412px', out == 0, out)
-    await pg.click('[data-act=status][data-id=expired]')
+    tops = await pg.eval_on_selector_all('[data-act=status]', 'e=>e.map(x=>Math.round(x.getBoundingClientRect().top))')
+    check('the filters fit on one row', len(set(tops)) == 1, tops)
+    await pg.click('[data-act=status][data-id=pay]')
     check('past-members link hidden inside a status chip', await pg.locator('[data-act=toggle-arch]').count() == 0)
     await pg.click('[data-act=status][data-id=all]')
     sw = await pg.evaluate('document.documentElement.scrollWidth')
@@ -1585,7 +1631,7 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
         only = [x for x in os.environ.get('E2E_ONLY', '').split(',') if x]  # e.g. E2E_ONLY=checkin,checkinapp
-        for suite in (core, collect, billing, resilience, tabbar, offline_sw, restore_safety, join, checkin, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, goals):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, push, restore_safety, join, checkin, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, goals):
             if only and suite.__name__ not in only: continue
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])

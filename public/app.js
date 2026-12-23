@@ -144,6 +144,7 @@ function flushRender(){clearTimeout(flushT);if(pendingRender&&!dlg.open&&!typing
 // After the box loses focus, wait for the tap that moved it (so the button under the finger isn't swapped out), then catch up.
 document.getElementById('main').addEventListener('focusout',()=>{if(pendingRender){clearTimeout(flushT);flushT=setTimeout(flushRender,400)}});
 addEventListener('click',()=>{if(pendingRender)setTimeout(flushRender,0)});
+let pushChecked=false;
 function onData(name,snap,sig,apply){
   if(!snap.metadata.fromCache){server[name]=true;retryN=0}
   let changed=!loaded[name];loaded[name]=true;
@@ -153,7 +154,7 @@ function onData(name,snap,sig,apply){
   if(phase==='loading'&&SOURCES.every(n=>loaded[n])&&(serverSynced||state.members.length)){phase='ready';changed=true}
   if(changed&&phase==='ready'&&serverSynced&&(rechain()||assignNumbers(state.members).length||synced.pub!==stable({plans:publicPlans(state.plans)})))save();
   if(changed&&phase==='ready')softRender();
-  if(changed&&phase==='ready'&&serverSynced)syncGreet();
+  if(changed&&phase==='ready'&&serverSynced){syncGreet();if(!pushChecked){pushChecked=true;pushRefresh()}}
 }
 // Two devices that took a payment for the same member offline both extended from the same paidUntil.
 // Once the server copy is complete, move the overlapping cover periods so both payments count.
@@ -279,6 +280,8 @@ async function doSignOut(){
     try{await Promise.race([waitForPendingWrites(db),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),8000))])}
     catch(e){if(!confirm("Some recent changes haven't reached the cloud yet. Sign out anyway? Those changes will be lost."))return}
   }
+  // a signed-out phone gets no more notifications
+  try{await Promise.race([pushDrop(),new Promise(r=>setTimeout(r,4000))])}catch(e){console.error(e)}
   stopSync();
   try{await terminate(db);await clearIndexedDbPersistence(db)}catch(e){}
   try{await signOut(auth)}catch(e){}
@@ -532,8 +535,7 @@ function viewMembers(){
     <button class="btn primary" data-act="member-new">+ Add member</button></div>`;
   const cur=state.members.filter(m=>m.active);
   if(cur.length){
-    const per=state.plans.map(p=>[p.name,cur.filter(m=>planOf(m).id===p.id).length]).filter(x=>x[1]);
-    h+=`<p class="sub" style="margin:2px 2px 10px"><b style="color:var(--ink)">${plural(cur.length,'member')}</b>${per.length>1?', '+per.map(([n,c])=>`${esc(n)} ${c}`).join(', '):''}</p>`;
+    h+=`<p class="sub" style="margin:2px 2px 10px"><b style="color:var(--ink)">${plural(cur.length,'member')}</b></p>`;
     const c=statusCounts(cur,today);
     h+=`<div class="chips" role="group" aria-label="Show members by status">${STATUS_FILTERS.map(k=>`<button type="button" class="fchip" data-act="status" data-id="${k}" aria-pressed="${ui.status===k}">${CHIP_LABEL[k]} <span class="n">${c[k]}</span></button>`).join('')}</div>`;
   }
@@ -625,6 +627,7 @@ function viewSettings(){
   <label class="field" style="margin:0 0 12px"><span>Seconds the welcome stays on a member's phone</span><input type="number" id="ck-screen" inputmode="numeric" min="10" max="60" value="${state.visitGoal.screen}"></label>
   ${goalCard()}
   <button class="item compact reports-row" style="margin-bottom:16px" data-act="tab" data-id="reports"><span class="grow"><b>Reports &amp; income</b><small>Income by month, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>
+  ${pushCard()}
   <div class="card"><h2>Backup</h2><p class="hint">Your data is safe in your account and on all your devices. A backup file is an extra copy, so download one now and then.</p>
     <div class="rowline"><button class="btn" data-act="backup">Download backup</button><span class="hint" style="margin:0">Last: ${lb?fmtDate(lb):'never'}</span></div></div>
   <div class="card"><h2>Account</h2><div class="rowline"><span class="grow" style="min-width:0;overflow-wrap:anywhere">${esc(user&&user.email||'')}${IS_PROD?'':` <span class="pill">${esc(ENV.name)}</span>`}</span><button class="btn sm" data-act="signout">Sign out</button></div>
@@ -634,6 +637,40 @@ function viewSettings(){
       <div class="row"><label class="btn sm">Restore from backup<input type="file" id="import-file" accept=".json,application/json" hidden></label>${state.members.length||IS_PROD?'':'<button class="btn sm" data-act="demo">Load sample data</button>'}<button class="btn sm danger" data-act="wipe">Erase all data</button></div>
       <p class="hint" style="margin-top:8px">Restoring a backup replaces everything on all devices.</p></details></div>`;
 }
+
+/* ---------- morning notification: one summary a day, on the phones that turn it on (tools/notify.mjs sends it) ---------- */
+const PUSH='kratos-push';                                    // {id, day}: this phone's doc in devices, and when its token was last checked
+const pushSaved=()=>{try{return JSON.parse(localStorage.getItem(PUSH))}catch(e){return null}};
+const pushOk=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+let pushBusy=false;
+function pushCard(){
+  const on=pushSaved()&&pushOk()&&Notification.permission==='granted';
+  const why=!pushOk()?(/iPhone|iPad/.test(navigator.userAgent)?'On iPhone, add this app to your home screen first: Share, then Add to Home Screen.':'This browser can’t show notifications.')
+    :Notification.permission==='denied'?'Notifications are blocked. Allow them for this app in your phone’s settings.':'';
+  return `<div class="card" id="push-card"><h2>Morning notification</h2><p class="hint">Who expires today or soon, who expired yesterday, and join requests. Sent each morning to this phone.</p>
+    ${why?`<p class="hint" style="margin:0"><b>${why}</b></p>`:`<button class="btn" data-act="${on?'push-off':'push-on'}"${pushBusy?' disabled':''}>${pushBusy?'One moment…':on?'Turn off':'Turn on'}</button>`}</div>`;
+}
+const deviceRef=id=>doc(db,...BASE,'devices',id);
+// Store this phone's token, and drop the one it replaces.
+async function pushStore(){
+  const t=await (await import('./push.js')).token(fbApp),id=await keyHash(t),was=pushSaved();
+  const b=writeBatch(db);b.set(deviceRef(id),{t});if(was&&was.id!==id)b.delete(deviceRef(was.id));await b.commit();
+  localStorage.setItem(PUSH,JSON.stringify({id,day:today}));
+}
+async function pushDrop(){
+  const was=pushSaved();if(!was)return;
+  const b=writeBatch(db);b.delete(deviceRef(was.id));await b.commit();localStorage.removeItem(PUSH);
+  await (await import('./push.js')).forget(fbApp).catch(e=>console.error(e));
+}
+async function pushDo(f,ok){
+  if(pushBusy)return;if(!navigator.onLine){toast('Connect to the internet first.');return}
+  pushBusy=true;render();
+  try{await f();toast(ok)}catch(e){console.error(e);toast('Couldn’t change notifications. Try again.')}
+  pushBusy=false;render();
+}
+// Tokens can change, so check once a day while the app is open.
+function pushRefresh(){const p=pushSaved();if(p&&p.day!==today&&pushOk()&&Notification.permission==='granted'&&navigator.onLine)pushStore().catch(e=>console.error(e))}
+if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{if(e.data&&e.data.open==='collect'&&!dlg.open)ACT.tab('collect')});
 
 function goalCard(){
   const g=state.visitGoal,off=g.on?'':' disabled',hol=g.holidays.filter(d=>d>=today);
@@ -1089,8 +1126,8 @@ function showQueue(){
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
 const csv=rows=>'﻿'+rows.map(r=>r.map(v=>{v=String(v??'');if(/^[=+\-@\t\r]/.test(v))v="'"+v;// stop Excel running a cell as a formula
     return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}).join(',')).join('\r\n');
-const EMPTY_STATUS={expired:'No current member has expired.',today:'Nobody’s plan ends today.',soon:'Nobody’s plan ends in the next 3 days.',active:'Nobody has more than 3 days left.',new:'Everyone has paid at least once.'};
-const CHIP_LABEL={all:'All',expired:'Expired',today:'Expires today',soon:'Expires soon',active:'Active',new:'Not paid yet'};
+const EMPTY_STATUS={pay:'All paid up.',active:'Nobody has more than 3 days left.'};
+const CHIP_LABEL={all:'All',pay:'To pay',active:'Active'};
 const STATUS_LABEL={new:'Not paid yet',active:'Active',soon:'Expires soon',today:'Expires today',expired:'Expired'};
 
 /* ---------- sample data (test environment only) ---------- */
@@ -1116,6 +1153,9 @@ function loadDemo(){
 const ACT={
   tab:id=>{tab=id;render();window.scrollTo(0,0)},
   signin:()=>signIn(),
+  // asked straight from the tap: iPhone ignores the request otherwise
+  'push-on':()=>Notification.requestPermission().then(p=>p==='granted'?pushDo(pushStore,'Morning notification on'):(render(),toast('Notifications are not allowed on this phone'))),
+  'push-off':()=>pushDo(pushDrop,'Morning notification off'),
   signout:()=>{if(phase==='ready'&&!confirm(`Sign out of ${GYM} on this device?`))return;doSignOut()},
   'dlg-close':()=>dlg.close(),
   'toggle-arch':()=>{ui.showArchived=!ui.showArchived;render()},

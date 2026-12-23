@@ -29,6 +29,11 @@ Billing is rolling, not by calendar month. Each member has a `paidUntil` date (t
 - Status: **Active**, **Expires soon** (1 to 3 days left), **Expires today**, **Expired**, **Not paid yet** (never paid).
 - Plans are edited in Settings. Seeded with Monthly (₹1,000, 1 month, joining fee ₹1,000) and
   Quarterly (₹3,000, 3 months, no joining fee).
+- **Members** has three filters: All, To pay (expired, ending within 3 days or never paid, most urgent first) and Active.
+- **Morning notification** (Settings, per phone): one summary with counts only. `tools/notify.mjs` sends it, run by
+  `.github/workflows/notify.yml`. GitHub runs the schedule from `main` only, so daily sending is for PROD. It can be late,
+  and GitHub pauses it after 60 days without a commit (Actions, Morning notification, Enable). On TEST, re-run its last run.
+  Push tokens are in `studios/kratos/devices`, readable by the owner only.
 - The To collect screen lists members expiring in 3 days, expiring today, and expired (with days
   overdue). "Send reminders" opens one WhatsApp chat at a time with the message filled in.
 - The Members screen has status chips: All, Expired, Expires today, Expires soon, Active and Not paid

@@ -1,0 +1,41 @@
+name: Morning notification
+
+# Sends the owner's phones one summary: who expires today or soon, who expired yesterday, join requests.
+# GitHub runs the schedule from main only, so the daily run is for PROD. It can be late, and GitHub pauses it after
+# 60 days without a commit (Actions tab, this workflow, Enable). On TEST it runs when these files change; re-run
+# that run to send again.
+on:
+  schedule:
+    - cron: '47 1 * * *'   # 07:17 in India
+  push:
+    branches: [dev]
+    paths: [tools/notify.mjs, .github/workflows/notify.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ github.ref_name == 'main' && 'prod' || 'test' }}
+    env:
+      TARGET: ${{ github.ref_name == 'main' && 'prod' || 'test' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Send
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          SA_FILE: ${{ runner.temp }}/sa.json
+          ALWAYS: ${{ github.event_name != 'schedule' }}   # a run started by hand always sends, to test it
+        run: |
+          printf '%s' "$SA" > "$SA_FILE"
+          export PROJECT=$(node -e "globalThis.window={};require('./env/'+process.env.TARGET+'.js');process.stdout.write(window.KRATOS_ENV.firebase.projectId)")
+          node tools/notify.mjs
+      - name: Clean up credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"

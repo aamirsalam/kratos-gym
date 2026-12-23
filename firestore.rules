@@ -151,6 +151,13 @@ service cloud.firestore {
               ? request.resource.data.t == 1
               : request.resource.data.t == resource.data.t + 1 && request.resource.data.d > resource.data.d && request.resource.data.no == resource.data.no)));
       }
+      // Phones that get the morning notification: a push token under its own SHA-256 (see tools/notify.mjs).
+      match /devices/{id} {
+        allow read, delete: if allowed();
+        allow create, update: if allowed() && id.matches('^[0-9a-f]{64}$')
+          && request.resource.data.keys().hasOnly(['t'])
+          && request.resource.data.t is string && request.resource.data.t.size() > 0 && request.resource.data.t.size() <= 500;
+      }
       match /joinRequests/{id} {
         allow read, delete: if allowed();
         // consent: sent only by join pages cached before the plan choice replaced the tick box.
