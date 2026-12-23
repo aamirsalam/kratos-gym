@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { phone10, visitId, atMs, dayOf, todayVisits, memberVisits, keyHash, greetId, firstName, memberNoOf, assignNumbers, visitIdNo } from '../public/visits.js';
+import { phone10, visitId, atMs, dayOf, todayVisits, memberVisits, keyHash, greetId, firstName, memberNoOf, assignNumbers, visitIdNo , addSeen, lastSeen, absenceOf, cleanAbsence } from '../public/visits.js';
 
 const at = (d, h = 9) => new Date(`${d}T${String(h).padStart(2, '0')}:00:00`).getTime();
 
@@ -120,4 +120,38 @@ test('assignNumbers never gives out an ID again, even after its member is delete
   assert.deepEqual(assignNumbers([{ id: 'a', memberNo: 3 }, { id: 'n' }], 9), [{ id: 'n', memberNo: 10 }]);
   assert.deepEqual(assignNumbers([{ id: 'a', memberNo: 12 }, { id: 'n' }], 9), [{ id: 'n', memberNo: 13 }]);
   assert.deepEqual(assignNumbers([{ id: 'n' }], undefined), [{ id: 'n', memberNo: 1 }]);
+});
+
+test('addSeen keeps the last 3 days a member came, by ID or by phone for old visits', () => {
+  const last = addSeen({ 12: ['2026-12-10'] }, [
+    { no: 12, at: at('2026-12-14', 6) }, { no: 12, at: at('2026-12-14', 18) }, { no: 12, at: at('2026-12-12') }, { no: 12, at: at('2026-12-11') },
+    { no: null, phone: '9876543210', at: at('2026-12-01') }, { no: 5, at: NaN }]);
+  assert.deepEqual(last, { 12: ['2026-12-14', '2026-12-12', '2026-12-11'], 9876543210: ['2026-12-01'] });
+});
+
+test('lastSeen: newest of stored days and today’s visits, skipping removed ones; null when never checked in', () => {
+  const m = { memberNo: 12, phone: '98765 43210' }, last = { 12: ['2026-12-14', '2026-12-10'], 9876543210: ['2026-12-01'] };
+  assert.equal(lastSeen(m, last, []), '2026-12-14');
+  assert.equal(lastSeen(m, last, [{ no: 12, at: at('2026-12-20') }]), '2026-12-20');
+  assert.equal(lastSeen(m, last, [], new Set(['2026-12-14_12'])), '2026-12-10');
+  assert.equal(lastSeen(m, { 9876543210: ['2026-12-01'] }, []), '2026-12-01');
+  assert.equal(lastSeen({ memberNo: 3, phone: '' }, last, []), null);
+});
+
+test('absenceOf: absent after more than 5 days, stopped coming from 20 days, nothing for never checked in', () => {
+  const s = { absent: 5, gone: 20 }, on = d => absenceOf(d, '2026-12-23', s);
+  assert.equal(on('2026-12-23'), null);
+  assert.equal(on('2026-12-18'), null);           // 5 days
+  assert.equal(on('2026-12-17'), 'absent');       // 6 days
+  assert.equal(on('2026-12-04'), 'absent');       // 19 days
+  assert.equal(on('2026-12-03'), 'gone');         // 20 days
+  assert.equal(on(null), null);
+});
+
+test('cleanAbsence keeps the two numbers sane and in order', () => {
+  assert.deepEqual(cleanAbsence(undefined), { absent: 5, gone: 20 });
+  assert.deepEqual(cleanAbsence({ absent: '7', gone: '15' }), { absent: 7, gone: 15 });
+  assert.deepEqual(cleanAbsence({ absent: 10, gone: 4 }), { absent: 10, gone: 12 });
+  assert.deepEqual(cleanAbsence({ absent: 0, gone: 999 }), { absent: 5, gone: 45 });
+  assert.deepEqual(cleanAbsence({ absent: 99, gone: 'x' }), { absent: 30, gone: 32 });
 });

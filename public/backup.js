@@ -3,7 +3,7 @@
 // Throws an Error with a plain message if the file is not usable.
 import { isRealDate, SEED_PLANS, todayStr as today } from './billing.js';
 import { cleanProfile } from './fields.js';
-import { memberNoOf } from './visits.js';
+import { memberNoOf, cleanAbsence } from './visits.js';
 
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const MAX = { members: 5000, payments: 200000, plans: 20, enquiries: 5000 };
@@ -86,6 +86,8 @@ export function sanitizeBackup(d, defaults) {
   out.waTemplate = str(d.waTemplate, 1000) || defaults.waTemplate;
   out.receiptTemplate = str(d.receiptTemplate, 1000) || defaults.receiptTemplate;
   out.marketingTemplate = str(d.marketingTemplate, 1000) || defaults.marketingTemplate;
+  out.absentTemplate = str(d.absentTemplate, 1000) || defaults.absentTemplate;
+  out.absence = cleanAbsence(d.absence);
   out.lastBackup = typeof d.lastBackup === 'string' && !Number.isNaN(Date.parse(d.lastBackup)) ? d.lastBackup : null;
   return out;
 }
