@@ -480,15 +480,29 @@ function inTodayRow(){
 const stayed=ms=>{const m=Math.max(0,Math.round(ms/6e4)),h=Math.floor(m/60);return h?`${h} h ${m%60} min`:`${m} min`};
 const leftText=v=>v.out?`Left ${timeOf(v.out)}, stayed ${stayed(v.out-v.at)}`:'';
 const visitWho=v=>v.member?`#${v.member.memberNo} ${v.member.name}`:v.no?`#${v.no}`:'';
+// One line for the person, one for the visit. The status shows only when there is something to collect.
+function visitRow(v){
+  const m=v.member,who=m?m.name:v.no?`#${v.no}, not a member`:'Not a member';
+  return `<li><span class="grow"><b>${esc(who)}</b><small>${m?`#${m.memberNo}, `:!v.no&&v.phone?esc(fmtPhone(v.phone))+', ':''}<time>${timeOf(v.at)}</time>${v.how==='desk'?', at the desk':''}</small>${v.out?`<small>${leftText(v)}</small>`:''}${m&&m.active&&!paidUp(m)?statusChip(m):''}</span>
+    <button type="button" class="dlg-x vdel" data-act="visit-del" data-id="${esc(v.id)}" aria-label="Remove ${esc(who)}, ${timeOf(v.at)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></button></li>`;
+}
+function showDay(d){
+  if(!isRealDate(d)||d>today)return;
+  if(d<histFrom()){toast(`Check-ins go back ${HIST} days`);return}
+  if(d===today)inTodayDlg();else if(dayView&&dayView.d===d&&!dayView.err)inTodayDlg(d);else{dayView={d,list:null,err:false};inTodayDlg(d);dayVisits(d)}
+}
 function inTodayDlg(d=today){
   const live=d===today, dv=!live&&dayView&&dayView.d===d?dayView:null;
   const list=live?todayVisits(visits,state.members,today):dv&&dv.list?todayVisits(dv.list,state.members,d):null, inNow=live?list.filter(v=>!v.out).length:0;
   const body=!live&&dv&&dv.err?'<p class="hint">Couldn’t load that day. Check the connection and pick it again.</p>'
     :!list?'<p class="hint">Loading…</p>'
-    :list.length?`<p class="hint">${plural(list.length,'person','people')}${live?`, ${inNow} in now`:''}</p><ul class="vlist">${list.map(v=>`<li><time class="vt">${timeOf(v.at)}</time><span class="grow"><b>${v.member?esc(visitWho(v)):v.no?`${esc(visitWho(v))}, not a member`:'Not a member'}</b>${!v.member&&v.phone?`<small>${esc(fmtPhone(v.phone))}</small>`:''}${v.out?`<small>${leftText(v)}</small>`:''}${v.how==='desk'?'<small>At the desk</small>':''}<span class="vact">${v.member&&v.member.active?statusChip(v.member):''}<button class="btn sm ghost" data-act="visit-del" data-id="${esc(v.id)}">Remove</button></span></span></li>`).join('')}</ul>`
+    :list.length?`<p class="hint vsum">${plural(list.length,'person','people')}${live?`, ${inNow} in now`:''}</p><ul class="vlist">${list.map(visitRow).join('')}</ul>`
     :`<p class="hint">${live?'No one yet today.':'No check-ins that day.'}</p>`;
+  const had=dlg.open&&document.activeElement?.dataset.act==='v-step'?document.activeElement.dataset.id:'';   // the arrow in use keeps the focus when the day loads
+  const step=(n,label,path,off)=>`<button type="button" class="dlg-x" data-act="v-step" data-id="${n}" aria-label="${label}"${off?' disabled':n<0?' autofocus':''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></button>`;
   openDlg(`<h2>${live?'In today':'Check-ins, '+esc(fmtDay(d))}</h2>
-    <label class="field vday"><span>Day</span><input type="date" id="v-day" value="${d}" min="${histFrom()}" max="${today}"></label><p class="hint" style="margin-top:-6px">Any day in the last ${HIST} days.</p><label hidden></label>${body}`,()=>false,true);
+    <div class="vday">${step(-1,'Day before','M15 5l-7 7 7 7',d<=histFrom())}<input type="date" id="v-day" aria-label="Day" value="${d}" min="${histFrom()}" max="${today}">${step(1,'Day after','M9 5l7 7-7 7',live)}</div>${body}`,()=>false,true);
+  if(had)(dlg.querySelector(`[data-act=v-step][data-id="${had}"]:not(:disabled)`)||dlg.querySelector('[data-act=v-step]:not(:disabled)'))?.focus();
 }
 // A desk check-in counts toward the member's visit goal, like a scan at the door (the owner writes it, without the key).
 async function deskGoal(no){
@@ -796,7 +810,7 @@ function openDlg(html,onSubmit,pop){
   dlg.innerHTML=`<form>${html}</form>`;dlgSubmit=onSubmit;
   if(dlg.open)return;
   dlg.classList.toggle('pop',!!pop);dlg.style.transformOrigin='';dlg.showModal();
-  if(document.activeElement?.classList.contains('dlg-x'))dlg.querySelector('input,select,textarea,button:not(.dlg-x)')?.focus();
+  if(document.activeElement?.matches('.dlg-x:not([autofocus])'))dlg.querySelector('input,select,textarea,button:not(.dlg-x)')?.focus();
   if(pop&&opener&&opener.isConnected&&!dlg.contains(opener)){
     dlg.style.animation='none';const r=dlg.getBoundingClientRect(),b=opener.getBoundingClientRect();dlg.style.animation='';
     dlg.style.transformOrigin=`${b.left+b.width/2-r.left}px ${b.top+b.height/2-r.top}px`;
@@ -1206,6 +1220,7 @@ const ACT={
     const v={id:vid,phone:'',no,at:Date.now(),out:null,how:'desk'};deskPending.set(vid,v);if(!visits.some(x=>x.id===vid))visits.push(v);render();toast(m.name+' checked in');
     deskGoal(no)},
   // The desk removes a check-in made by mistake.
+  'v-step':n=>{showDay(addDays(document.getElementById('v-day').value||today,Number(n)))},
   'visit-del':id=>{const d=document.getElementById('v-day')?.value||today,src=d===today?visits:(dayView&&dayView.list)||[];
     const v=todayVisits(src,state.members,d).find(x=>x.id===id);if(!v||!db)return;
     // gone from every list now; the delete is written when Undo runs out
@@ -1308,7 +1323,7 @@ document.addEventListener('keydown',e=>{const t=e.target;if((e.key==='Enter'||e.
 document.addEventListener('click',e=>{const t=e.target.closest('[data-act]');if(!t)return;opener=t;if(t.tagName==='A')e.preventDefault();const f=ACT[t.dataset.act];if(f)f(t.dataset.id,t)});
 const previewMember=()=>sampleMember();
 document.addEventListener('change',e=>{
-  if(e.target.id==='v-day'){const d=e.target.value;if(!isRealDate(d)||d>today)return;if(d<histFrom()){toast(`Check-ins go back ${HIST} days`);return}if(d===today)inTodayDlg();else if(dayView&&dayView.d===d&&!dayView.err)inTodayDlg(d);else{dayView={d,list:null,err:false};inTodayDlg(d);dayVisits(d)}return}
+  if(e.target.id==='v-day'){showDay(e.target.value);return}
   const t=e.target;
   if(t.id==='r-month'&&t.value){ui.month=t.value;render()}
   else if(t.id==='ck-screen'){state.visitGoal=cleanGoal({...state.visitGoal,screen:t.value});save();render();toast(`Welcome shows for ${state.visitGoal.screen} seconds`)}
