@@ -119,20 +119,20 @@ export function chainCover(payments, memberId, daysOf = () => 0) {
   return { changed, paidUntil: end };
 }
 
-// Members tab filter chips. 'all' and 'new' sort by name; expired shows the most recently expired first;
-// the rest show whoever runs out soonest first.
-export const STATUS_FILTERS = ['all', 'expired', 'today', 'soon', 'active', 'new'];
+// Members tab filter chips. 'pay' is everyone to collect from: expired (most recent first), ending today,
+// ending in 1-3 days, then never paid. 'active' shows whoever runs out soonest first, 'all' sorts by name.
+export const STATUS_FILTERS = ['all', 'pay', 'active'];
+const PAY_ORDER = ['expired', 'today', 'soon', 'new'];
 const byName = (a, b) => a.name.localeCompare(b.name);
 export function filterByStatus(members, key, today) {
-  const list = key === 'all' ? [...members] : members.filter(m => statusOf(m.paidUntil, today) === key);
-  if (key === 'expired') return list.sort((a, b) => b.paidUntil.localeCompare(a.paidUntil) || byName(a, b));
-  if (key === 'today' || key === 'soon' || key === 'active') return list.sort((a, b) => a.paidUntil.localeCompare(b.paidUntil) || byName(a, b));
-  return list.sort(byName);
+  if (key === 'all') return [...members].sort(byName);
+  const rank = m => PAY_ORDER.indexOf(statusOf(m.paidUntil, today)), until = m => m.paidUntil || '';
+  return members.filter(m => (rank(m) < 0) === (key === 'active')).sort((a, b) =>
+    rank(a) - rank(b) || (rank(a) === 0 ? until(b).localeCompare(until(a)) : until(a).localeCompare(until(b))) || byName(a, b));
 }
 export function statusCounts(members, today) {
-  const c = { all: members.length, expired: 0, today: 0, soon: 0, active: 0, new: 0 };
-  members.forEach(m => { c[statusOf(m.paidUntil, today)]++; });
-  return c;
+  const active = members.filter(m => statusOf(m.paidUntil, today) === 'active').length;
+  return { all: members.length, pay: members.length - active, active };
 }
 
 // WhatsApp number: digits only, 10-digit Indian numbers get the 91 prefix. '' when too short to be real.

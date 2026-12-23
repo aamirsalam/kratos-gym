@@ -199,14 +199,11 @@ test('filters and sorts by status', () => {
     { id: 'n', name: 'Ned', paidUntil: null },
   ];
   const ids = k => filterByStatus(ms, k, T).map(m => m.id);
-  assert.deepEqual(STATUS_FILTERS, ['all', 'expired', 'today', 'soon', 'active', 'new']);
-  assert.deepEqual(ids('expired'), ['e2', 'e1']);
-  assert.deepEqual(ids('today'), ['t']);
-  assert.deepEqual(ids('soon'), ['s1', 's2']);
+  assert.deepEqual(STATUS_FILTERS, ['all', 'pay', 'active']);
+  assert.deepEqual(ids('pay'), ['e2', 'e1', 't', 's1', 's2', 'n']);        // expired (latest first), today, soon, never paid
   assert.deepEqual(ids('active'), ['a']);
-  assert.deepEqual(ids('new'), ['n']);
   assert.deepEqual(ids('all'), ['e2', 'a', 'n', 's1', 's2', 't', 'e1']);   // by name
-  assert.deepEqual(statusCounts(ms, T), { all: 7, expired: 2, today: 1, soon: 2, active: 1, new: 1 });
+  assert.deepEqual(statusCounts(ms, T), { all: 7, pay: 6, active: 1 });
 });
 
 test('phone helpers', () => {

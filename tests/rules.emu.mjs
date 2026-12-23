@@ -274,6 +274,18 @@ t('goal progress: written with the check-in code only after a visit, one step at
   assert.ok(ok(await del('owner', sp)));
 });
 
+t('notification phones: only the owner may read, add or remove one', async () => {
+  const p = `studios/kratos/devices/${'b'.repeat(64)}`;
+  assert.ok(ok(await write('owner', p, { t: 'token' })));
+  assert.ok(ok(await list('owner', 'studios/kratos/devices')));
+  for (const who of ['public', 'stranger', 'unverified']) {
+    assert.ok(!ok(await read(who, p)), who + ' read a token');
+    assert.ok(!ok(await write(who, p, { t: 'x' })), who + ' wrote a token');
+    assert.ok(!ok(await del(who, p)), who + ' deleted a token');
+  }
+  assert.ok(ok(await del('owner', p)));
+});
+
 t('greeting names: anyone may get one by its id, only the owner may list or write them', async () => {
   const gpath = `studios/kratos/greet/${'a'.repeat(64)}`;
   assert.ok(ok(await write('owner', gpath, { n: 'Meera' })));
