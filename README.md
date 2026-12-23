@@ -22,6 +22,8 @@ Billing is rolling, not by calendar month. Each member has a `paidUntil` date (t
   28 Jan, due 28 Feb. A 31st falls on the last day of a shorter month. Paying early or late keeps the date; after a full
   month away it restarts from the payment. A first payment counts from the joining date if that is less than a month back.
   Plans of other lengths, such as 15 days, count days and restart when paid late.
+- Add member has **Last paid on** for someone who paid before they were added: it records that payment on its own date,
+  counts the plan from that day and adds no joining fee.
 - The joining fee (Monthly plan: ₹1,000) is charged on a member's first payment only, as its own record.
 - Status: **Active**, **Expires soon** (1 to 3 days left), **Expires today**, **Expired**, **Not paid yet** (never paid).
 - Plans are edited in Settings. Seeded with Monthly (₹1,000, 1 month, joining fee ₹1,000) and
