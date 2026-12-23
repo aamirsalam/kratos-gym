@@ -300,6 +300,13 @@ const olderOf=id=>older.all?older.all.filter(p=>p.memberId===id):older.mine.get(
 const paysOf=id=>[...state.payments.filter(p=>p.memberId===id),...olderOf(id)];
 const allPays=()=>older.all?[...state.payments,...older.all]:state.payments;
 const hasPlanPayment=id=>paysOf(id).some(p=>p.kind==='plan');
+// A payment dated before PAY_CUT is written on its own and kept with the older ones: the live list would drop it.
+function addPayment(p){
+  if(p.date>=PAY_CUT){state.payments.push(p);return}
+  const {id,...d}=clean(p),b=writeBatch(db);b.set(doc(db,...BASE,'payments',id),d);
+  b.commit().catch(e=>{console.error(e);toast('Could not save the payment. Try again when online.')});
+  if(older.all)older.all.push(p);else older.mine.set(p.memberId,[...olderOf(p.memberId),p]);
+}
 async function loadOlderFor(id){
   if(olderKnown(id)||!db)return;
   const s=await getDocs(query(collection(db,...BASE,'payments'),where('memberId','==',id)));
@@ -928,8 +935,10 @@ function memberForm(m,prefill={},scanned=new Set(),note=''){
     ${fl('phone','Phone, for WhatsApp reminders',`<input name="phone" type="tel" inputmode="tel" maxlength="20" value="${val('phone')}" placeholder="98765 43210">`)}
     <label class="field"><span>Plan</span><select name="planId">${planOptions(v.planId)}</select></label>
     ${fl('joined','Joined on',`<input name="joined" type="date" required value="${val('joined')}">`)}
-    ${canSetPaid?`<label class="field"><span>Already paid until (optional)</span><input name="paidUntil" type="date" value="${esc(v.paidUntil||'')}"></label>
-    <p class="hint" style="margin:-6px 0 0">Only if they paid before you used this app.</p>`:''}
+    ${canSetPaid?`<label class="field"><span>Last paid on (optional)</span><input name="lastPaid" type="date" max="${today}" value="${val('lastPaid')}"></label>
+    <div id="lp-more" hidden><div class="bar" style="margin:0"><label class="field grow"><span>Amount paid (₹)</span><input name="lastAmount" type="number" min="0" inputmode="numeric" value="${val('lastAmount')}"></label>
+      <label class="field grow"><span>Mode</span><select name="lastMode">${MODES.map(x=>`<option${x===(v.lastMode||ui.lastMode)?' selected':''}>${x}</option>`).join('')}</select></label></div>
+      <div class="paybox" id="lp-summary" style="margin-top:12px" aria-live="polite"></div></div>`:''}
     <label class="field"><span>Notes (optional)</span><textarea name="notes" rows="2" maxlength="500">${val('notes')}</textarea></label>
     <details class="more"${isNew||scanned.size?' open':''}><summary>Admission details</summary>
       <div class="pair">${tx('admissionNo','Admission no.',20)}${fl('age','Age when joining',`<input name="age" type="number" inputmode="numeric" min="5" max="100" autocomplete="off" value="${val('age')}">`)}</div>
@@ -948,14 +957,34 @@ function memberForm(m,prefill={},scanned=new Set(),note=''){
     if(!d.name||!isRealDate(d.joined))return false;
     const raw=Object.fromEntries(PROFILE.map(f=>[f.key,(fd.get(f.key)??'').trim()]));
     for(const k of ['phone2','guardianPhone'])if(normPhone(raw[k])===null)return fieldErr(k,'Enter a 10-digit phone or leave empty.');
-    if(canSetPaid){const pu=fd.get('paidUntil')||'';if(pu&&!isRealDate(pu)){toast('Check the paid-until date');return false}d.paidUntil=pu||null}
+    // a payment made before they were added here: recorded like any other, counted from the day they paid, with no joining fee
+    const paidOn=canSetPaid?fd.get('lastPaid')||'':'',pl=planById(d.planId)||planOf(m),paidAmt=Math.max(0,Number(fd.get('lastAmount'))||0);
+    if(paidOn){
+      if(!isRealDate(paidOn)||paidOn>today)return fieldErr('lastPaid','Pick today or an earlier date.');
+      if(d.joined>paidOn)return fieldErr('joined','This is after the last payment. Check the date.');
+      if((paidAmt===0||paidAmt>pl.price*5)&&!confirm(`Save a payment of ${rupee(paidAmt)}? The ${pl.name} plan is ${rupee(pl.price)}.`))return false;
+    }
+    const addLastPaid=x=>{if(!paidOn)return;
+      const [p]=paymentRecords({member:{id:x.id,paidUntil:null},plan:pl,payments:[],date:paidOn,amount:paidAmt,joinFee:0,mode:fd.get('lastMode'),newId:uid});
+      p.prevPaidUntil=x.paidUntil||null;addPayment(p);x.paidUntil=p.coverEnd;ui.lastMode=p.mode};
     // terms: a tick keeps or records paper acceptance; untick removes it. Online acceptance is never touched here.
     const terms=m.termsHow==='online'?null:fd.get('termsPaper')?(m.termsHow==='paper'?{termsAt:m.termsAt,termsVersion:m.termsVersion,termsHow:'paper'}:{termsAt:today,termsVersion:TERMS_VERSION,termsHow:'paper'}):{};
     const prof=cleanProfile({...raw,...terms});
-    if(isNew){const id=uid();state.members.push({id,active:true,...d,...prof});return ()=>memberAdded(id)}
-    else{const t=memberById(m.id)||m;Object.assign(t,d);PROFILE.forEach(f=>delete t[f.key]);if(terms)TERMS_KEYS.forEach(k=>delete t[k]);Object.assign(t,prof)}});
+    if(isNew){const id=uid(),x={id,active:true,...d,paidUntil:null,...prof};state.members.push(x);addLastPaid(x);return ()=>memberAdded(id)}
+    else{const t=memberById(m.id)||m;Object.assign(t,d);addLastPaid(t);PROFILE.forEach(f=>delete t[f.key]);if(terms)TERMS_KEYS.forEach(k=>delete t[k]);Object.assign(t,prof)}});
   const form=dlg.querySelector('form'),dupe=form.querySelector('#mf-dupe');
   const upd=()=>{const w=dupesFor({name:form.elements.name.value,phone:form.elements.phone.value,admissionNo:form.elements.admissionNo.value},m.id);dupe.textContent=w.join(' ')};
+  // Last paid on: the amount follows the plan until it is typed over, and the paid-until date shows before saving
+  const f=form.elements,lp=f.lastPaid;let own=!!lp&&!!lp.value&&!state.plans.some(p=>p.price===Number(f.lastAmount.value));
+  const updPaid=()=>{if(!lp)return;
+    const p=planById(f.planId.value)||planOf(m),on=lp.value;form.querySelector('#lp-more').hidden=!on;
+    if(!own)f.lastAmount.value=p.price;
+    if(!isRealDate(on))return;
+    const c=coverFor(null,on,p.days),s=statusOf(c.coverEnd,today);
+    form.querySelector('#lp-summary').innerHTML=`<span>Paid until</span><b>${fmtDate(c.coverEnd)}</b><small>${s==='active'?'':STATUS_LABEL[s]+'. '}Recorded as a payment on ${fmtDate(on)}</small>`};
+  form.addEventListener('input',e=>{if(e.target===f.lastAmount)own=true;else if(e.target===lp||e.target===f.planId)updPaid()});
+  if(lp)lp.addEventListener('change',()=>{if(isRealDate(lp.value)&&lp.value<=today&&f.joined.value>lp.value)f.joined.value=lp.value});
+  updPaid();
   form.addEventListener('input',e=>{
     const l=e.target.closest('label.scanned');if(l){l.classList.remove('scanned');l.querySelector('.from-scan').remove()}   // checked now
     if(['name','phone','admissionNo'].includes(e.target.name))upd()});upd();
@@ -988,7 +1017,7 @@ function memberAdded(id){
   openDlg(`<h2>Member added</h2>
     <div class="paybox newid" role="status"><span>${esc(m.name)}</span><b>${m.memberNo||'—'}</b><small>Member ID, used to check in</small></div>
     ${waNumber(m.phone)&&m.memberNo?`<button type="button" class="btn" data-act="welcome" data-id="${esc(id)}">Send welcome on WhatsApp</button>`:''}
-    <div class="dlg-actions"><button type="button" class="btn ghost" data-act="dlg-close">Done</button>${m.paidUntil?'':`<button type="button" class="btn primary" data-act="pay" data-id="${esc(id)}">Take payment</button>`}</div>`,()=>false);
+    <div class="dlg-actions"><button type="button" class="btn ghost" data-act="dlg-close">Done</button>${paidUp(m)?'':`<button type="button" class="btn primary" data-act="pay" data-id="${esc(id)}">Take payment</button>`}</div>`,()=>false);
 }
 const dlgMember=()=>payMember;
 function payForm(mid){
