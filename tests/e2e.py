@@ -809,7 +809,8 @@ async def welcome(b):
     card = await pg.inner_text('.done.wait')
     check('a known phone opens on a welcome by name with the ID and what is happening', 'Hi Meera' in card and 'Member ID 12' in card and 'Checking you in' in card, card)
     check('nothing is saved yet, and Not you? is offered', not visits(await fs(pg)) and await pg.locator('.wait [data-act=not-me]').count() == 1)
-    top = await pg.evaluate("document.querySelector('.done h1').getBoundingClientRect().top")
+    # measured once the card's own entrance (0.22 s) is over, or a slow machine catches it part way
+    top = await pg.evaluate("Promise.all(document.querySelector('.done').getAnimations().map(x=>x.finished)).then(()=>document.querySelector('.done h1').getBoundingClientRect().top)")
     await pg.wait_for_selector(done)
     check('then the same card says checked in, with a tick', f'{today}_12' in visits(await fs(pg)) and await pg.inner_text('.done h1') == 'Hearty welcome Meera'
           and "You're checked in." in await pg.inner_text('.done') and await pg.locator('.done.ok .mark.ok').count() == 1)
