@@ -45,6 +45,13 @@ button.link{background:none;color:var(--accent-text);min-height:48px;margin-top:
 @keyframes pop{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:none}}
 .done{animation:pop .22s cubic-bezier(.23,1,.32,1)}
 @media (prefers-reduced-motion:reduce){.done{animation:none}}
+/* the ring on a card: turns while it checks in, then becomes the green tick in the same place */
+.mark{width:56px;height:56px;margin:0 0 16px;border-radius:50%;border:4px solid var(--line);border-top-color:var(--accent-text);animation:turn .8s linear infinite}
+.mark.ok{border:0;background:var(--ok);animation:tick .32s cubic-bezier(.22,1,.36,1)}
+.mark svg{display:block;width:100%;height:100%;fill:none;stroke:var(--bg);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+@keyframes turn{to{transform:rotate(1turn)}}
+@keyframes tick{from{opacity:0;transform:scale(.8)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.mark,.mark.ok{animation:none}}
 /* Visit goal block (wins.js). Motion uses transform and opacity only, from these tokens. */
 :root{--gold:#ffc94d;--dur-fast:200ms;--dur-base:300ms;--ease-out:cubic-bezier(.22,1,.36,1);--ease-pop:cubic-bezier(.34,1.56,.64,1)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0}
