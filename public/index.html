@@ -109,6 +109,20 @@ details.more[open] summary::after{transform:rotate(-135deg)}
 .scan-btn{width:100%;justify-content:center;gap:10px;min-height:52px;margin:0 0 14px;border-style:dashed}
 .scan-btn+.scan-pick{margin-top:-6px;min-height:44px;border-style:solid}
 .scan-note{margin:-8px 0 0;color:var(--muted);font-size:14px;outline:none}
+/* photo strip after a scan: stays at the top while the form scrolls, and boxes the value of the field in focus */
+.scan-mark{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
+.peek-go{font-size:13px;padding:8px 0;margin:-8px 0}
+.peek{position:sticky;top:0;z-index:2;display:block;margin:-4px -20px 0;padding:8px 20px 10px;border:0;border-bottom:1px solid var(--line);background:var(--card);color:inherit;font:inherit;text-align:left;cursor:zoom-in}
+.peek.big{cursor:zoom-out}
+.peek-win{position:relative;display:block;height:136px;overflow:hidden;border-radius:10px;background:#000;transition:height var(--dur-base) var(--ease-out)}
+.peek.big .peek-win{height:min(320px,45dvh)}
+.peek-win img{position:absolute;left:0;top:0;width:100%;height:auto;max-width:none;transform-origin:0 0;transition:transform var(--dur-base) var(--ease-out)}
+.peek-box{position:absolute;left:0;top:0;width:0;height:0;border:2px solid var(--up);border-radius:6px;box-shadow:0 0 0 100vmax color-mix(in srgb,#000 40%,transparent);pointer-events:none;
+  transition:transform var(--dur-base) var(--ease-out),width var(--dur-base) var(--ease-out),height var(--dur-base) var(--ease-out),opacity var(--dur-fast) var(--ease-out)}
+.peek.nobox .peek-box{opacity:0}
+.peek-cap{display:flex;justify-content:space-between;gap:12px;margin-top:6px;font-size:13px;color:var(--muted)}
+.peek-what{color:var(--ink);font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.peek-hint{flex:none}
 .empty .scan-btn{width:auto;margin:0}
 .pname{font-family:var(--font-display);font-size:24px;font-weight:700;margin:0;overflow-wrap:break-word;min-width:0}
 dialog{border:1px solid var(--line);border-radius:18px;padding:0;width:min(480px,calc(100vw - 32px));background:var(--card);color:var(--ink);box-shadow:0 20px 60px color-mix(in srgb,var(--shadow) 60%,transparent)}

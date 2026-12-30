@@ -11,6 +11,9 @@
     month; Google doesn't train on customer data. Needs billing enabled on the project.
   - **Azure AI Document Intelligence**, free F0 tier of about 500 pages a month.
 - Nothing is implemented yet. Raise this before changing the scan or launching to more gyms.
+- Photo highlights (Dec 2026): the scan also asks Gemini for a box per field (`boxes`, 0 to 1000) and Add
+  member shows a strip of the photo that boxes the field in focus. Same photo, same request; nothing new is sent
+  or stored. Box mapping is in `public/fields.js` (`toBox`, `pickBoxes`) and `public/peek.js`.
 
 ## Work log and handoff (updated 21 Dec 2026)
 
