@@ -1809,11 +1809,93 @@ async def goals(b):
     check('no JS errors (confetti off)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
+async def scan_peek(b):
+    # photo highlights: after a scan with boxes, Add member keeps the photo in a strip and boxes the field in focus
+    ctx, pg = await new_page(b, mobile=True)
+    form = os.path.join(ROOT, 'tests', 'fixtures', 'fake-form-1.jpg')
+    await signed_in_with_sample(pg); await pg.set_viewport_size({'width': 390, 'height': 844})
+    await pg.evaluate("window.__revoked=0;const r=URL.revokeObjectURL;URL.revokeObjectURL=function(u){window.__revoked++;return r.call(URL,u)};0")
+    reply = {'name': 'Test Person', 'phone': '98765 43210', 'age': '27', 'gender': 'male', 'joined': '2026-12-04', 'caste': 'x',
+             'boxes': {'name': [150, 180, 190, 700], 'phone': [220, 180, 250, 520], 'age': [300, 600, 330, 700], 'joined': [90, 600, 120, 900],
+                       'caste': [400, 100, 430, 400], 'address': [500, 100, 560, 900]}}
+    await pg.evaluate(f"localStorage.setItem('fake-scan',{json.dumps(json.dumps(reply))});localStorage.removeItem('fake-scan-delay')")
+    await pg.click('nav >> text=Members'); await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
+    async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
+    await (await fc.value).set_files(form); await pg.wait_for_selector('.scan-view', state='detached'); await pg.wait_for_timeout(450)
+    check('scan with boxes: the form shows the photo strip, photo kept while the form is open',
+          await pg.locator('dialog .peek img[src^="blob:"]').count() == 1 and await pg.evaluate('window.__revoked') == 0)
+    check('the strip sits under the check line', await pg.evaluate("document.querySelector('dialog .scan-note').nextElementSibling.classList.contains('peek')"))
+    links = await pg.eval_on_selector_all('dialog [data-act=peek-go]', 'e=>e.map(x=>x.dataset.id)')
+    check('Show on photo on each scanned field that has a box, not on gender or unscanned fields', sorted(links) == ['age', 'joined', 'name', 'phone']
+          and await pg.locator('dialog label:has([name=gender]) .from-scan').count() == 1, links)
+    check('marks still read From scan, check', await pg.inner_text('dialog .from-scan >> nth=0') == 'From scan, check')
+    check('the strip starts on the name', await pg.inner_text('dialog .peek-what') == 'Name, as written', await pg.inner_text('dialog .peek-what'))
+    async def centred():
+        return await pg.evaluate("""(()=>{const w=document.querySelector('.peek-win').getBoundingClientRect(),b=document.querySelector('.peek-box').getBoundingClientRect(),i=document.querySelector('.peek-win img').getBoundingClientRect();
+          return {dx:Math.abs(b.x+b.width/2-(w.x+w.width/2)),dy:Math.abs(b.y+b.height/2-(w.y+w.height/2)),bw:b.width/w.width,img:[i.x<=w.x+1,i.right>=w.right-1,i.y<=w.y+1,i.bottom>=w.bottom-1]}})()""")
+    c = await centred()
+    check('the name is boxed in the middle of the strip, about 80% wide, photo covering the strip', c['dx'] < 3 and c['dy'] < 3 and .6 < c['bw'] < .95 and all(c['img']), c)
+    await pg.click('dialog [data-act=peek-go][data-id=age]'); await pg.wait_for_timeout(450)
+    c = await centred()
+    check('Show on photo moves focus to that field and boxes its value', await pg.evaluate('document.activeElement.name') == 'age'
+          and await pg.inner_text('dialog .peek-what') == 'Age, as written' and c['dx'] < 3 and c['dy'] < 3 and all(c['img']), c)
+    await pg.focus('dialog [name=gender]'); await pg.wait_for_timeout(100)
+    check('a scanned field with no box says so and hides the box', await pg.locator('dialog .peek.nobox').count() == 1
+          and 'not marked on the photo' in await pg.inner_text('dialog .peek-what'))
+    await pg.focus('dialog [name=phone]'); await pg.wait_for_timeout(450)
+    check('focusing a scanned field by hand moves the strip too', await pg.locator('dialog .peek.nobox').count() == 0
+          and await pg.inner_text('dialog .peek-what') == 'Phone, as written')
+    await pg.focus('dialog textarea[name=notes]'); await pg.wait_for_timeout(100)
+    check('an unscanned field leaves the strip as it was', await pg.inner_text('dialog .peek-what') == 'Phone, as written')
+    await pg.evaluate("document.getElementById('dlg').scrollTop=1e5"); await pg.wait_for_timeout(100)
+    st = await pg.evaluate("[document.querySelector('dialog .peek').getBoundingClientRect().top,document.getElementById('dlg').getBoundingClientRect().top,document.getElementById('dlg').scrollTop]")
+    check('the strip stays at the top while the form scrolls', st[2] > 0 and abs(st[0] - st[1]) <= 2, st)
+    sw = await pg.evaluate("[document.getElementById('dlg').scrollWidth,document.getElementById('dlg').clientWidth,document.documentElement.scrollWidth,innerWidth]")
+    check('no sideways scroll on a 390px phone', sw[0] <= sw[1] and sw[2] <= sw[3], sw)
+    h0 = await pg.evaluate("document.querySelector('.peek-win').getBoundingClientRect().height")
+    await pg.click('dialog .peek'); await pg.wait_for_timeout(450)
+    h1 = await pg.evaluate("document.querySelector('.peek-win').getBoundingClientRect().height")
+    c = await centred()
+    check('tapping the strip makes it bigger, still boxed in the middle', h1 > h0 * 1.5 and await pg.get_attribute('dialog .peek', 'aria-expanded') == 'true'
+          and await pg.inner_text('dialog .peek-hint') == 'Tap to shrink' and c['dx'] < 3 and c['dy'] < 3, (h0, h1, c))
+    await pg.click('dialog .peek'); await pg.wait_for_timeout(450)
+    check('and tapping again makes it small', abs(await pg.evaluate("document.querySelector('.peek-win').getBoundingClientRect().height") - h0) < 1
+          and await pg.get_attribute('dialog .peek', 'aria-expanded') == 'false')
+    check('the strip is one button, 44px or taller', await pg.evaluate("document.querySelector('dialog .peek').getBoundingClientRect().height") >= 44)
+    await pg.emulate_media(reduced_motion='reduce')
+    check('reduced motion: the photo jumps, no slide', await pg.evaluate("getComputedStyle(document.querySelector('.peek-win img')).transitionDuration") == '0s')
+    await pg.emulate_media(reduced_motion=None)
+    await pg.click('dialog button.primary'); await pg.wait_for_timeout(250)
+    d = await fs(pg); m = member_named(d, 'Test Person')[1]
+    check('the member saves as before, with no photo or boxes stored', m['age'] == 27 and 'boxes' not in json.dumps(d) and 'blob:' not in json.dumps(d), m)
+    check('saving releases the photo', await pg.evaluate('window.__revoked') >= 1)
+    await pg.keyboard.press('Escape'); await pg.wait_for_timeout(100)
+    # a scan with no boxes works as before: no strip, no links, photo released straight away
+    del reply['boxes']; await pg.evaluate(f"localStorage.setItem('fake-scan',{json.dumps(json.dumps(reply))});window.__revoked=0")
+    await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
+    async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
+    await (await fc.value).set_files(form); await pg.wait_for_selector('.scan-view', state='detached'); await pg.wait_for_timeout(150)
+    check('scan without boxes: no strip, no Show on photo, photo released', await pg.locator('dialog .peek').count() == 0
+          and await pg.locator('dialog [data-act=peek-go]').count() == 0 and await pg.locator('dialog .from-scan').count() == 5 and await pg.evaluate('window.__revoked') >= 1)
+    await pg.keyboard.press('Escape'); await pg.wait_for_timeout(100)
+    # the strip goes when the form is closed with Escape too
+    reply['boxes'] = {'name': [150, 180, 190, 700]}; await pg.evaluate(f"localStorage.setItem('fake-scan',{json.dumps(json.dumps(reply))});window.__revoked=0")
+    await pg.click('[data-act=member-new]'); await pg.wait_for_timeout(150)
+    async with pg.expect_file_chooser() as fc: await pg.click('[data-act=scan]')
+    await (await fc.value).set_files(form); await pg.wait_for_selector('.scan-view', state='detached'); await pg.wait_for_timeout(150)
+    r0 = await pg.evaluate('window.__revoked')
+    await pg.keyboard.press('Escape'); await pg.wait_for_timeout(150)
+    r1 = await pg.evaluate('window.__revoked')
+    check('closing the form with the strip releases the photo', r0 == 0 and r1 == 1 and await pg.locator('dialog .peek').count() == 0, (r0, r1))
+    check('model asked for boxes', 'boxes' in json.dumps(await pg.evaluate('window.__aiModel.generationConfig.responseSchema')))
+    check('no JS errors (scan highlights)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
         only = [x for x in os.environ.get('E2E_ONLY', '').split(',') if x]  # e.g. E2E_ONLY=checkin,checkinapp
-        for suite in (core, collect, billing, resilience, tabbar, offline_sw, push, restore_safety, join, checkin, welcome, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, goals, absent):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, push, restore_safety, join, checkin, welcome, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, scan_peek, goals, absent):
             if only and suite.__name__ not in only: continue
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])
