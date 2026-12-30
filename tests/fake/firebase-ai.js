@@ -6,7 +6,7 @@
 // 'fake-no-thinking': a model built with a thinking level fails with the real API's 400.
 export class GoogleAIBackend{}
 const sch=t=>o=>({type:t,...o});
-export const Schema={object:sch('object'),string:sch('string'),integer:sch('integer'),enumString:sch('string')};
+export const Schema={object:sch('object'),string:sch('string'),integer:sch('integer'),enumString:sch('string'),array:sch('array')};
 export function getAI(app,opts){window.__aiOpts=opts;return{app}}
 export function getGenerativeModel(ai,cfg){window.__aiModel=cfg;window.__aiModels=(window.__aiModels||0)+1;return{async generateContent(parts,opts={}){
   const tl=cfg.generationConfig&&cfg.generationConfig.thinkingConfig&&cfg.generationConfig.thinkingConfig.thinkingLevel;
