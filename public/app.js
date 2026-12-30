@@ -1,6 +1,7 @@
 import {sanitizeBackup} from './backup.js';
 import {qrSvg} from './qr.js';
-import {PROFILE,cleanProfile,normPhone,pickScan,TERMS_VERSION} from './fields.js';
+import {PROFILE,cleanProfile,normPhone,pickScan,pickBoxes,SCAN_KEYS,TERMS_VERSION} from './fields.js';
+import {peekView} from './peek.js';
 import {dayOf,atMs,todayVisits,memberVisits,keyHash,greetId,firstName,memberNoOf,assignNumbers,visitIdNo,addSeen,lastSeen,absenceOf,cleanAbsence} from './visits.js';
 import {SEED_PLANS,addDays,daysBetween,isRealDate,coverFor,paymentRecords,statusOf,canUndo,undoPayment,chainCover,termLabel,nextDue,monthsOf,planDays,STATUS_FILTERS,filterByStatus,statusCounts,waNumber,fmtPhone,randomKey,publicPlans,marketingQueue} from './billing.js';
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
@@ -867,7 +868,7 @@ function openDlg(html,onSubmit,pop){
 let downOnBackdrop=false;
 dlg.addEventListener('pointerdown',e=>{downOnBackdrop=e.target===dlg});
 dlg.addEventListener('click',e=>{if(e.target===dlg&&downOnBackdrop&&dlg.classList.contains('pop'))dlg.close()});
-dlg.addEventListener('close',()=>{if(scanCtl)scanCtl.abort();queue=null;if(pendingRender){pendingRender=false;render()}});
+dlg.addEventListener('close',()=>{if(scanCtl)scanCtl.abort();setPeek(null);queue=null;if(pendingRender){pendingRender=false;render()}});
 // a submit handler may return false (stay open) or a function to run after the save
 dlg.addEventListener('submit',e=>{let then;e.preventDefault();if(dlgSubmit&&(then=dlgSubmit(new FormData(e.target)))!==false){dlg.close();save();render();if(typeof then==='function')then()}});
 const cancelBtns=label=>`<button type="button" class="btn ghost" data-act="dlg-close">Cancel</button><button class="btn primary">${label}</button>`;
@@ -980,15 +981,15 @@ async function runScan(file){
   setTimeout(()=>{if(!view.classList.contains('done')&&!view.classList.contains('failed'))say('Reading the form…')},100);
   let i=0;harp(i);const iv=setInterval(()=>{harp(++i);q('.scan-time').textContent=clock(performance.now()-t0)},NOTE_MS);
   // Cancel, Escape and the back button all land here, at once, even while the scan code is still loading
-  let ended=false;
+  let ended=false,kept=false;   // kept: the photo went on to the form's photo strip, which releases it
   const end=()=>{if(ended)return;ended=true;clearInterval(iv);if(scanCtl===ctl)scanCtl=null;
-    view.close();view.remove();URL.revokeObjectURL(url);(dlg.querySelector('.scan-note')||dlg.querySelector('[data-act=scan]'))?.focus({preventScroll:true})};
+    view.close();view.remove();if(!kept)URL.revokeObjectURL(url);(dlg.querySelector('.scan-note')||dlg.querySelector('[data-act=scan]'))?.focus({preventScroll:true})};
   ctl.signal.addEventListener('abort',end);view.addEventListener('close',()=>ctl.abort());
   const show=(state,title,sub)=>{clearInterval(iv);view.classList.add(state);q('.scan-title').textContent=title;
     const el=q('.scan-sub');el.classList.remove('scan-time');el.textContent=sub;say(`${title} ${state==='done'?sub:''}`)};
   try{
     const scan=await warmScan();times.setup=performance.now()-t0;
-    const got=pickScan(await scan.readForm(fbApp,ENV.scan,file,{signal:ctl.signal,times}));
+    const raw=await scan.readForm(fbApp,ENV.scan,file,{signal:ctl.signal,times}),got=pickScan(raw),boxes=pickBoxes(raw.boxes,got);
     if(ctl.signal.aborted)return;                                  // cancelled after the reply was already on its way
     const n=Object.keys(got).length;
     if(!n)throw Object.assign(new Error(),{userMsg:'No details found. Try a clearer photo.'});
@@ -998,8 +999,10 @@ async function runScan(file){
     const typed=Object.fromEntries([...new FormData(form)].filter(([k,v])=>v!==''));     // termsPaper too: a ticked box stays ticked
     if(got.phone)got.phone=fmtPhone(got.phone);
     // TEST shows where the time went, to tune the scan; PROD keeps the short line
+    // with boxes, the form keeps the photo and shows where each value was written
+    const peek=Object.keys(boxes).length?{url,boxes}:null;kept=!!peek;
     memberForm(null,{...typed,...got},new Set(Object.keys(got)),'Check these against the paper form, then tap Add.'
-      +(ENV.name==='test'?` Took ${secs(took)}: setup ${secs(times.setup)}, photo ${secs(times.photo)}, model ${times.tries.map(secs).join(' + ')} (${times.note})`:''));
+      +(ENV.name==='test'?` Took ${secs(took)}: setup ${secs(times.setup)}, photo ${secs(times.photo)}, model ${times.tries.map(secs).join(' + ')} (${times.note})`:''),peek);
     show('done','Scan complete',`${plural(n,'detail')} found`);success();
     await new Promise(r=>{setTimeout(r,1200);ctl.signal.addEventListener('abort',r)});
     end();
@@ -1015,12 +1018,20 @@ async function runScan(file){
   }
 }
 
+// The scanned photo shown on Add member: kept in memory as a blob URL only while that form is open, never saved.
+let peekUrl=null;
+const setPeek=url=>{if(peekUrl&&peekUrl!==url)URL.revokeObjectURL(peekUrl);peekUrl=url||null};
+const PEEK_LABEL={name:'Name',phone:'Phone',joined:'Joined on',admissionNo:'Admission no.',address:'Address',phone2:'Second phone',gender:'Gender',
+  age:'Age',guardianName:'Guardian name',guardianPhone:'Guardian phone',experience:'Gym experience',goal:'Goal'};
 // m: member to edit (none = new). prefill: values to put in the form (a scan). scanned: keys the scan filled. note: line shown above them.
-function memberForm(m,prefill={},scanned=new Set(),note=''){
+// peek: {url, boxes} from a scan, to show on a photo strip where each scanned value was written.
+function memberForm(m,prefill={},scanned=new Set(),note='',peek=null){
+  setPeek(peek&&peek.url);
   const isNew=!m; m=m||{name:'',phone:'',joined:today,planId:state.plans[0].id,paidUntil:null,notes:'',active:true,admissionNo:nextAdmissionNo()};
   const v={...m,...prefill},val=k=>esc(v[k]??'');
   const canSetPaid=isNew||!hasPlanPayment(m.id);
-  const mark=k=>scanned.has(k)?'<small class="from-scan">From scan, check</small>':'';
+  const mark=k=>!scanned.has(k)?'':peek&&peek.boxes[k]?`<span class="scan-mark"><small class="from-scan">From scan, check</small><button type="button" class="link peek-go" data-act="peek-go" data-id="${k}">Show on photo</button></span>`
+    :'<small class="from-scan">From scan, check</small>';
   const fl=(k,label,input,cls='')=>`<label class="field${cls}${scanned.has(k)?' scanned':''}"><span>${label}</span>${input}${mark(k)}</label>`;
   const tx=(k,label,max,extra='')=>fl(k,label,`<input name="${k}" maxlength="${max}" value="${val(k)}" autocomplete="off"${extra}>`);
   const tel=(k,label)=>fl(k,label,`<input name="${k}" type="tel" inputmode="tel" maxlength="20" autocomplete="off" value="${esc(v[k]?fmtPhone(v[k]):'')}">`);
@@ -1028,6 +1039,7 @@ function memberForm(m,prefill={},scanned=new Set(),note=''){
     :`<label class="tickl"><input type="checkbox" class="tick" name="termsPaper"${m.termsHow==='paper'||v.termsPaper?' checked':''}><span>Signed paper terms</span></label>`;
   openDlg(`<h2>${isNew?'Add member':'Edit member'}</h2>
     ${isNew&&scanOn()?SCAN_BTN+SCAN_PICK:''}${note?`<p class="scan-note" tabindex="-1">${esc(note)}</p>`:''}
+    ${peek?`<button type="button" class="peek" data-act="peek-size" aria-expanded="false" aria-label="Photo of the paper form. Tap to make it bigger."><span class="peek-win"><img src="${peek.url}" alt=""><i class="peek-box"></i></span><span class="peek-cap" aria-hidden="true"><span class="peek-what"></span><span class="peek-hint">Tap to enlarge</span></span></button>`:''}
     ${fl('name','Name',`<input name="name" required maxlength="100" value="${val('name')}" autocomplete="off">`)}
     ${fl('phone','Phone, for WhatsApp reminders',`<input name="phone" type="tel" inputmode="tel" maxlength="20" value="${val('phone')}" placeholder="98765 43210">`)}
     <label class="field"><span>Plan</span><select name="planId">${planOptions(v.planId)}</select></label>
@@ -1085,6 +1097,25 @@ function memberForm(m,prefill={},scanned=new Set(),note=''){
   form.addEventListener('input',e=>{
     const l=e.target.closest('label.scanned');if(l){l.classList.remove('scanned');l.querySelector('.from-scan').remove()}   // checked now
     if(['name','phone','admissionNo'].includes(e.target.name))upd()});upd();
+  if(peek)peekStrip(form,peek,scanned);
+}
+
+// The photo strip: a scanned field in focus slides its spot on the photo into the middle, boxed.
+// A scanned field the model gave no box for leaves the photo where it is and says so.
+function peekStrip(form,peek,scanned){
+  const pk=form.querySelector('.peek'),win=pk.querySelector('.peek-win'),img=win.querySelector('img'),bx=win.querySelector('.peek-box'),what=pk.querySelector('.peek-what');
+  let cur=SCAN_KEYS.find(k=>peek.boxes[k]);
+  const go=k=>{cur=k;const b=peek.boxes[k],label=PEEK_LABEL[k]||k;
+    pk.classList.toggle('nobox',!b);pk.dataset.k=k;
+    what.textContent=b?`${label}, as written`:`${label}: not marked on the photo`;
+    if(!b||!img.naturalWidth||!win.clientWidth)return;
+    const v=peekView(b,win.clientWidth,win.clientHeight,img.naturalHeight/img.naturalWidth);
+    img.style.transform=`translate(${v.x}px,${v.y}px) scale(${v.scale})`;
+    bx.style.transform=`translate(${v.bx}px,${v.by}px)`;bx.style.width=v.bw+'px';bx.style.height=v.bh+'px'};
+  if(img.complete)go(cur);else img.addEventListener('load',()=>go(cur),{once:true});
+  form.addEventListener('focusin',e=>{const n=e.target.name;if(n&&scanned.has(n))go(n)});
+  // a phone turned sideways, or the strip made bigger
+  const ro=new ResizeObserver(()=>{if(!pk.isConnected)return ro.disconnect();go(cur)});ro.observe(win);
 }
 
 function planForm(p){
@@ -1226,6 +1257,9 @@ const ACT={
   'scan-cancel':()=>scanCtl&&scanCtl.abort(),
   'scan-retry':()=>{if(scanCtl)scanCtl.abort();startScan(scanCam)},
   'scan-new':()=>{memberForm();startScan(ANDROID)},
+  'peek-go':k=>{if(SCAN_KEYS.includes(k))dlg.querySelector(`[name="${k}"]`)?.focus()},
+  'peek-size':(_,t)=>{const big=t.classList.toggle('big');t.setAttribute('aria-expanded',big);
+    t.setAttribute('aria-label',`Photo of the paper form. Tap to make it ${big?'smaller':'bigger'}.`);t.querySelector('.peek-hint').textContent=big?'Tap to shrink':'Tap to enlarge'},
   'member-edit':id=>withOlder(id,()=>memberForm(memberById(id))),
   'facts-more':()=>{const l=document.querySelector('.facts .clamp');l.classList.remove('clamp');l.nextElementSibling.remove()},
   'member-archive':id=>{const m=memberById(id);m.active=!m.active;if(m.active)delete m.left;else m.left=today;dlg.close();save();render();toast(m.name+(m.active?' is back':' marked as left, history kept'))},

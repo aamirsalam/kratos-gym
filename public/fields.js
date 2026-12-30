@@ -78,3 +78,21 @@ export function pickScan(o) {
   if (isRealDate(keep.joined)) out.joined = keep.joined;
   return Object.fromEntries(SCAN_KEYS.filter(k => k in out).map(k => [k, out[k]]));
 }
+
+// Where something sits on the form photo, as fractions of its width and height: {x, y, w, h}.
+// The model's box is [ymin, xmin, ymax, xmax] out of 1000. Undefined when it can't be a real spot on the page:
+// the wrong shape, back to front, empty, or so big it would point at nothing in particular.
+const r3 = n => Math.round(n * 1000) / 1000;
+export function toBox(v) {
+  if (!Array.isArray(v) || v.length !== 4 || !v.every(n => typeof n === 'number' && Number.isFinite(n) && n >= -10 && n <= 1010)) return undefined;
+  const [y0, x0, y1, x1] = v.map(n => Math.min(1000, Math.max(0, n)) / 1000);
+  const w = x1 - x0, h = y1 - y0;
+  if (w < 0.005 || h < 0.005 || h > 0.5 || w * h > 0.4) return undefined;
+  return { x: r3(x0), y: r3(y0), w: r3(w), h: r3(h) };
+}
+
+// The boxes the scan returned, kept only for fields it actually filled (got = pickScan's result).
+export function pickBoxes(boxes, got) {
+  if (!boxes || typeof boxes !== 'object' || !got) return {};
+  return Object.fromEntries(SCAN_KEYS.filter(k => k in got).flatMap(k => { const b = toBox(boxes[k]); return b ? [[k, b]] : []; }));
+}

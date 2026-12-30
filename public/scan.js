@@ -1,7 +1,7 @@
 // Reads page 1 of a paper admission form with Gemini, through Firebase AI Logic (Gemini Developer API).
 // Loaded only when the owner taps Scan (warm() runs while the camera is open). App Check (reCAPTCHA
 // Enterprise) is started by app.js at launch (see appcheck.js); this reuses it. The photo is shrunk, sent once and not kept.
-// The caller must still pass the reply through pickScan (public/fields.js): the model's answer is untrusted.
+// The caller must still pass the reply through pickScan and pickBoxes (public/fields.js): the model's answer is untrusted.
 import {getAI,getGenerativeModel,GoogleAIBackend,Schema} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-ai.js';
 import {SCAN_KEYS} from './fields.js';
 import {startAppCheck} from './appcheck.js';
@@ -18,7 +18,10 @@ Read only these fields and return them as JSON. Leave out any field that is blan
 - age: "Age", a whole number
 - guardianName and guardianPhone: "Name & Mob of Guardian", split into the name and the number
 - experience: "Previous Experience"; goal: "Target"
-Do not return religion, caste, date of birth, height, weight, chest, arms or the membership type.`;
+Do not return religion, caste, date of birth, height, weight, chest, arms or the membership type.
+Also return boxes: for each field you return, where its handwritten value is on this photo, as
+[ymin, xmin, ymax, xmax] scaled 0 to 1000. Box the writing itself, not the printed label; for gender, the
+ticked or written choice. Leave out a box you are not sure of.`;
 
 let ai = null, gm = null, thinking = true;
 // Sets up App Check and the model once. Copying a form needs little reasoning, so thinking is kept low
@@ -31,10 +34,13 @@ function model(app, cfg) {
   }
   if (!gm) {
     const s = Schema.string(), props = Object.fromEntries(SCAN_KEYS.map(k => [k, k === 'age' ? Schema.integer() : s]));
+    // where each value is written, so Add member can show that spot on the photo (fields.js pickBoxes checks them)
+    const box = Schema.array({ items: Schema.integer() });
+    props.boxes = Schema.object({ properties: Object.fromEntries(SCAN_KEYS.map(k => [k, box])), optionalProperties: SCAN_KEYS });
     gm = getGenerativeModel(ai, { model: cfg.model, generationConfig: {
       responseMimeType: 'application/json', temperature: 0,
       ...(thinking ? { thinkingConfig: { thinkingLevel: cfg.thinking || 'LOW' } } : {}),
-      responseSchema: Schema.object({ properties: props, optionalProperties: SCAN_KEYS }) } });
+      responseSchema: Schema.object({ properties: props, optionalProperties: [...SCAN_KEYS, 'boxes'] }) } });
   }
   return gm;
 }
