@@ -1886,7 +1886,7 @@ async def scan_peek(b):
     r0 = await pg.evaluate('window.__revoked')
     await pg.keyboard.press('Escape'); await pg.wait_for_timeout(150)
     r1 = await pg.evaluate('window.__revoked')
-    check('closing the form with the strip releases the photo', r0 == 0 and r1 == 1 and await pg.locator('dialog .peek').count() == 0, (r0, r1))
+    check('closing the form with the strip releases the photo', r0 == 0 and r1 == 1 and await pg.evaluate("document.getElementById('dlg').open") is False, (r0, r1))
     check('model asked for boxes', 'boxes' in json.dumps(await pg.evaluate('window.__aiModel.generationConfig.responseSchema')))
     check('no JS errors (scan highlights)', not pg.errors, pg.errors[:2])
     await ctx.close()
