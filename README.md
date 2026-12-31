@@ -68,8 +68,11 @@ Put it at the door. A member scans it, types their **member ID** (the phone reme
 check-out form: the member types their ID again and the visit gets the time they left (`out`), once.
 A success screen goes back to the form after 30 seconds (8 on a desk phone), so an old screen can't pass as today's.
 
-**After the first time, the scan is enough.** The phone checks the member in as soon as the page opens, and a
-second scan the same day shows a **Check out** button. **Not you?** forgets the ID. Once used, the door code is
+**After the first time, the scan is enough.** The phone keeps the member ID and first name, so the page opens on
+**Hi <first name>** instead of the form. It waits 1.2 seconds, so **Not you?** on a borrowed phone is in time, then
+checks them in and the same card shows a green tick. Locking the phone saves at once; a page that wakes up more
+than a minute after the scan saves nothing. If it can't save, the card says why, with **Try again**. A second scan
+the same day shows a **Check out** button. **Not you?** forgets the ID and name. Once used, the door code is
 removed from the address bar, so a reload or a restored tab asks for a new scan. The desk phone always asks for
 the ID.
 

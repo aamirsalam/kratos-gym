@@ -699,7 +699,7 @@ async def checkin(b):
     check('so a reload or a restored tab asks to scan again and checks nobody in', await pg.locator('form').count() == 0
           and 'Scan it again' in await pg.inner_text('main'), await pg.inner_text('main'))
     door = URL + 'checkin.html?k=' + CKEY
-    await pg.goto(door); await pg.wait_for_selector('.done')
+    await pg.goto(door); await pg.wait_for_selector('.done:not(.wait)')
     check('scanning again the same day says checked in, by name, with a Check out button and no tap needed', len(visits(await fs(pg))) == 1
           and await pg.inner_text('.done h1') == "You're checked in" and 'Meera' in await pg.inner_text('.done')
           and await pg.locator('.done [data-act=checkout]').count() == 1 and 'out' not in visits(await fs(pg))[f'{today}_12'])
@@ -708,7 +708,7 @@ async def checkin(b):
     check('the Check out button adds the time they left', isinstance(v.get('out'), (int, float)) and v['no'] == 12, v)
     check('check-out screen says goodbye by name', await pg.inner_text('.done h1') == 'See you next time, Meera'
           and "You're checked out." in await pg.inner_text('.done'), await pg.inner_text('.done'))
-    await pg.goto(door); await pg.wait_for_selector('.done')
+    await pg.goto(door); await pg.wait_for_selector('.done:not(.wait)')
     check('a scan after check-out says already out, with nothing to tap', await pg.inner_text('.done h1') == 'Already checked out'
           and 'Meera' in await pg.inner_text('.done') and await pg.locator('.done [data-act=checkout]').count() == 0)
     # Not you? forgets the ID on this phone and gives the empty form back
@@ -725,7 +725,7 @@ async def checkin(b):
     # the next day (a remembered ID and no visit yet): the scan alone checks them in
     await pg.evaluate(f"window.__fakeRemote('studios/kratos/greet/{gid(5)}',{{n:'Anu'}})")
     await pg.evaluate("localStorage.setItem('kratos-checkin-id','5')")
-    await pg.goto(door); await pg.wait_for_selector('.done')
+    await pg.goto(door); await pg.wait_for_selector('.done:not(.wait)')
     check('with a remembered ID, the scan alone checks them in', f'{today}_5' in visits(await fs(pg))
           and await pg.inner_text('.done h1') == 'Hearty welcome Anu' and await pg.locator('.done [data-act=not-me]').count() == 1)
     await pg.evaluate("localStorage.setItem('kratos-checkin-id','12')")
@@ -737,7 +737,7 @@ async def checkin(b):
     await p2.evaluate(f"window.__fakeRemote('studios/kratos/greet/{gid(3)}',{{n:'Ravi'}})")
     await p2.goto(URL + 'checkin.html?k=' + CKEY); await p2.wait_for_selector('#c-id')
     await p2.clock.install()
-    await p2.fill('#c-id', '3'); await p2.click('form button'); await p2.wait_for_selector('.done')
+    await p2.fill('#c-id', '3'); await p2.click('form button'); await p2.wait_for_selector('.done:not(.wait)')
     await p2.clock.fast_forward(20000); await p2.wait_for_timeout(100)
     still = await p2.locator('.done').count()
     await p2.clock.fast_forward(11000); await p2.wait_for_timeout(200)
@@ -752,7 +752,7 @@ async def checkin(b):
     await p2.evaluate(f"window.__fakeRemote('studios/kratos/greet/{gid(3)}',{{n:'Ravi'}})")
     await p2.goto(URL + 'checkin.html?k=' + CKEY); await p2.wait_for_selector('#c-id')
     await p2.clock.install()
-    await p2.fill('#c-id', '3'); await p2.click('form button'); await p2.wait_for_selector('.done')
+    await p2.fill('#c-id', '3'); await p2.click('form button'); await p2.wait_for_selector('.done:not(.wait)')
     await p2.clock.fast_forward(11000); await p2.wait_for_timeout(100)
     still = await p2.locator('.done').count()
     await p2.clock.fast_forward(2000); await p2.wait_for_timeout(200)
@@ -781,6 +781,84 @@ async def checkin(b):
     src = open(os.path.join(ROOT, 'public', 'checkin.js'), encoding='utf8').read()
     check('check-in page never touches member data', "'members'" not in src and 'members/' not in src)
     check('no JS errors (check-in)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
+async def welcome(b):
+    # a phone that knows its member: a welcome card, never the form, and a moment to say "Not you?" before anything is saved
+    ctx, pg = await new_page(b, mobile=True)
+    await pg.add_init_script("new MutationObserver(()=>{if(document.querySelector('form'))window.__formSeen=true}).observe(document,{childList:true,subtree:true})")
+    visits = lambda d: {k.split('/')[-1]: v for k, v in d.items() if '/visits/' in k}
+    gid = lambda n: hashlib.sha256((CKEY + ':' + str(n)).encode()).hexdigest()
+    door, today = URL + 'checkin.html?k=' + CKEY, dt.date.today().isoformat()
+    done = '.done:not(.wait)'
+    keep = lambda n, name: pg.evaluate("([n,name])=>{localStorage.setItem('kratos-checkin-id',n);name?localStorage.setItem('kratos-checkin-name',name):localStorage.removeItem('kratos-checkin-name')}", [str(n), name])
+    await pg.goto(URL + 'checkin.html'); await pg.wait_for_timeout(200)
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos',{{checkinKey:'{CKEY}'}})")
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos/public/checkin',{{keyHash:'{hashlib.sha256(CKEY.encode()).hexdigest()}'}})")
+    for n, nm in ((12, 'Meera'), (5, 'Anu'), (3, 'Ravi'), (7, 'Zoya'), (8, 'Omar')):
+        await pg.evaluate(f"window.__fakeRemote('studios/kratos/greet/{gid(n)}',{{n:'{nm}'}})")
+
+    # the first check-in, typed, saves the name with the ID
+    await pg.goto(door); await pg.wait_for_selector('#c-id')
+    await pg.fill('#c-id', '12'); await pg.click('form button'); await pg.wait_for_selector(done)
+    check('the phone keeps the first name with the ID', await pg.evaluate("localStorage.getItem('kratos-checkin-name')") == 'Meera')
+    await pg.evaluate("p=>window.__fakeRemote(p,null)", f'studios/kratos/visits/{today}_12')
+    await pg.evaluate("localStorage.removeItem('kratos-checkin-in')")
+
+    await pg.goto(door)
+    card = await pg.inner_text('.done.wait')
+    check('a known phone opens on a welcome by name with the ID and what is happening', 'Hi Meera' in card and 'Member ID 12' in card and 'Checking you in' in card, card)
+    check('nothing is saved yet, and Not you? is offered', not visits(await fs(pg)) and await pg.locator('.wait [data-act=not-me]').count() == 1)
+    # measured once the card's own entrance (0.22 s) is over, or a slow machine catches it part way
+    top = await pg.evaluate("Promise.all(document.querySelector('.done').getAnimations().map(x=>x.finished)).then(()=>document.querySelector('.done h1').getBoundingClientRect().top)")
+    await pg.wait_for_selector(done)
+    check('then the same card says checked in, with a tick', f'{today}_12' in visits(await fs(pg)) and await pg.inner_text('.done h1') == 'Hearty welcome Meera'
+          and "You're checked in." in await pg.inner_text('.done') and await pg.locator('.done.ok .mark.ok').count() == 1)
+    check('the heading does not move', abs(await pg.evaluate("document.querySelector('.done h1').getBoundingClientRect().top") - top) < 1)
+    check('the ID form is never shown to a known phone', not await pg.evaluate('window.__formSeen||false'))
+
+    # second scan: no pretend check-in, and Check out happens on the card
+    await pg.goto(door); await pg.wait_for_selector(done, timeout=900)
+    check('a second scan goes straight to checked in', await pg.inner_text('.done h1') == "You're checked in")
+    await pg.click('.done [data-act=checkout]'); await pg.wait_for_timeout(300)
+    check('Check out finishes on the card, without the form', await pg.inner_text('.done h1') == 'See you next time, Meera'
+          and 'out' in visits(await fs(pg))[f'{today}_12'] and not await pg.evaluate('window.__formSeen||false'))
+
+    # a borrowed phone
+    await keep(5, 'Anu'); await pg.goto(door); await pg.click('.wait [data-act=not-me]'); await pg.wait_for_timeout(1800)
+    check('Not you? in time checks nobody in, and gives an empty form', f'{today}_5' not in visits(await fs(pg)) and await pg.input_value('#c-id') == ''
+          and await pg.evaluate("localStorage.getItem('kratos-checkin-id')||localStorage.getItem('kratos-checkin-name')") is None)
+    await pg.fill('#c-id', '3'); await pg.click('form button'); await pg.wait_for_selector(done)
+    check('the other member can then check in', f'{today}_3' in visits(await fs(pg)) and await pg.inner_text('.done h1') == 'Hearty welcome Ravi')
+
+    # a phone from before names were kept
+    await keep(5, None); await pg.goto(door); await pg.wait_for_timeout(300)
+    check('without a saved name, the name appears as soon as it loads', await pg.inner_text('.done.wait h1') == 'Hi Anu')
+    await pg.wait_for_selector(done)
+
+    # no internet
+    await keep(7, 'Zoya'); await pg.goto(door); await ctx.set_offline(True); await pg.wait_for_selector(done)
+    check('without internet it says so on the card, with Try again', "Couldn't check you in" in await pg.inner_text('.done') and 'internet' in await pg.inner_text('.done')
+          and f'{today}_7' not in visits(await fs(pg)) and await pg.locator('.mark.ok').count() == 0)
+    await ctx.set_offline(False); await pg.click('.done [data-act=retry]'); await pg.wait_for_selector('.done.ok')
+    check('Try again checks them in', f'{today}_7' in visits(await fs(pg)))
+
+    # an ID that no longer exists
+    await keep(99, 'Gone'); await pg.goto(door); await pg.wait_for_selector('#c-err:not([hidden])')
+    check('an ID that is gone opens the form with the reason', 'No member has ID 99' in await pg.inner_text('#c-err') and await pg.locator('.done').count() == 0)
+
+    # an old printed code
+    await keep(8, 'Omar'); await pg.goto(URL + 'checkin.html?k=' + 'Z' * 24); await pg.wait_for_timeout(1600)
+    check('an old code still says to scan the door, and saves nothing', 'out of date' in await pg.inner_text('main') and f'{today}_8' not in visits(await fs(pg)))
+
+    # the page wakes up much later: it must not check anyone in from home
+    await pg.goto(door); await pg.evaluate("(()=>{const r=Date.now.bind(Date);Date.now=()=>r()+120000})()"); await pg.wait_for_timeout(1600)
+    check('a page left waiting asks for a new scan', f'{today}_8' not in visits(await fs(pg)) and 'Scan the code at the door' in await pg.inner_text('main'), await pg.inner_text('main'))
+    # the phone is locked or pocketed right after the scan: save now
+    await pg.goto(door); await pg.evaluate("Object.defineProperty(document,'visibilityState',{value:'hidden'});document.dispatchEvent(new Event('visibilitychange'))")
+    await pg.wait_for_timeout(400)
+    check('locking the phone right after the scan still checks them in', f'{today}_8' in visits(await fs(pg)))
+    check('no JS errors (welcome)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
 async def idreuse(b):
@@ -1817,7 +1895,7 @@ async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
         only = [x for x in os.environ.get('E2E_ONLY', '').split(',') if x]  # e.g. E2E_ONLY=checkin,checkinapp
-        for suite in (core, collect, billing, resilience, tabbar, offline_sw, push, restore_safety, join, checkin, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, scan_peek, goals, absent):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, push, restore_safety, join, checkin, welcome, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, scan_peek, goals, absent):
             if only and suite.__name__ not in only: continue
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])
