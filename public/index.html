@@ -7,17 +7,22 @@
 <meta name="theme-color" content="#D7263D">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="logo-small.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preload" href="fonts/barlow-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-/* Dark theme. --accent / --accent-dark / --accent-text are overwritten at startup from the env theme.
+/* Headings and large numbers. Licence: fonts/OFL.txt. It has no rupee sign, so that one comes from the next font. */
+@font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(fonts/barlow-condensed-700.woff2) format("woff2")}
+/* Dark and light, following the phone's setting. --accent / --accent-dark / --accent-soft are overwritten at startup from the env theme.
    Contrast (WCAG AA, checked in tests/branding.test.mjs): white on --accent 5.0:1, white on --accent-dark 7.4:1,
    --accent-text on --bg 6.8:1. Raw --accent is never used for small text on the dark background. */
 :root{--dur-instant:120ms;--dur-fast:200ms;--dur-base:300ms;--dur-slow:500ms;--ease-in:cubic-bezier(.55,0,1,.45);--ease-in-out:cubic-bezier(.65,0,.35,1);color-scheme:dark;--bg:#121212;--card:#1e1e1e;--raise:#262626;--ink:#f2f2f2;--muted:#a8a8a8;--line:#333;
-  --accent:#D7263D;--accent-dark:#A61B2E;--accent-text:#FF6B7D;--accent-ink:#fff;
+  --accent:#D7263D;--accent-dark:#A61B2E;--accent-soft:#FF6B7D;--accent-text:var(--accent-soft);--accent-ink:#fff;
   --ok:#5fd394;--ok-bg:#15301f;--due:#ff8a7a;--due-bg:#3a1b19;--up:#f2c45a;--up-bg:#352a12;--tile:#2a2a2a;
   --shadow:#000;--scrim:rgba(0,0,0,.65);
   --font-body:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
-  --font-display:Bahnschrift,"Roboto Condensed","Arial Narrow","Segoe UI",system-ui,sans-serif;
+  --font-display:"Barlow Condensed","Roboto Condensed","Arial Narrow","Segoe UI",system-ui,sans-serif;
   --ease-out:cubic-bezier(.23,1,.32,1)}
+@media (prefers-color-scheme:light){:root{color-scheme:light;--bg:#ffffff;--card:#ffffff;--raise:#f6f3f3;--ink:#1b1415;--muted:#655b5c;--line:#e3dcdc;
+  --ok:#0b6b3a;--ok-bg:#e3f5ea;--due:#b3261e;--due-bg:#fdeceb;--up:#7d5200;--up-bg:#fdf3dc;--tile:#efeaea;--shadow:#8a7a7b;--scrim:rgba(40,20,22,.45);--accent-text:var(--accent-dark)}}
 *{box-sizing:border-box}
 html,body{overflow-x:clip}
 button,a,input,select,textarea,label{touch-action:manipulation}
@@ -47,6 +52,8 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
 .btn{font:inherit;font-weight:600;transition-property:background-color,border-color,transform;border:1px solid var(--line);background:var(--raise);color:var(--ink);border-radius:10px;padding:10px 16px;min-height:44px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition-duration:var(--dur-instant);transition-timing-function:var(--ease-out)}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .btn.ghost{background:none}
+/* in a list: the main action is an outline, the second is plain words */
+.btn.line{background:none;border:1.5px solid var(--accent-text);color:var(--accent-text)}.btn.text{background:none;border-color:transparent;color:var(--ink);padding-inline:10px}
 .btn.danger{color:var(--due);border-color:var(--due);background:none}
 .btn.sm{min-height:36px;padding:6px 12px;font-size:14px}
 .link{background:none;border:0;padding:0;font:inherit;color:var(--accent-text);font-weight:600;cursor:pointer;text-align:left}
@@ -55,31 +62,36 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
 .warn{color:var(--due);font-weight:600;margin:0}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-.dc{flex:none;align-self:flex-start;width:64px;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:12px;padding:6px 4px;background:var(--raise);line-height:1}
-.dc b{font-family:var(--font-display);font-size:40px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
-.dc small{font-size:12px;margin-top:3px;color:var(--muted);font-weight:600;text-align:center}
-.dc.up b{color:var(--up)}.dc.due b{color:var(--due)}.dc.none b{color:var(--muted);font-size:24px;padding:6px 0}
-.av{flex:none;width:42px;height:42px;border-radius:50%;background:var(--tile);color:var(--accent-text);display:grid;place-items:center;font-weight:700}
-.list{display:flex;flex-direction:column;gap:8px}
-.item{display:flex;align-items:center;gap:12px;padding:12px 14px;background:var(--card);border:1px solid var(--line);border-radius:14px;text-align:left;font:inherit;color:inherit;width:100%;flex-wrap:wrap}
-button.item{cursor:pointer}
+.plate{flex:none;position:relative;width:56px;height:56px;display:grid;place-items:center;color:var(--muted)}
+.plate.ok{color:var(--ok)}.plate.up{color:var(--up)}.plate.due{color:var(--due)}
+.plate svg{position:absolute;inset:0;width:100%;height:100%;fill:none;stroke-width:6}
+.plate .disc{fill:var(--raise)}.plate .rail{stroke:color-mix(in srgb,var(--line) 88%,var(--ink))}.plate .left{stroke:currentColor}
+.plate i{position:relative;font:700 19px/1 var(--font-display);font-variant-numeric:tabular-nums}.plate.long i{font-size:15px}
+.owed{margin:0 2px}.owed b{font:700 40px/1.1 var(--font-display);font-variant-numeric:tabular-nums}
+.meter{height:8px;border-radius:4px;background:var(--raise);overflow:hidden;margin:10px 2px 6px}
+.meter i{display:block;height:100%;border-radius:4px;background:var(--ok);transform-origin:0 0}
+.hint.got{margin:0 2px 14px}
+.list{display:flex;flex-direction:column}
+.item{display:flex;align-items:center;gap:12px;padding:12px 2px;background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;font:inherit;color:inherit;width:100%;flex-wrap:wrap}
+button.item{cursor:pointer}.list>.item:last-child{border-bottom:0}
 .item small{display:block;color:var(--muted);font-size:13px}
 .item small.okt{color:var(--ok)}
 .item small.duet{color:var(--due);font-weight:600}
 .chev{color:var(--muted);font-size:22px}
 .actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-left:auto}
 .chip{font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;white-space:nowrap}
-.chip.ok{background:var(--ok-bg);color:var(--ok)}.chip.due{background:var(--due-bg);color:var(--due)}.chip.up{background:var(--up-bg);color:var(--up)}.chip.none{background:var(--tile);color:var(--muted)}
+/* a status is coloured words; the dates the gym is closed keep their tag */
+.chip.ok,.chip.due,.chip.up,.chip.none:not(#hol-list *){font-size:13px;padding:0;white-space:normal}.chip.ok{color:var(--ok)}.chip.due{color:var(--due)}.chip.up{color:var(--up)}.chip.none{color:var(--muted)}#hol-list .chip{background:var(--tile)}
 .pill{font-size:12px;background:var(--tile);color:var(--muted);padding:2px 8px;border-radius:99px;font-weight:600;vertical-align:middle}
 .stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-bottom:14px}
-.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 16px}
+.stat{padding:0}
 .stat small{color:var(--muted);font-weight:600;display:block;font-size:13px}.stat b{display:block;font-family:var(--font-display);font-size:32px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
 .stat.ok b{color:var(--ok)}.stat.due b{color:var(--due)}.stat.up b{color:var(--up)}
-.empty{text-align:center;padding:40px 16px;background:var(--card);border:1px dashed var(--line);border-radius:16px}
+.empty{text-align:center;padding:40px 16px;}
 .empty h3{margin:0 0 6px}.empty p{color:var(--muted);margin:0 0 16px}
 .banner{background:var(--due-bg);border-radius:12px;padding:10px 14px;margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:16px}
-.card h2{font-size:17px;margin:0 0 12px}
+.card{padding:0 2px 24px;margin-bottom:20px;border-bottom:1px solid var(--line)}.card:last-child{border-bottom:0}
+.card h2{font:700 19px/1.3 var(--font-display);margin:0 0 12px}
 .card .field+textarea{margin-top:4px}
 .bars{display:flex;align-items:flex-end;gap:4px;height:130px;margin-top:6px}
 .barc{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:0}
@@ -90,11 +102,24 @@ button.item{cursor:pointer}
 button.older{margin-top:10px}
 .barc small{font-size:11px;color:var(--muted);margin-top:3px}.bv{font-size:12px;font-weight:700;color:var(--ink);margin-bottom:2px;white-space:nowrap}
 .chart-t{font-size:14px;color:var(--muted);font-weight:600;margin:12px 0 0}
-.profile{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
-.profile .av{width:56px;height:56px;font-size:20px}
-.profile small{display:block;color:var(--muted)}
-.facts{list-style:none;margin:14px 0 0;padding:12px 0 0;border-top:1px solid var(--line);display:grid;gap:4px;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
-.facts li:last-child{color:var(--ink)}.facts .clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
+/* member page */
+.toprow{display:flex;justify-content:space-between;align-items:center}.toprow .back{margin-bottom:0}
+.hero{display:grid;justify-items:center;text-align:center;margin:4px 0 18px}.hero p{margin:2px 0 0;color:var(--muted)}
+.hero .pname{font-size:30px;line-height:1.1;overflow-wrap:anywhere}
+.until b.ok{color:var(--ok)}.until b.up{color:var(--up)}.until b.due{color:var(--due)}
+.plate.big{width:124px;height:124px;align-content:center;gap:3px;margin-bottom:12px}.plate.big svg{stroke-width:5}
+.plate.big i{font-size:48px}.plate.big.long i{font-size:38px}.plate em{position:relative;font:600 12px/1 var(--font-body);color:var(--muted)}
+.btn.wide{display:flex;width:100%;max-width:440px;margin:0 auto;min-height:52px;font-size:17px;border-radius:14px}
+.acts{display:flex;justify-content:space-around;max-width:440px;margin:16px auto 24px}
+.acts>*{display:grid;justify-items:center;align-content:start;gap:7px;min-width:64px;padding:0;border:0;background:none;color:var(--ink);font:600 13px/1.2 var(--font-body);text-decoration:none;cursor:pointer;transition:transform var(--dur-instant) var(--ease-out)}
+.acts>:active{transform:scale(.97)}.acts span{cursor:default}.acts .okt,.acts .okt i{color:var(--ok)}
+.acts i{width:48px;height:48px;border-radius:50%;background:var(--raise);display:grid;place-items:center;color:var(--accent-text)}
+.acts svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.item .mode{color:var(--muted);font-size:13px}.amt{font:700 20px/1 var(--font-display);white-space:nowrap}.dots{width:44px;flex:none;padding:0;font-size:20px;margin-right:-12px}
+.menu{display:grid;gap:10px;margin-top:16px}
+.dets{margin:0}.dets>div{display:flex;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}.dets>div:last-child{border-bottom:0}
+.dets dt{flex:none;width:104px;color:var(--muted)}.dets dd{margin:0;flex:1;min-width:0;overflow-wrap:anywhere}
+.dets .clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
 details.more{border-top:1px solid var(--line);margin-top:4px;padding-top:4px}
 details.more summary{cursor:pointer;font:700 16px var(--font-display);color:var(--ink);padding:10px 0;list-style:none;min-height:44px;display:flex;align-items:center;gap:8px}
 details.more summary::-webkit-details-marker{display:none}
@@ -140,7 +165,22 @@ dialog h2{margin:0;font-family:var(--font-display);font-size:24px;font-weight:70
 .qr-desk{margin:0;text-align:center;font-size:14px;color:var(--muted)}
 .qr-foot .link{color:var(--muted)}
 dialog[open]{animation:dlg-in var(--dur-fast) var(--ease-out)}
-@keyframes dlg-in{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+@keyframes dlg-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+dialog h2:focus{outline:none}
+/* grown out of its button (growOpen in app.js moves it) */
+dialog.grown[open]{animation:none}dialog.grown::backdrop{animation:dlg-fade var(--dur-slow) ease-out}dialog.out::backdrop{opacity:0;transition:opacity 340ms}
+/* a page sliding over a tab */
+main:focus{outline:none}
+html.sliding,html.sliding body{overflow-x:clip}
+.pagewas{position:fixed;inset:0;overflow:hidden;background:var(--bg);pointer-events:none}.pagewas main{max-width:none}
+main.over{position:relative;z-index:3;background:var(--bg);min-height:100vh;box-shadow:-12px 0 30px rgba(0,0,0,.4)}
+/* a saved payment: plates slide onto a bar */
+.lift{position:fixed;inset:0;z-index:30;pointer-events:none;display:grid;place-items:center;background:color-mix(in srgb,var(--bg) 97%,transparent)}
+.liftbox{width:min(300px,80vw);display:grid;justify-items:center;gap:4px;text-align:center}
+.liftbox svg{width:100%;height:auto;overflow:visible;margin-bottom:14px}
+.lift .rod{fill:var(--muted)}.lift .on{fill:var(--tile);stroke:var(--muted)}.lift .new{fill:var(--accent)}
+.liftbox b{font:700 40px/1.1 var(--font-display)}.liftbox span{color:var(--muted);overflow-wrap:anywhere}.liftbox strong{color:var(--ok);font-size:18px}
+body.lifting #toast{opacity:0!important}
 /* Join QR: a slower open with a small overshoot. Fade and movement run separately so the card is solid before it settles. */
 dialog.pop[open]{animation:dlg-fade var(--dur-fast) var(--ease-out),dlg-pop var(--dur-slow) cubic-bezier(.34,1.36,.64,1)}
 dialog.pop[open]::backdrop{animation:dlg-fade var(--dur-base) var(--ease-out)}
@@ -229,10 +269,13 @@ dialog{max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain}
     box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 40%,transparent),0 4px 14px color-mix(in srgb,var(--accent) 20%,transparent)}
   .navpill.drag{transition:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--accent) 55%,transparent),0 8px 22px color-mix(in srgb,var(--accent) 30%,transparent)}
   nav svg{display:block}
-  main{padding:12px 12px calc(100px + env(safe-area-inset-bottom))}
+  /* the page fades out behind the glass bar, so list text doesn't clash with the tab names */
+  body:has(nav:not([hidden]))::after{content:"";position:fixed;left:0;right:0;bottom:0;height:calc(104px + env(safe-area-inset-bottom));background:linear-gradient(to top,var(--bg) 30%,color-mix(in srgb,var(--bg) 70%,transparent) 62%,transparent);pointer-events:none;z-index:4}
+  .paged>header{display:none}.paged>main{padding-top:max(8px,env(safe-area-inset-top))}
+  main{padding:12px 16px calc(100px + env(safe-area-inset-bottom))}
   .bar>.field{flex:1 1 140px}
-  .item{padding:10px 12px;gap:10px}
-  .actions{margin-left:0;width:100%;justify-content:flex-end}
+  .item{gap:12px}
+  .item>.actions{flex-wrap:nowrap;gap:4px}
   .stats{grid-template-columns:1fr 1fr;gap:8px}.stat{padding:10px 12px}.stat b{font-size:20px}
   .banner{font-size:14px}
 }
@@ -240,7 +283,7 @@ nav[hidden]{display:none!important}
 .field.month{min-width:190px;flex:0 1 220px}
 .sect{font-family:var(--font-display);font-size:19px;font-weight:700;color:var(--ink);margin:24px 2px 10px}
 .sect .n{color:var(--muted);font-weight:400}
-.item.compact{padding:10px 14px}
+.item.compact{padding:12px 2px}
 .intoday{margin-bottom:12px}
 .card-head{margin-bottom:12px}.card-head h2{margin:0}.card-head .btn,.card-head .chip{margin-left:auto}
 .vlist{list-style:none;margin:0;padding:0}
@@ -253,13 +296,12 @@ nav[hidden]{display:none!important}
 .vlist .chip{display:inline-block;margin:6px 0 0}
 .vday{display:flex;align-items:center;gap:8px}.vday input{flex:1;min-width:0;text-align:center}.vday ::-webkit-date-and-time-value{text-align:center}
 .dlg-x:disabled{opacity:.35;cursor:default}.vdel{background:none;color:var(--muted)}.vsum{margin:0}
-.idchip{font:700 13px/1 var(--font-body);font-variant-numeric:tabular-nums;padding:5px 9px;border-radius:8px;background:var(--raise);color:var(--ink);border:1px solid var(--line);white-space:nowrap}
 .reports-row{min-height:56px;transition:background-color var(--dur-instant) var(--ease-out),transform var(--dur-instant) var(--ease-out)}
 .reports-row:active{transform:scale(.98)}
 @media (hover:hover) and (pointer:fine){.reports-row:hover{background:var(--raise)}}
 .reports-row .chev{line-height:1}
 .item.compact .actions{width:auto!important;margin-left:auto!important}
-.back{display:inline-flex;align-items:center;gap:6px;margin:0 0 12px;font-size:15px;min-height:36px}
+.back{display:inline-flex;align-items:center;gap:6px;margin:0 0 8px -2px;padding-right:16px;min-height:44px}.back span{font-size:26px;line-height:1;margin-top:-4px}
 details.adv{margin-top:4px}details.adv summary{cursor:pointer;color:var(--muted);font-weight:600;padding:6px 0;list-style:none}
 details.adv summary::before{content:"▸ ";}details.adv[open] summary::before{content:"▾ ";}
 details.adv summary::-webkit-details-marker{display:none}
@@ -290,7 +332,7 @@ body.unsplash header{animation:hdr-in var(--dur-base) var(--ease-out)}
 @keyframes pulse{50%{transform:scale(1.04)}}
 @media (prefers-reduced-motion:reduce){.pulse{animation:none}}
 /* bigger tap area for a member's name in a list row, without moving the layout */
-.item .grow>.link{padding:10px 0;margin:-10px 0}
+.item .grow>.link{padding:10px 0;margin:-10px 0}.item .link.name{color:var(--ink)}
 @media (max-width:640px){.btn.sm{min-height:44px}}
 @media (hover:hover) and (pointer:fine){.btn:hover,button.item:hover{border-color:var(--muted)}.btn.primary:hover{background:var(--accent-dark);border-color:var(--accent-dark)}}
 @keyframes dlg-fade{from{opacity:0}to{opacity:1}}
@@ -306,10 +348,13 @@ fieldset.miles{border:0;padding:0;margin:4px 0 0;min-width:0}fieldset.miles lege
 .check.mile{min-height:36px;gap:6px;font-variant-numeric:tabular-nums}fieldset.miles .chips{gap:4px 14px;margin:0}
 .chip .x{border:0;background:none;color:inherit;font:inherit;font-size:16px;line-height:1;min-width:28px;min-height:28px;margin:-6px -8px -6px 2px;padding:0;cursor:pointer}
 #hol-list:empty{display:none}
-.fchip{flex:none;border:1px solid var(--line);background:var(--card);color:var(--muted);font:600 14px/1 var(--font-body);min-height:40px;padding:0 14px;border-radius:20px;cursor:pointer;transition:transform var(--dur-instant) var(--ease-out),background-color var(--dur-instant),color var(--dur-instant)}
-.fchip .n{color:var(--muted);font-variant-numeric:tabular-nums;margin-left:2px}
-.fchip[aria-pressed=true]{background:var(--accent-dark);border-color:var(--accent-dark);color:#fff}
-.fchip[aria-pressed=true] .n{color:#fff}
+/* filters: plain words with a line under the chosen one; they scroll sideways when they don't fit */
+.chips:has(.fchip){position:relative;flex-wrap:nowrap;gap:22px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line);margin:0 2px}
+.chips::-webkit-scrollbar{display:none}
+.fchip{flex:none;position:relative;border:0;background:none;color:var(--muted);font:600 15px/1 var(--font-body);min-height:44px;padding:0;cursor:pointer;transition:transform var(--dur-instant) var(--ease-out),color var(--dur-instant)}
+.fchip .n{font-variant-numeric:tabular-nums}
+.fchip[aria-pressed=true]{color:var(--ink)}.fchip[aria-pressed=true]::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;border-radius:3px;background:var(--accent);transform-origin:0 50%}
+.fchip:focus-visible{outline-offset:-2px}
 .fchip:active{transform:scale(.97)}
 @media (prefers-reduced-motion:reduce){.fchip{transition:none}.fchip:active{transform:none}}
 #print-qr{display:none}

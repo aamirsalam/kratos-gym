@@ -70,6 +70,26 @@ test('theme colours meet WCAG AA (4.5:1) where they carry text', () => {
   assert.ok(contrast(t.accent, BG) < 4.5, 'sanity: raw accent is not used as small text on dark');
 });
 
+test('light mode: every text colour meets WCAG AA on every surface it sits on', () => {
+  const css = read('public/index.html').match(/prefers-color-scheme:light\)\{:root\{([^}]*)\}/)[1];
+  const v = Object.fromEntries([...css.matchAll(/--([a-z-]+):(#[0-9a-f]{6})/gi)].map(m => [m[1], m[2]]));
+  for (const fg of ['ink', 'muted', 'ok', 'due', 'up']) for (const bg of ['bg', 'card', 'raise', 'tile']) assert.ok(contrast(v[fg], v[bg]) >= 4.5, `${fg} on ${bg}: ${contrast(v[fg], v[bg]).toFixed(2)}`);
+  for (const k of ['ok', 'due', 'up']) assert.ok(contrast(v[k], v[k + '-bg']) >= 4.5, `${k} on its tint`);
+  for (const k of ['due-bg', 'up-bg']) assert.ok(contrast(v.ink, v[k]) >= 4.5, `ink on ${k}`);
+  assert.ok(contrast(envOf('prod').theme.accentDark, v.raise) >= 4.5, 'links');
+});
+
+test('the heading font is ours to serve: file, licence, every page, and offline', () => {
+  assert.equal(readFileSync('public/fonts/barlow-condensed-700.woff2').subarray(0, 4).toString(), 'wOF2');
+  assert.match(read('public/fonts/OFL.txt'), /Barlow Project Authors[\s\S]*SIL OPEN FONT LICENSE/);
+  for (const p of ['index', 'join', 'checkin']) {
+    const html = read(`public/${p}.html`);
+    assert.match(html, /@font-face\{[^}]*url\(fonts\/barlow-condensed-700\.woff2\)/, p);
+    assert.match(html, /--font-display:"Barlow Condensed"/, p);
+  }
+  assert.ok(read('public/sw.js').includes("'./fonts/barlow-condensed-700.woff2'"));
+});
+
 test('manifest icons exist, include a maskable 512, and the app uses the logo', () => {
   const m = JSON.parse(read('public/manifest.json'));
   for (const i of m.icons) assert.ok(readFileSync('public/' + i.src).length > 500, i.src);

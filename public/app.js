@@ -33,7 +33,6 @@ const fmtDate=s=>s?parse(s.slice(0,10)).toLocaleDateString('en-IN',{day:'numeric
 const fmtDay=s=>s&&s.slice(0,4)===today.slice(0,4)?parse(s.slice(0,10)).toLocaleDateString('en-IN',{day:'numeric',month:'short'}):fmtDate(s);
 const addMonth=(m,n)=>{const d=parse(m+'-01');d.setMonth(d.getMonth()+n);return ymd(d).slice(0,7)};
 // first letter or digit of the first two words; skips emoji so they are never cut in half
-const initials=n=>n.trim().split(/\s+/).map(w=>(w.match(/[\p{L}\p{N}]/u)||[''])[0]).filter(Boolean).slice(0,2).join('').toUpperCase();
 const byName=(a,b)=>a.name.localeCompare(b.name);
 const plural=(n,w,pl=w+'s')=>n+' '+(n===1?w:pl);
 // Visit goals (public/goals.js): off until the owner turns them on in Settings.
@@ -367,14 +366,16 @@ function statusText(m){
   if(k==='today')return 'Ends today';
   return plural(left,'day')+' left';
 }
-// Scoreboard counter for to-collect rows: the number is days left (or days overdue), the label says which.
-function dayCounter(m){
-  const k=statusOf(m.paidUntil,today);
-  if(k==='new')return '<span class="dc none" aria-hidden="true"><b>New</b></span>';
-  const left=daysBetween(today,m.paidUntil), n=Math.abs(left);
-  const label=k==='expired'?(n===1?'day over':'days over'):k==='today'?'last day':(n===1?'day left':'days left');
-  return `<span class="dc ${k==='expired'?'due':'up'}" aria-hidden="true"><b>${k==='today'?0:n}</b><small>${label}</small></span>`;
+// The weight plate: the ring is how much of the member's plan is left, the number is days left (or days overdue).
+// The words beside it say the same, so it is hidden from screen readers.
+function plate(m,big){
+  const k=m.active?statusOf(m.paidUntil,today):'new', left=m.paidUntil?daysBetween(today,m.paidUntil):0;
+  const share=k==='new'?0:Math.round(Math.min(1,Math.max(0,left/(planOf(m).days||30)))*1000)/10, text=!m.active?'–':k==='new'?'New':String(Math.abs(left));
+  const unit=!big||k==='new'?'':`<em>${k==='today'?'ends today':(Math.abs(left)===1?'day ':'days ')+(left<0?'over':'left')}</em>`;
+  return `<span class="plate ${PILL_CLASS[k]}${big?' big':''}${text.length>2?' long':''}" aria-hidden="true"><svg viewBox="0 0 56 56"><circle class="disc" cx="28" cy="28" r="26"/><circle class="rail" cx="28" cy="28" r="21"/>${share?`<circle class="left" cx="28" cy="28" r="21" pathLength="100" stroke-dasharray="${share} 100" transform="rotate(-90 28 28)"/>`:''}</svg><i>${text}</i>${unit}</span>`;
 }
+// The same status in coloured words.
+const statusWords=m=>`<span class="chip ${PILL_CLASS[statusOf(m.paidUntil,today)]}">${statusText(m)}</span>`;
 const fill=(tpl,vals)=>tpl.replace(/\{(\w+)\}/g,(x,k)=>vals[k]??x);
 const fillMsg=m=>fill(state.waTemplate||DEFAULT_MSG,{name:m.name,id:m.memberNo?String(m.memberNo):'—',amount:rupee(planOf(m).price),expiry:fmtDate(m.paidUntil)||'—'});
 const fillReceipt=(m,p)=>fill(state.receiptTemplate||DEFAULT_RECEIPT,{name:m.name,id:m.memberNo?String(m.memberNo):'—',amount:rupee(p.amount),date:fmtDate(p.date),mode:p.mode,expiry:fmtDate(p.coverEnd||m.paidUntil)||'—',plan:(planById(p.planId)||{}).name||''});
@@ -437,7 +438,7 @@ function joinRequestsHtml(){
   const same=r=>{const n=waNumber(r.phone);return n&&state.members.find(m=>m.active&&waNumber(m.phone)===n)};
   const when=r=>r.at?new Date(r.at).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):'';
   return `<h2 class="sect" id="l-join">Join requests <span class="n">(${joinReqs.length})</span></h2><div class="list">${joinReqs.map(r=>{const m=same(r);
-    return `<div class="item"><span class="av" aria-hidden="true">${esc(initials(r.name)||'?')}</span><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small><small>${esc(planById(r.planId)?.name||'No plan chosen')}</small>${reqFacts(r)}${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
+    return `<div class="item"><span class="grow"><b>${esc(r.name||'No name')}</b><small>${esc(r.phone)}${when(r)?', sent '+when(r):''}</small><small>${esc(planById(r.planId)?.name||'No plan chosen')}</small>${reqFacts(r)}${m?`<small class="warnt">Same phone as ${esc(m.name)}</small>`:''}</span>
       <span class="actions"><button class="btn sm ghost" data-act="jr-delete" data-id="${esc(r.id)}" aria-label="Delete request from ${esc(r.name||'No name')}">Delete</button><button class="btn sm" data-act="jr-enquiry" data-id="${esc(r.id)}" aria-label="Move ${esc(r.name||'No name')} to enquiries">Enquiry</button><button class="btn primary sm" data-act="jr-approve" data-id="${esc(r.id)}" aria-label="Approve ${esc(r.name||'No name')}">Approve</button></span></div>`}).join('')}</div>`;
 }
 /* ---------- Enquiries ---------- */
@@ -482,17 +483,14 @@ function viewCollect(){
   const L=collectLists(), dueList=[...L.today,...L.soon,...L.expired], stopped=dueList.filter(m=>absence(m)==='gone').length, queue=toRemind(), noPhone=dueList.length-stopped-queue.length;
   const due=dueList.reduce((t,m)=>t+Number(planOf(m).price||0),0);
   const inc=received(thisMonth).total;
-  let h=backupBanner()+joinRequestsHtml()+inTodayRow()+`<h2 class="sect">To collect</h2><div class="stats">
-      <div class="stat up"><small>Expires soon</small><b>${L.soon.length}</b></div>
-      <div class="stat up"><small>Expires today</small><b>${L.today.length}</b></div>
-      <div class="stat due"><small>Expired</small><b>${L.expired.length}</b></div>
-      <div class="stat ok"><small>Received in ${shortMonth(thisMonth)}</small><b>${rupee(inc)}</b></div></div>`;
-  if(queue.length)h+=`<div class="rowline" style="margin:0 2px 6px"><button class="btn primary" data-act="remind-all">Send reminders (${queue.length})</button><span class="hint" style="margin:0">Due ${rupee(due)}${noPhone?`, ${noPhone} without a phone`:''}${stopped?`, ${stopped} stopped coming`:''}</span></div>`;
-  else if(dueList.length)h+=`<p class="hint" style="margin:0 2px 6px">Due ${rupee(due)}. ${stopped?'No one to remind.':'No phone numbers to remind.'}</p>`;
+  let h=backupBanner()+joinRequestsHtml()+inTodayRow()+`<h2 class="sect">To collect</h2>${due?`<p class="owed"><b data-n="${due}">${rupee(due)}</b></p>`:''}
+    <div class="meter" aria-hidden="true"><i style="width:${inc+due?(inc/(inc+due)*100).toFixed(1):0}%"></i></div><p class="hint got">${rupee(inc)} received in ${monthLabel(thisMonth).split(' ')[0]}</p>`;
+  if(queue.length)h+=`<div class="rowline" style="margin:0 2px 6px"><button class="btn primary" data-act="remind-all">Send reminders (${queue.length})</button>${noPhone||stopped?`<span class="hint" style="margin:0">${[noPhone&&`${noPhone} without a phone`,stopped&&`${stopped} stopped coming`].filter(Boolean).join(', ')}</span>`:''}</div>`;
+  else if(dueList.length)h+=`<p class="hint" style="margin:0 2px 6px">${stopped?'No one to remind.':'No phone numbers to remind.'}</p>`;
   else h+='<p class="hint" style="text-align:center;margin:8px 0">All paid up.</p>';
   const row=m=>{const p=planOf(m),ph=waNumber(m.phone);
-    return `<div class="item">${dayCounter(m)}<span class="grow"><button class="link" data-act="open-member" data-id="${esc(m.id)}">${esc(m.name)}</button><small>${esc(p.name)}, ${rupee(p.price)}</small><small>${m.paidUntil?'Paid until '+fmtDate(m.paidUntil):'No payment yet'}</small>${m.paidUntil?`<small class="sr">${statusText(m)}</small>`:''}</span>
-      <span class="actions">${ph?`<button class="btn sm" data-act="remind" data-id="${esc(m.id)}">Remind</button>`:'<span class="hint" style="margin:0">No phone</span>'}<button class="btn primary sm" data-act="pay" data-id="${esc(m.id)}">Take payment</button></span></div>`};
+    return `<div class="item" data-key="${esc(m.id)}">${plate(m)}<span class="grow"><button class="link name" data-act="open-member" data-id="${esc(m.id)}">${esc(m.name)}</button><small>${esc(p.name)}, ${rupee(p.price)}</small>${statusWords(m)}</span>
+      <span class="actions">${ph?`<button class="btn sm text" data-act="remind" data-id="${esc(m.id)}" aria-label="Remind ${esc(m.name)}">Remind</button>`:'<span class="hint" style="margin:0">No phone</span>'}<button class="btn line sm" data-act="pay" data-id="${esc(m.id)}" aria-label="Take payment, ${esc(m.name)}">Pay</button></span></div>`};
   const sect=(id,t,a)=>a.length?`<h2 class="sect" id="${id}">${t} <span class="n">(${a.length})</span></h2><div class="list">${a.map(row).join('')}</div>`:'';
   return h+sect('l-soon','Expires soon',L.soon)+sect('l-today','Expires today',L.today)+sect('l-expired','Expired',L.expired)+sect('l-new','Not paid yet',L.fresh)
     +`<button class="item compact reports-row" style="margin-top:16px" data-act="tab" data-id="reports"><span class="grow"><b>Reports &amp; income</b><small>Income by month, Excel downloads</small></span><span class="chev" aria-hidden="true">›</span></button>`;
@@ -561,17 +559,15 @@ function goalLine(st){
   const p=progress(st,today,g),sk=streakText(p.streak,p.per);
   return `<p class="goalline"><b>${esc(progressText(p))}</b>${sk?`, ${esc(sk)}`:''}${p.total?`. ${plural(p.total,'visit')} since goals started.`:''}</p>`;
 }
+// today's live visits (desk check-ins show at once) plus the history read on the member page
+function visitsOf(m){const h=hist.id===m.id?hist:{}, seen=new Set();return [...memberVisits(visits,m),...memberVisits(h.list||[],m)].filter(v=>!seen.has(v.id)&&seen.add(v.id)).sort((a,b)=>b.at-a.at)}
 function visitsCard(m){
-  const h=hist.id===m.id?hist:{}, seen=new Set();
-  // today's live visits (desk check-ins show at once) plus the history read when the page opened
-  const list=[...memberVisits(visits,m),...memberVisits(h.list||[],m)].filter(v=>!seen.has(v.id)&&seen.add(v.id)).sort((a,b)=>b.at-a.at);
-  const no=memberNoOf(m.memberNo), inToday=list.some(v=>dayOf(v.at)===today);
-  const act=!no?'':inToday?'<span class="chip ok">In today</span>':`<button class="btn sm" data-act="mark-in" data-id="${esc(m.id)}">Check in</button>`;
+  const h=hist.id===m.id?hist:{}, list=visitsOf(m);
   const rows=list.length?`<ul class="vlist">${list.map(v=>`<li><span class="grow"><b>${dayLabel(v.at)}</b>${v.out?`<small>${leftText(v)}</small>`:''}</span><time class="vt">${timeOf(v.at)}${v.how==='desk'?', at the desk':''}</time></li>`).join('')}</ul>`:'';
   const more=!db?'':h.err?'<p class="hint">Couldn’t load visits. Check the connection.</p><button class="btn sm ghost" data-act="hist-load" data-id="'+esc(m.id)+'">Try again</button>'
     :h.list?(list.length?`<p class="hint">Last ${HIST} days, ${plural(list.length,'visit')}.</p>`:`<p class="hint">No visits in the last ${HIST} days.</p>`)
     :h.id?'<p class="hint">Loading visits…</p>':`<button class="btn sm ghost" data-act="hist-load" data-id="${esc(m.id)}">Show check-ins, last ${HIST} days</button>`;
-  return `<div class="card" id="visits"><div class="rowline card-head"><h2>Visits</h2>${act}</div>${absence(m)?`<p class="hint">${cameText(m)}.</p>`:''}${goalLine(h.stats)}${rows}${more}</div>`;
+  return `<div class="card" id="visits"><h2>Visits</h2>${absence(m)?`<p class="hint">${cameText(m)}.</p>`:''}${goalLine(h.stats)}${rows}${more}</div>`;
 }
 
 /* ---------- Members ---------- */
@@ -603,36 +599,43 @@ function memberListHtml(){
     h+=`<div class="rowline" style="margin:0 2px 12px">${n?`<button class="btn primary" data-act="absent-all">Send messages (${n})</button>`:''}${no?`<span class="hint" style="margin:0">${no} without a phone</span>`:''}</div>`}
   if(!list.length&&ui.status!=='all'&&!q)h+=empty('No one here',EMPTY_STATUS[ui.status],'<button class="btn" data-act="status" data-id="all">Show all members</button>');
   else if(!list.length)h+=empty(q?'No matches':'No members yet',q?`No member name, phone or ID matches “${esc(q)}”.`:'Add your members and choose their plan.',q?'<button class="btn" data-act="search-clear">Clear search</button>':demoLink());
-  else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${m.memberNo?`#${m.memberNo}, `:''}${away?cameText(m).replace('Last','last'):esc(planOf(m).name)+(m.paidUntil?', paid until '+fmtDate(m.paidUntil):'')}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}</span>${m.active?statusChip(m):''}<span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
+  else h+='<div class="list">'+list.map(m=>`<button class="item" data-act="open-member" data-id="${esc(m.id)}">${plate(m)}<span class="grow"><b>${esc(m.name)}</b>${m.active?'':' <span class="pill">left</span>'}<small>${m.memberNo?`#${m.memberNo}, `:''}${away?cameText(m).replace('Last','last'):esc(planOf(m).name)}</small>${m.active?statusWords(m):''}</span><span class="chev" aria-hidden="true">›</span></button>`).join('')+'</div>';
   if(arch&&ui.status==='all')h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past members (${arch})</button></p>`;
   return h;
 }
-// The admission form details on the member page: only what is filled in, plus whether the terms were accepted.
-function factsHtml(m){
-  const g=GENDER_LABEL[m.gender],gp=[m.guardianName,m.guardianPhone&&fmtPhone(m.guardianPhone)].filter(Boolean).join(', ');
-  const rows=[m.admissionNo&&`Admission no. ${m.admissionNo}`,m.age?`Age ${m.age}${g?', '+g.toLowerCase():''}`:g,m.phone2&&`Second phone ${fmtPhone(m.phone2)}`,
-    m.address,gp&&`Guardian ${gp}`,m.experience&&`Gym experience: ${m.experience}`,m.goal&&`Goal: ${m.goal}`,
-    m.termsAt?`Terms accepted ${fmtDate(m.termsAt)} (${m.termsHow==='online'?'join page':'paper'})`:'Terms: not recorded'].filter(Boolean);
-  // a long health note shows 3 lines and Show all, so Take payment stays in reach; unclampFacts drops the button when it all fits
-  const health=m.health?`<li class="clamp">${esc('Health: '+m.health)}</li><li><button type="button" class="link u" data-act="facts-more">Show all</button></li>`:'';
-  return `<ul class="facts">${rows.slice(0,-1).map(r=>`<li>${esc(r)}</li>`).join('')}${health}<li>${esc(rows.at(-1))}</li></ul>`;
+// Details on the member page, as labelled rows: only what is filled in, plus whether the terms were accepted.
+function detailsCard(m){
+  const g=GENDER_LABEL[m.gender], rows=[['Joined',fmtDate(m.joined)||'—'],['Phone',m.phone],['Second phone',m.phone2&&fmtPhone(m.phone2)],['Notes',m.notes],['Admission no.',m.admissionNo],
+    ['Age',m.age&&`${m.age}${g?', '+g.toLowerCase():''}`],['Gender',!m.age&&g],['Address',m.address],['Guardian',[m.guardianName,m.guardianPhone&&fmtPhone(m.guardianPhone)].filter(Boolean).join(', ')],
+    ['Experience',m.experience],['Goal',m.goal],['Health',m.health],['Terms',m.termsAt?`Accepted ${fmtDate(m.termsAt)} (${m.termsHow==='online'?'join page':'paper'})`:'Not recorded']].filter(r=>r[1]);
+  // a long health note shows 3 lines and Show all; unclampFacts drops the button when it all fits
+  return `<div class="card" id="details"><h2>Details</h2><dl class="dets">${rows.map(([k,v])=>`<div><dt>${k}</dt><dd>${k==='Health'?`<span class="clamp">${esc(v)}</span><button type="button" class="link u" data-act="facts-more">Show all</button>`:esc(v)}</dd></div>`).join('')}</dl></div>`;
 }
 const olderBtn=m=>olderKnown(m.id)||(m.joined||'')>=PAY_CUT?'':`<button class="btn sm ghost older" data-act="older-member" data-id="${esc(m.id)}">Show payments before ${esc(monthLabel(PAY_CUT.slice(0,7)))}</button>`;
-const unclampFacts=()=>document.querySelectorAll('.facts .clamp').forEach(l=>{if(l.scrollHeight<=l.clientHeight+1){l.classList.remove('clamp');l.nextElementSibling.remove()}});
+const unclampFacts=()=>document.querySelectorAll('.dets .clamp').forEach(l=>{if(l.scrollHeight<=l.clientHeight+1){l.classList.remove('clamp');l.nextElementSibling.remove()}});
+const icon=d=>`<i><svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg></i>`;
+const ICON={remind:icon('<path d="M4 20l1.4-4A8 8 0 1 1 8.600 19z"/>'),absent:icon('<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'),
+  call:icon('<path d="M6 3h3l1.500 5-2 1.500a11 11 0 0 0 6 6l1.500-2 5 1.500v3a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2z"/>'),check:icon('<path d="M5 12.500l4.500 4.500L19 7.500"/>')};
+// What can be done with one payment: Receipt when there is a WhatsApp number, Undo when it is the latest.
+const payActs=(x,m)=>[x.kind==='plan'&&waNumber(m.phone)&&'receipt',canUndo(state.payments,x.id)&&'pay-undo'].filter(Boolean);
 function viewMember(){
   const m=memberById(ui.member);
-  if(!m){tab='members';return viewMembers()}
+  if(!m)return'';
   const p=planOf(m), ph=waNumber(m.phone), gone=absence(m);
   const pays=paysOf(m.id).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.kind==='plan')-(a.kind==='plan'));
   const payRow=x=>{const pl=planById(x.planId);
-    return `<div class="item compact"><span class="grow"><b>${x.kind==='join'?'Joining fee':esc(pl?pl.name:'Membership')}</b><small class="okt">${rupee(x.amount)} received ${fmtDate(x.date)} by ${esc(x.mode)}</small>${x.kind==='plan'?`<small>Covers ${fmtDate(x.coverStart)} – ${fmtDate(x.coverEnd)}</small>`:''}</span>
-      <span class="actions">${x.kind==='plan'&&ph?`<button class="btn sm ghost" data-act="receipt" data-id="${esc(x.id)}">Receipt</button>`:''}${canUndo(state.payments,x.id)?`<button class="btn sm ghost" data-act="pay-undo" data-id="${esc(x.id)}">Undo</button>`:''}</span></div>`};
-  return `<button class="link back" data-act="tab" data-id="members">Back to members</button>
-    <div class="card"><div class="profile"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><div class="grow"><div class="rowline"><h2 class="pname">${esc(m.name)}</h2>${m.memberNo?`<span class="idchip" title="Member ID ${m.memberNo}">ID ${m.memberNo}</span>`:''}${m.active?statusChip(m):'<span class="pill">left</span>'}<button class="btn sm" style="margin-left:auto" data-act="member-edit" data-id="${esc(m.id)}">Edit</button></div>
-      <small>${esc(p.name)}, ${rupee(p.price)} for ${termLabel(p.days)}</small><small>Joined ${fmtDate(m.joined)||'—'}</small>${m.phone?`<small>${esc(m.phone)}</small>`:''}${m.notes?`<small>${esc(m.notes)}</small>`:''}</div></div>${factsHtml(m)}</div>
-    <div class="stats"><div class="stat ${{expired:'due',soon:'up',today:'up',active:'ok',new:''}[statusOf(m.paidUntil,today)]}"><small>${paidUp(m)?'<span class="okt" aria-hidden="true">✓ </span>':''}Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b><small>${statusText(m)}</small></div></div>
-    <div class="row" style="margin-bottom:16px"><button class="btn${paidUp(m)?'':' primary'}" data-act="pay" data-id="${esc(m.id)}">${paidUp(m)?'Pay in advance':'Take payment'}</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}${ph&&gone==='absent'?`<button class="btn" data-act="absent-msg" data-id="${esc(m.id)}">Send absent message</button>`:''}</div>
-    <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':`<p class="hint">${olderKnown(m.id)||(m.joined||'')>=PAY_CUT?'No payments yet.':'No payments in the last 6 months.'}</p>`}${olderBtn(m)}</div>${visitsCard(m)}`;
+    return `<div class="item compact"><span class="grow"><b>${fmtDate(x.date)}</b><small>${x.kind==='join'?'Joining fee':`${esc(pl?pl.name:'Membership')}, until ${fmtDate(x.coverEnd)}`}</small></span><small class="mode">${esc(x.mode)}</small><b class="amt">${rupee(x.amount)}</b>${payActs(x,m).length?`<button class="btn sm text dots" data-act="pay-menu" data-id="${esc(x.id)}" aria-label="More for the payment of ${fmtDate(x.date)}">⋮</button>`:'<span class="dots"></span>'}</div>`};
+  const no=memberNoOf(m.memberNo), st=PILL_CLASS[statusOf(m.paidUntil,today)], id=esc(m.id);
+  const act=(a,name,label)=>`<button data-act="${a}" data-id="${id}">${ICON[name]}${label}</button>`;
+  const acts=(ph?act('remind','remind','Remind'):'')+(ph&&gone==='absent'?act('absent-msg','absent','Absent'):'')+(ph?`<a href="tel:+${ph}">${ICON.call}Call</a>`:'')
+    +(!no?'':visitsOf(m).some(v=>dayOf(v.at)===today)?`<span class="okt">${ICON.check}In today</span>`:act('mark-in','check','Check in'));
+  return `<div class="toprow">${backBtn()}<button class="btn sm text" data-act="member-edit" data-id="${id}">Edit</button></div>
+    <div class="hero">${plate(m,true)}<h2 class="pname">${esc(m.name)}${m.active?'':' <span class="pill">left</span>'}</h2>
+      <p class="until">${m.paidUntil?`${m.active?`<span class="sr">${statusText(m)}.</span> `:''}${paidUp(m)?'<span class="okt" aria-hidden="true">✓ </span>':''}Paid until <b class="${m.active?st:''}">${fmtDate(m.paidUntil)}</b>`:'No payment yet'}</p>
+      <p>${esc(p.name)} ${rupee(p.price)}${m.memberNo?`, ID ${m.memberNo}`:''}</p></div>
+    <button class="btn${paidUp(m)?'':' primary'} wide" data-act="pay" data-id="${id}">${paidUp(m)?'Pay in advance':'Take payment'}</button>
+    ${acts?`<div class="acts">${acts}</div>`:''}
+    <div class="card" id="payments"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':`<p class="hint">${olderKnown(m.id)||(m.joined||'')>=PAY_CUT?'No payments yet.':'No payments in the last 6 months.'}</p>`}${olderBtn(m)}</div>${visitsCard(m)}${detailsCard(m)}`;
 }
 
 /* ---------- Reports ---------- */
@@ -644,7 +647,7 @@ function viewReports(){
   const cutM=PAY_CUT.slice(0,7), partial=!older.all&&(fs<cutM||m<cutM||addMonth(m,-11)<cutM);
   const fyTotal=allPays().reduce((t,p)=>{const pm=(p.date||'').slice(0,7);return pm>=fs&&pm<=fe?t+(Number(p.amount)||0):t},0);
   const last12=[...Array(12)].map((_,i)=>addMonth(m,i-11)).map(x=>[x,received(x).total]), mx=Math.max(1,...last12.map(x=>x[1]));
-  return `<button class="link back" data-act="tab" data-id="settings">Back to settings</button>
+  return `${backBtn()}
     <div class="bar">${monthInput('r-month')}</div>
     ${partial?`<div class="card note"><p class="hint" style="margin:0 0 10px">Showing payments from ${esc(monthLabel(cutM))} on. Older ones load only when you ask, which keeps the app inside the free plan.</p><button class="btn sm" data-act="older-all">Load older payments</button></div>`:''}
     <div class="card"><h2>Money received</h2>
@@ -792,7 +795,76 @@ navEl.addEventListener('pointerup',endDrag);navEl.addEventListener('pointercance
 navEl.addEventListener('click',e=>{if(eatClick){e.stopPropagation();e.preventDefault();eatClick=false}},true);
 window.addEventListener('resize',()=>placePill(false));
 const VIEWS={collect:viewCollect,members:viewMembers,enquiries:viewEnquiries,member:viewMember,reports:viewReports,settings:viewSettings};
-const NAV_OF={member:'members',reports:'settings'};
+
+/* ---------- pages that slide in over a tab (a member, Reports) and back out ---------- */
+// Each one is also a browser history entry, so the phone's Back button goes back a page instead of leaving the app.
+// Not in an iPhone home-screen app: its built-in swipe shows a blank page for in-app entries, so the edge drag below does it.
+const TABNAME={collect:'Home',members:'Members',enquiries:'Enquiries',settings:'Settings',member:'Member',reports:'Reports'};
+const EASE='cubic-bezier(.22,1,.36,1)', SLIDE='cubic-bezier(.32,.72,0,1)', mainEl=document.getElementById('main');
+const stack=[], useHistory=navigator.standalone!==true;
+let ownPops=0, motion=null, slideEnd=null;   // motion: {page:1|-1, y, focus}, set by the action that is about to render
+const popHistory=n=>{if(useHistory){ownPops++;history.go(-n)}};
+try{history.scrollRestoration='manual'}catch(e){}
+const backBtn=()=>{const n=TABNAME[stack.at(-1)?.tab]||'Home';return `<button class="link back" data-act="back" aria-label="Back to ${n}"><span aria-hidden="true">‹</span>${n}</button>`};
+function pushPage(id,from){stack.push({tab,member:ui.member,y:scrollY,from});if(useHistory)history.pushState({page:id},'');tab=id;motion={page:1}}
+function popPage(animate){const p=stack.pop();tab=p.tab;ui.member=p.member;motion={page:-1,y:p.y,from:p.from,still:!animate}}
+function dropPages(){if(!stack.length)return;popHistory(stack.length);tab=stack[0].tab;ui.member=null;stack.length=0}
+addEventListener('popstate',e=>{if(ownPops){ownPops--;return}if(!stack.length)return;if(dlg.open)dlg.close();popPage(!e.hasUAVisualTransition);render()});
+// a still copy of the screen being left, at its scroll position
+function stillBox(paged,...els){
+  const box=document.createElement('div');box.className='pagewas'+(paged?' paged':'');box.inert=true;box.setAttribute('aria-hidden','true');
+  els.forEach(e=>{e.removeAttribute('id');e.querySelectorAll('[id]').forEach(x=>x.removeAttribute('id'))});return box;
+}
+function pageCopy(){
+  const c=[document.querySelector('header'),mainEl].map(e=>[e.cloneNode(true),e.getBoundingClientRect()]).filter(([,r])=>r.height&&r.bottom>0);
+  const box=stillBox(document.body.classList.contains('paged'),...c.map(x=>x[0]));
+  c.forEach(([e,r])=>{e.style.cssText=`position:absolute;margin:0;top:${r.top}px;left:${r.left}px;width:${r.width}px`;box.append(e)});return box;
+}
+// phone: the whole screen moves. Wider screens: a short slide of the content.
+const UNDER=[{transform:'none',filter:'brightness(1)'},{transform:'translateX(-28%)',filter:'brightness(.82)'}];
+function slidePage(was,dir){
+  if(!was){mainEl.animate([{opacity:0,transform:`translateX(${dir*40}px)`},{opacity:1,transform:'none'}],{duration:240,easing:EASE});return}
+  const o={duration:380,easing:SLIDE}, root=document.documentElement, fwd=dir>0;
+  root.classList.add('sliding');was.style.zIndex=fwd?2:4;mainEl.classList.toggle('over',fwd);document.body.append(was);
+  (fwd?[was]:[mainEl,document.querySelector('header')]).forEach(e=>e.animate(fwd?UNDER:[...UNDER].reverse(),o));
+  const a=(fwd?mainEl:was).animate(fwd?[{transform:'translateX(100%)'},{transform:'none'}]:[{transform:'none'},{transform:'translateX(100%)'}],{...o,fill:fwd?'none':'forwards'});
+  slideEnd=()=>{slideEnd=null;a.onfinish=null;was.remove();root.classList.remove('sliding');mainEl.classList.remove('over')};
+  a.onfinish=slideEnd;
+}
+// iPhone home-screen app: drag from the left edge and the page follows the finger over the real list; let go past the
+// middle, or flick, to go back.
+let swipe=null;
+function pageUnder(){
+  const p=stack.at(-1), hd=document.querySelector('header').cloneNode(true), m=document.createElement('main'), roll=document.createElement('div'), deep=stack.length>1;
+  m.innerHTML=VIEWS[p.tab]();const box=stillBox(deep,hd,m);box.style.zIndex=2;
+  if(deep)roll.className='paged';roll.style.cssText=`position:absolute;left:0;right:0;top:${-p.y}px`;roll.append(hd,m);box.append(roll);return box;
+}
+function swipeAt(x){const w=innerWidth,k=Math.min(1,Math.max(0,x/w));swipe.k=k;mainEl.style.transform=`translateX(${k*w}px)`;swipe.box.style.transform=`translateX(${-28*(1-k)}%)`;swipe.box.style.filter=`brightness(${.82+.18*k})`}
+function swipeStop(go){
+  const s=swipe;swipe=null;if(!s||!s.box)return;
+  const o={duration:reduceMotion.matches?0:Math.max(120,260*Math.abs((go?1:0)-s.k)),easing:SLIDE,fill:'forwards'};
+  const b=s.box.animate([{transform:s.box.style.transform,filter:s.box.style.filter},UNDER[go?0:1]],o);
+  const a=mainEl.animate([{transform:mainEl.style.transform},{transform:`translateX(${go?innerWidth:0}px)`}],o);
+  slideEnd=()=>{slideEnd=null;a.onfinish=null;if(go){popPage(false);render()}mainEl.style.transform='';a.cancel();b.cancel();s.box.remove();mainEl.classList.remove('over');document.documentElement.classList.remove('sliding')};
+  a.onfinish=slideEnd;
+}
+if(!useHistory){
+  addEventListener('touchstart',e=>{
+    if(swipe||slideEnd||!stack.length||dlg.open||e.touches.length!==1||e.target.closest('nav'))return;
+    const t=e.touches[0];if(t.clientX<32)swipe={x:t.clientX,y:t.clientY,lx:t.clientX,lt:e.timeStamp,v:0,k:0};
+  },{passive:true});
+  addEventListener('touchmove',e=>{
+    if(!swipe)return;const t=e.touches[0],dx=t.clientX-swipe.x,dy=t.clientY-swipe.y;
+    if(!swipe.box){
+      if(Math.abs(dy)>10&&Math.abs(dy)>Math.abs(dx)){swipe=null;return}
+      if(dx<6)return;
+      swipe.box=pageUnder();document.body.append(swipe.box);mainEl.classList.add('over');document.documentElement.classList.add('sliding');
+    }
+    e.preventDefault();if(e.timeStamp>swipe.lt)swipe.v=(t.clientX-swipe.lx)/(e.timeStamp-swipe.lt);swipe.lx=t.clientX;swipe.lt=e.timeStamp;swipeAt(dx);
+  },{passive:false});
+  addEventListener('touchend',()=>{if(swipe)swipeStop(swipe.k>.45&&swipe.v>-.2||swipe.v>.35&&swipe.k>.2)});
+  addEventListener('touchcancel',()=>{if(swipe)swipeStop(false)});
+}
 function gate(){
   const card=(t,p,a)=>`<div class="gate"><img src="icon-192.png" alt="" width="72" height="72"><h2>${t}</h2>${p?`<p>${p}</p>`:''}${a||''}</div>`;
   if(phase==='noconfig')return card('Not configured','This copy of the app has no Firebase settings (config.js).');
@@ -825,7 +897,13 @@ function render(){
     const m=document.getElementById('main');m.innerHTML=gate();
     endSplash(!m.querySelector('.splash'));return}
   endSplash(true);
-  const navTab=NAV_OF[tab]||tab;
+  // the member on screen was deleted, here or on another phone: leave their page
+  if(tab==='member'&&!memberById(ui.member)){if(stack.length)dropPages();else tab='members'}
+  if(slideEnd&&motion)slideEnd();
+  const mo=motion;motion=null;
+  const still=!mo||mo.still||reduceMotion.matches, was=still||!isPhone.matches?null:pageCopy();
+  document.body.classList.toggle('paged',!!stack.length);
+  const navTab=stack.length?stack[0].tab:tab;
   document.querySelectorAll('nav button').forEach(b=>{const on=b.dataset.id===navTab;b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   placePill(pillTab!==null&&pillTab!==navTab);pillTab=navTab;
   navBadge('collect',joinReqs.length,n=>plural(n,'join request'));
@@ -836,12 +914,25 @@ function render(){
   main.innerHTML=VIEWS[tab]();main.dataset.page=page;
   open.forEach(c=>main.querySelector(`details${c?'.'+c.trim().split(/\s+/).join('.'):''}`)?.setAttribute('open',''));
   if(fid)document.getElementById(fid)?.focus({preventScroll:true});
+  if(mo){
+    scrollTo(0,mo.y||0);
+    // focus follows: to the page that opened, or back to the row it came from
+    ((mo.page<0&&mo.from&&main.querySelector(`[data-act="open-member"][data-id="${CSS.escape(mo.from)}"]`))||main).focus({preventScroll:true});
+    if(!still)slidePage(was,mo.page);
+  }
+  // the filters can be wider than a phone: keep the chosen one in sight, and glide the line to it
+  const seg=main.querySelector('.fchip[aria-pressed=true]');
+  if(seg){const box=seg.parentNode,x=seg.offsetLeft;if(box.scrollWidth>box.clientWidth)box.scrollLeft=x-box.clientWidth/2+seg.offsetWidth/2;
+    if(segWas&&segWas.x!==x&&!reduceMotion.matches)seg.animate([{transform:`translateX(${segWas.x-x}px) scaleX(${segWas.w/seg.offsetWidth})`},{transform:'none'}],{duration:180,easing:EASE,pseudoElement:'::after'});
+    segWas={x,w:seg.offsetWidth}}else segWas=null;
+  // the plates fill once, the first time they are seen
+  if(!plated&&main.querySelector('.plate .left')){plated=true;if(!reduceMotion.matches)main.querySelectorAll('.plate .left').forEach((e,i)=>e.animate([{strokeDasharray:'0 100'},{strokeDasharray:e.getAttribute('stroke-dasharray')}],{duration:500,delay:Math.min(i,8)*25,easing:EASE,fill:'backwards'}))}
   document.querySelectorAll('.tpl textarea').forEach(fitBox);
   unclampFacts();
   if(pulseNext){const el=main.querySelector(pulseNext);pulseNext=null;if(el){el.classList.remove('pulse');void el.offsetWidth;el.classList.add('pulse')}}
 }
 // Set before a render to pulse what the last action changed (one pulse, on top of the toast's words).
-let pulseNext=null;
+let pulseNext=null, segWas=null, plated=false;
 // Grow a message box to fit its text, so nothing hides behind a scrollbar.
 const fitBox=t=>{t.style.height='auto';t.style.height=t.scrollHeight+2+'px'};
 addEventListener('resize',()=>document.querySelectorAll('.tpl textarea').forEach(fitBox));
@@ -851,18 +942,45 @@ const dlg=document.getElementById('dlg');
 let dlgSubmit=null;
 const DLG_X='<button type="button" class="dlg-x" data-act="dlg-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>';
 let opener=null; // the control that was last tapped, so the Join QR dialog can grow out of it
-function openDlg(html,onSubmit,pop){
+// A phone: the heading takes the focus, so no keyboard or menu comes up until a field is tapped.
+const noKeyboard=matchMedia('(pointer:coarse),(max-width:640px)');
+function openDlg(html,onSubmit,pop,from){
+  if(growing)growing();   // still shrinking from the last Cancel
   // every dialog gets a close X beside its title
   html=html.replace(/^\s*<h2>([\s\S]*?)<\/h2>/,(_,t)=>`<div class="dlg-head"><h2>${t}</h2>${DLG_X}</div>`);
   dlg.innerHTML=`<form>${html}</form>`;dlgSubmit=onSubmit;
   if(dlg.open)return;
-  dlg.classList.toggle('pop',!!pop);dlg.style.transformOrigin='';dlg.showModal();
+  const h=!pop&&noKeyboard.matches&&dlg.querySelector('h2');if(h){h.tabIndex=-1;h.autofocus=true}
+  growBtn=from&&from.isConnected&&!dlg.contains(from)&&!reduceMotion.matches?from:null;
+  dlg.classList.toggle('pop',!!pop);dlg.classList.toggle('grown',!!growBtn);dlg.style.transformOrigin='';dlg.showModal();
+  if(growBtn)growOpen();
   if(document.activeElement?.matches('.dlg-x:not([autofocus])'))dlg.querySelector('input,select,textarea,button:not(.dlg-x)')?.focus();
   if(pop&&opener&&opener.isConnected&&!dlg.contains(opener)){
     dlg.style.animation='none';const r=dlg.getBoundingClientRect(),b=opener.getBoundingClientRect();dlg.style.animation='';
     dlg.style.transformOrigin=`${b.left+b.width/2-r.left}px ${b.top+b.height/2-r.top}px`;
   }
 }
+// Take payment and Add member: the tapped button itself grows into the dialog, and Cancel shrinks it back into the button.
+// The fields work from the first frame.
+let growBtn=null, growing=null;
+const atBtn=()=>{const b=growBtn.getBoundingClientRect(),d=dlg.getBoundingClientRect();return{transformOrigin:'0 0',transform:`translate(${b.left-d.left}px,${b.top-d.top}px) scale(${b.width/d.width},${b.height/d.height})`}};
+const atRest={transformOrigin:'0 0',transform:'none'};
+function growOpen(){
+  dlg.animate([atBtn(),atRest],{duration:620,easing:'cubic-bezier(.5,.05,.15,1)'});
+  dlg.animate([{background:'var(--accent)'},{background:'var(--card)'}],{duration:300,easing:'ease-in-out'});
+  [...dlg.firstElementChild.children].forEach((e,i)=>e.animate([{opacity:0,transform:'translateY(14px)'},{opacity:1,transform:'none'}],{duration:340,delay:270+Math.min(i,6)*40,easing:EASE,fill:'backwards'}));
+  growBtn.style.visibility='hidden';
+}
+function closeDlg(){
+  if(!growBtn||!growBtn.isConnected||!dlg.open){dlg.close();return}
+  if(growing)return;
+  dlg.getAnimations({subtree:true}).forEach(a=>a.finish());dlg.classList.add('out');
+  const to=atBtn(), f=dlg.firstElementChild.animate([{opacity:1},{opacity:0}],{duration:120,fill:'forwards'});
+  const a=dlg.animate([atRest,to],{duration:360,easing:'cubic-bezier(.5,0,.2,1)',fill:'forwards'});
+  growing=()=>{growing=null;a.onfinish=null;dlg.close();a.cancel();f.cancel()};a.onfinish=growing;
+}
+dlg.addEventListener('cancel',e=>{if(growBtn&&e.target===dlg){e.preventDefault();closeDlg()}});
+dlg.addEventListener('close',()=>{dlg.classList.remove('grown','out');if(growBtn){growBtn.style.visibility='';growBtn=null}});
 // Join QR only: a click on the backdrop closes it (form dialogs stay open so typing isn't lost).
 // Close only when the press both starts and ends on the backdrop (not after selecting text inside).
 let downOnBackdrop=false;
@@ -1080,7 +1198,7 @@ function memberForm(m,prefill={},scanned=new Set(),note='',peek=null){
     const terms=m.termsHow==='online'?null:fd.get('termsPaper')?(m.termsHow==='paper'?{termsAt:m.termsAt,termsVersion:m.termsVersion,termsHow:'paper'}:{termsAt:today,termsVersion:TERMS_VERSION,termsHow:'paper'}):{};
     const prof=cleanProfile({...raw,...terms});
     if(isNew){const id=uid(),x={id,active:true,...d,paidUntil:null,...prof};state.members.push(x);addLastPaid(x);return ()=>memberAdded(id)}
-    else{const t=memberById(m.id)||m;Object.assign(t,d);addLastPaid(t);PROFILE.forEach(f=>delete t[f.key]);if(terms)TERMS_KEYS.forEach(k=>delete t[k]);Object.assign(t,prof)}});
+    else{const t=memberById(m.id)||m;Object.assign(t,d);addLastPaid(t);PROFILE.forEach(f=>delete t[f.key]);if(terms)TERMS_KEYS.forEach(k=>delete t[k]);Object.assign(t,prof)}},false,isNew&&opener?.matches('main [data-act=member-new]')?opener:null);
   const form=dlg.querySelector('form'),dupe=form.querySelector('#mf-dupe');
   const upd=()=>{const w=dupesFor({name:form.elements.name.value,phone:form.elements.phone.value,admissionNo:form.elements.admissionNo.value},m.id);dupe.textContent=w.join(' ')};
   // Last paid on: the amount follows the plan until it is typed over, and the paid-until date shows before saving
@@ -1174,9 +1292,50 @@ function payForm(mid){
     const recs=paymentRecords({member:m,plan:pl,payments:paysOf(m.id),date,amount:amt,joinFee:first?Math.max(0,Number(fd.get('joinFee'))||0):0,mode:fd.get('mode'),newId:uid});
     state.payments.push(...recs);
     const last=recs[recs.length-1];m.paidUntil=last.coverEnd;m.planId=pl.id;
-    toast('Payment saved. Paid until '+fmtDate(last.coverEnd));if(tab==='member')pulseNext='.stats .stat';
-    if(fd.get('receipt'))sendReceipt(m,{...last,amount:recs.reduce((t,r)=>t+r.amount,0)})});
+    const amount=recs.reduce((t,r)=>t+r.amount,0);
+    toast('Payment saved. Paid until '+fmtDate(last.coverEnd));
+    if(fd.get('receipt')){sendReceipt(m,{...last,amount});if(tab==='member')pulseNext='.until';return}
+    const was=homeSnap();return()=>playHome(was,playLift(m.name,amount,last.coverEnd))},false,opener?.matches('main [data-act=pay]')?opener:null);
   paySummary(m);
+}
+// A saved payment: two plates slide onto a bar, with the new date under it. The payment is already stored, nothing waits for
+// this, any tap or key ends it and still does its own job, and payments in quick succession get a short version.
+let liftEnd=null, liftLast=0;
+function playLift(name,amount,until){
+  if(liftEnd)liftEnd();
+  if(reduceMotion.matches)return 0;
+  const quick=Date.now()-liftLast<45000;liftLast=Date.now();
+  const T=quick?{go:40,hit:260,out:760,exit:180}:{go:160,hit:600,out:1640,exit:260};
+  const disc=(x,h,c)=>`<rect class="${c}" x="${x}" y="${50-h/2}" width="13" height="${h}" rx="4"/>`;
+  const el=document.createElement('div');el.className='lift';el.setAttribute('aria-hidden','true');
+  el.innerHTML=`<div class="liftbox"><svg viewBox="0 0 300 100"><rect class="rod" x="4" y="46" width="292" height="8" rx="4"/>${disc(74,64,'on')}${disc(213,64,'on')}<g class="l">${disc(58,92,'new')}</g><g class="r">${disc(229,92,'new')}</g></svg><b>${rupee(amount)}</b><span>${esc(name)}</span><strong>Paid until ${fmtDate(until)}</strong></div>`;
+  document.body.append(el);document.body.classList.add('lifting');
+  const q=c=>el.querySelector(c), go=(e,k,o)=>e.animate(k,{fill:'both',...o});
+  go(el,[{opacity:0},{opacity:1}],{duration:quick?80:140});
+  for(const [c,d] of [['.l',-1],['.r',1]])go(q(c),[{transform:`translateX(${d*90}px)`,opacity:0},{opacity:1,offset:.3},{transform:'none',opacity:1}],{duration:T.hit-T.go,delay:T.go,easing:'cubic-bezier(.6,0,.9,.5)'});
+  q('svg').animate([{transform:'none'},{transform:'translateY(6px)'},{transform:'none'}],{duration:180,delay:T.hit,easing:'ease-out'});
+  go(q('strong'),[{opacity:0,transform:'translateY(8px)'},{opacity:1,transform:'none'}],{duration:200,delay:T.hit,easing:EASE});
+  const buzz=setTimeout(()=>{try{navigator.vibrate&&navigator.vibrate(18)}catch(e){}},T.hit);
+  const end=()=>{if(liftEnd!==end)return;liftEnd=null;clearTimeout(buzz);el.remove();toastEl?.classList.remove('show');document.body.classList.remove('lifting');
+    removeEventListener('pointerdown',end,true);removeEventListener('keydown',end,true);
+    mainEl.getAnimations({subtree:true}).forEach(a=>{if(a.effect.getTiming().delay>=T.out)a.finish()})};
+  liftEnd=end;addEventListener('pointerdown',end,true);addEventListener('keydown',end,true);
+  el.animate([{opacity:1},{opacity:0}],{duration:T.exit,delay:T.out,easing:'ease-in',fill:'forwards'}).onfinish=end;
+  return T.out;
+}
+// Then Home catches up: the rows close the gap, the bar grows and the total counts down.
+const homeSnap=()=>({rows:new Map([...mainEl.querySelectorAll('.item[data-key]')].map(e=>[e.dataset.key,e.getBoundingClientRect().top])),
+  owed:Number(mainEl.querySelector('.owed b')?.dataset.n), bar:mainEl.querySelector('.meter i')?.offsetWidth});
+function playHome(was,delay){
+  if(reduceMotion.matches)return;
+  mainEl.querySelectorAll('.item[data-key]').forEach(e=>{const o=was.rows.get(e.dataset.key),y=e.getBoundingClientRect().top;
+    if(o!==undefined&&Math.abs(o-y)>1&&y<innerHeight+80&&y>-80)e.animate([{transform:`translateY(${o-y}px)`},{transform:'none'}],{duration:240,delay,easing:EASE,fill:'backwards'})});
+  const bar=mainEl.querySelector('.meter i');
+  if(bar&&was.bar!==undefined&&bar.offsetWidth)bar.animate([{transform:`scaleX(${was.bar/bar.offsetWidth})`},{transform:'none'}],{duration:300,delay,easing:EASE,fill:'backwards'});
+  const el=mainEl.querySelector('.owed b'), to=el&&Number(el.dataset.n);
+  if(!el||!(was.owed>=0)||was.owed===to)return;
+  el.textContent=rupee(was.owed);const t0=performance.now()+delay;
+  const step=t=>{const p=liftEnd&&t<t0?0:!liftEnd&&t<t0?1:Math.min(1,(t-t0)/300);el.textContent=rupee(Math.round(to+(was.owed-to)*(1-p)**3));if(p<1&&el.isConnected)requestAnimationFrame(step)};requestAnimationFrame(step);
 }
 function paySummary(m){
   const box=document.getElementById('pay-summary');if(!box)return;
@@ -1201,7 +1360,7 @@ function showQueue(){
   if(!m||(abs&&!q.sent&&absence(m)!=='absent')){q.i++;return showQueue()}   // came in meanwhile: no message
   const ph=waNumber(m.phone);
   openDlg(`<h2>${q.kind?'Send messages':'Send reminders'}</h2><p class="hint" style="margin:-6px 0 0" id="q-pos">${q.i+1} of ${q.ids.length}</p>
-    <div class="rowline"><span class="av" aria-hidden="true">${esc(initials(m.name))}</span><span class="grow"><b id="q-name">${esc(m.name)}</b><small style="display:block;color:var(--muted)">${mkt?esc(enqPlan(m)):abs?cameText(m):statusText(m)+(m.paidUntil?', paid until '+fmtDate(m.paidUntil):'')}</small></span></div>
+    <div class="rowline"><span class="grow"><b id="q-name">${esc(m.name)}</b><small style="display:block;color:var(--muted)">${mkt?esc(enqPlan(m)):abs?cameText(m):statusText(m)+(m.paidUntil?', paid until '+fmtDate(m.paidUntil):'')}</small></span></div>
     ${ph?`<div class="preview" id="q-msg">${esc(mkt?fillMkt(m):abs?fillAbsent(m,daysAway(m)):fillMsg(m))}</div>
       <p class="hint" style="margin:0">${q.sent?'Send it in WhatsApp, then come back.':''}</p>`
       :'<p class="warn" id="q-nophone">No valid phone number. This member will be skipped.</p>'}
@@ -1242,15 +1401,16 @@ function loadDemo(){
 
 /* ---------- actions ---------- */
 const ACT={
-  tab:id=>{tab=id;render();window.scrollTo(0,0)},
+  tab:id=>{if(id==='reports'){if(tab!==id){pushPage(id);render()}return}dropPages();tab=id;render();window.scrollTo(0,0)},
+  back:()=>{if(!stack.length)return;popHistory(1);popPage(true);render()},
   signin:()=>signIn(),
   // asked straight from the tap: iPhone ignores the request otherwise
   'push-on':()=>Notification.requestPermission().then(p=>p==='granted'?pushDo(pushStore,'Morning notification on'):(render(),toast('Notifications are not allowed on this phone'))),
   'push-off':()=>pushDo(pushDrop,'Morning notification off'),
   signout:()=>{if(phase==='ready'&&!confirm(`Sign out of ${GYM} on this device?`))return;doSignOut()},
-  'dlg-close':()=>dlg.close(),
+  'dlg-close':()=>closeDlg(),
   'toggle-arch':()=>{ui.showArchived=!ui.showArchived;render()},
-  'open-member':id=>{ui.member=id;hist={id:null,list:null,err:false};tab='member';render();window.scrollTo(0,0)},
+  'open-member':id=>{pushPage('member',id);ui.member=id;hist={id:null,list:null,err:false};render()},
   'member-new':()=>memberForm(),
   'scan':()=>startScan(ANDROID),
   'scan-pick':()=>startScan(false),
@@ -1261,14 +1421,14 @@ const ACT={
   'peek-size':(_,t)=>{const big=t.classList.toggle('big');t.setAttribute('aria-expanded',big);
     t.setAttribute('aria-label',`Photo of the paper form. Tap to make it ${big?'smaller':'bigger'}.`);t.querySelector('.peek-hint').textContent=big?'Tap to shrink':'Tap to enlarge'},
   'member-edit':id=>withOlder(id,()=>memberForm(memberById(id))),
-  'facts-more':()=>{const l=document.querySelector('.facts .clamp');l.classList.remove('clamp');l.nextElementSibling.remove()},
+  'facts-more':()=>{const l=document.querySelector('.dets .clamp');l.classList.remove('clamp');l.nextElementSibling.remove()},
   'member-archive':id=>{const m=memberById(id);m.active=!m.active;if(m.active)delete m.left;else m.left=today;dlg.close();save();render();toast(m.name+(m.active?' is back':' marked as left, history kept'))},
   'member-delete':id=>{
     const m=memberById(id);
     if(!confirm(`Delete ${m.name} permanently?\n\nTheir payment history will be removed too. Use “Mark as left” instead if they have just stopped coming.`))return;
     noteNumbers();state.members=state.members.filter(x=>x.id!==id);
     state.payments=state.payments.filter(p=>p.memberId!==id);
-    if(ui.member===id){ui.member=null;if(tab==='member')tab='members'}
+    if(ui.member===id)ui.member=null;   // render() leaves the page of a member who is gone
     dlg.close();
     const gone=async()=>{const extra=[];
       try{await loadOlderFor(id);olderOf(id).forEach(p=>extra.push(doc(db,...BASE,'payments',p.id)))}catch(e){console.error(e)}
@@ -1281,12 +1441,15 @@ const ACT={
   'plan-delete':id=>{if(state.members.some(m=>m.planId===id)||state.plans.length<2)return;if(!confirm('Delete this plan?'))return;state.plans=state.plans.filter(p=>p.id!==id);dlg.close();save();render()},
   pay:id=>withOlder(id,()=>payForm(id)),
   welcome:id=>{const m=memberById(id);if(m)window.open(waLink(m,welcomeMsg(m)),'_blank')},
-  receipt:id=>{const p=state.payments.find(x=>x.id===id),m=p&&memberById(p.memberId);if(m)sendReceipt(m,p)},
+  'pay-menu':id=>{const p=allPays().find(x=>x.id===id),m=p&&memberById(p.memberId);if(!m)return;const a=payActs(p,m);
+    openDlg(`<h2>${rupee(p.amount)}, ${fmtDate(p.date)}</h2><div class="menu">${a.includes('receipt')?`<button type="button" class="btn" data-act="receipt" data-id="${esc(id)}">Receipt on WhatsApp</button>`:''}${a.includes('pay-undo')?`<button type="button" class="btn danger" data-act="pay-undo" data-id="${esc(id)}">${p.kind==='join'?'Undo joining fee':'Undo payment'}</button>`:''}</div>`,()=>false)},
+  receipt:id=>{const p=allPays().find(x=>x.id===id),m=p&&memberById(p.memberId);if(dlg.open)dlg.close();if(m)sendReceipt(m,p)},
   'pay-undo':id=>{
     const p=state.payments.find(x=>x.id===id);if(!p||!canUndo(state.payments,id))return;
     if(!confirm(p.kind==='join'?'Remove this joining fee?':'Remove this payment? The paid-until date goes back to what it was before.'))return;
     const r=undoPayment(state.payments,id);state.payments=r.payments;
     if(r.paidUntil!==undefined){const m=memberById(p.memberId);if(m)m.paidUntil=r.paidUntil}
+    if(dlg.open)dlg.close();
     save();render();toast('Payment removed');
   },
   remind:id=>{const m=memberById(id);if(!waNumber(m.phone)){toast('No valid phone number for '+m.name);return}window.open(waLink(m,fillMsg(m)),'_blank')},
@@ -1451,7 +1614,7 @@ document.addEventListener('input',e=>{
 /* ---------- start ---------- */
 function applyTheme(){
   const r=document.documentElement.style;
-  [['--accent',THEME.accent],['--accent-dark',THEME.accentDark],['--accent-text',THEME.accentText]].forEach(([k,v])=>{if(/^#[0-9a-f]{6}$/i.test(v||''))r.setProperty(k,v)});
+  [['--accent',THEME.accent],['--accent-dark',THEME.accentDark],['--accent-soft',THEME.accentText]].forEach(([k,v])=>{if(/^#[0-9a-f]{6}$/i.test(v||''))r.setProperty(k,v)});
   if(/^#[0-9a-f]{6}$/i.test(THEME.accent||''))document.querySelector('meta[name=theme-color]').setAttribute('content',THEME.accent);
   document.getElementById('brand').textContent=THEME.logoText||GYM;
   document.title=GYM+(ENV&&!IS_PROD?' ('+ENV.name+')':'');
