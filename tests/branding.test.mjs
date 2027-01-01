@@ -79,6 +79,17 @@ test('light mode: every text colour meets WCAG AA on every surface it sits on', 
   assert.ok(contrast(envOf('prod').theme.accentDark, v.raise) >= 4.5, 'links');
 });
 
+test('the heading font is ours to serve: file, licence, every page, and offline', () => {
+  assert.equal(readFileSync('public/fonts/barlow-condensed-700.woff2').subarray(0, 4).toString(), 'wOF2');
+  assert.match(read('public/fonts/OFL.txt'), /Barlow Project Authors[\s\S]*SIL OPEN FONT LICENSE/);
+  for (const p of ['index', 'join', 'checkin']) {
+    const html = read(`public/${p}.html`);
+    assert.match(html, /@font-face\{[^}]*url\(fonts\/barlow-condensed-700\.woff2\)/, p);
+    assert.match(html, /--font-display:"Barlow Condensed"/, p);
+  }
+  assert.ok(read('public/sw.js').includes("'./fonts/barlow-condensed-700.woff2'"));
+});
+
 test('manifest icons exist, include a maskable 512, and the app uses the logo', () => {
   const m = JSON.parse(read('public/manifest.json'));
   for (const i of m.icons) assert.ok(readFileSync('public/' + i.src).length > 500, i.src);

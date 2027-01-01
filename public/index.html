@@ -7,7 +7,10 @@
 <meta name="theme-color" content="#D7263D">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="logo-small.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preload" href="fonts/barlow-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+/* Headings and large numbers. Licence: fonts/OFL.txt. It has no rupee sign, so that one comes from the next font. */
+@font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(fonts/barlow-condensed-700.woff2) format("woff2")}
 /* Dark and light, following the phone's setting. --accent / --accent-dark / --accent-soft are overwritten at startup from the env theme.
    Contrast (WCAG AA, checked in tests/branding.test.mjs): white on --accent 5.0:1, white on --accent-dark 7.4:1,
    --accent-text on --bg 6.8:1. Raw --accent is never used for small text on the dark background. */
@@ -16,7 +19,7 @@
   --ok:#5fd394;--ok-bg:#15301f;--due:#ff8a7a;--due-bg:#3a1b19;--up:#f2c45a;--up-bg:#352a12;--tile:#2a2a2a;
   --shadow:#000;--scrim:rgba(0,0,0,.65);
   --font-body:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
-  --font-display:Bahnschrift,"Roboto Condensed","Arial Narrow","Segoe UI",system-ui,sans-serif;
+  --font-display:"Barlow Condensed","Roboto Condensed","Arial Narrow","Segoe UI",system-ui,sans-serif;
   --ease-out:cubic-bezier(.23,1,.32,1)}
 @media (prefers-color-scheme:light){:root{color-scheme:light;--bg:#ffffff;--card:#ffffff;--raise:#f6f3f3;--ink:#1b1415;--muted:#655b5c;--line:#e3dcdc;
   --ok:#0b6b3a;--ok-bg:#e3f5ea;--due:#b3261e;--due-bg:#fdeceb;--up:#7d5200;--up-bg:#fdf3dc;--tile:#efeaea;--shadow:#8a7a7b;--scrim:rgba(40,20,22,.45);--accent-text:var(--accent-dark)}}
