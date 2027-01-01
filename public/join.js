@@ -63,7 +63,7 @@ function start(){
       field('Name (optional)',guardian),field('Mobile number (optional)',guardianPhone)),
     group('Training',field('Plan',plan),field('Gym experience (optional)',experience),field('Goal (optional)',goal),
       field('Health notes (optional)',health,'Injuries, conditions or medicines.')),
-    group('Terms',el('div',{className:'tickrow'},el('label',{className:'tick'},terms,el('span',{textContent:'I agree to the'})),openTerms)),
+    group('Terms',el('div',{className:'tickrow'},terms,el('p',{},el('label',{htmlFor:'j-terms',textContent:'I agree to the'}),' ',openTerms))),
     el('div',{className:'trap',ariaHidden:'true'},el('label',{},'Website',trap)),
     err,btn);
   main.append(form,sheet);

@@ -35,10 +35,9 @@ fieldset{border:0;border-top:1px solid var(--line);margin:0 0 8px;padding:18px 0
 legend{font:700 20px/1 var(--font-display);color:var(--ink);padding:0 10px 0 0;margin-bottom:2px}
 p.note{font-size:14px;margin:-4px 0 14px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
-.tickrow{display:flex;flex-wrap:wrap;align-items:center;gap:0 5px;margin:0 0 18px;font-weight:600}
-.tick{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer}
-@media (max-width:350px){.tickrow{font-size:15px}.tick{gap:9px}}
-.tick input{width:24px;height:24px;margin:0;flex-shrink:0;accent-color:var(--accent)}
+.tickrow{display:flex;align-items:flex-start;gap:12px;margin:12px 0 22px;font-weight:600}
+.tickrow input{width:24px;height:24px;margin:0;flex:none;accent-color:var(--accent);position:relative}.tickrow input::after{content:"";position:absolute;inset:-12px}
+.tickrow p{margin:0;color:var(--ink);line-height:24px}.tickrow label{cursor:pointer;padding:12px 0}
 dialog{width:min(440px,calc(100vw - 24px));max-height:min(620px,calc(100dvh - 24px));margin:auto;padding:20px 18px 18px;border:1px solid var(--line);border-radius:20px;background:var(--card);color:var(--ink);overflow:hidden}
 dialog[open]{display:flex;flex-direction:column;animation:rise .2s cubic-bezier(.22,1,.36,1)}
 dialog::backdrop{background:rgba(0,0,0,.65)}
@@ -51,7 +50,7 @@ dialog h2{font:700 24px/1.2 var(--font-display);margin:0 0 6px;outline:none}
 button{width:100%;font:600 17px/1 var(--font-body);min-height:52px;border:0;border-radius:14px;background:var(--accent);color:var(--accent-ink);cursor:pointer;transition:transform .16s cubic-bezier(.23,1,.32,1)}
 button:active{transform:scale(.97)}
 button.quiet{background:none;border:1px solid var(--line);color:var(--ink)}
-button.link{width:auto;min-height:48px;padding:0;background:none;color:var(--accent-text);font:inherit;text-decoration:underline;text-underline-offset:3px}
+button.link{width:auto;min-height:0;padding:10px 0;margin:-10px 0;background:none;color:var(--accent-text);font:inherit;line-height:24px;letter-spacing:inherit;text-decoration:underline;text-underline-offset:3px}
 button[disabled]{opacity:.6;cursor:progress}
 .err{color:var(--due);font-weight:600;margin:-4px 0 14px}
 .done{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
