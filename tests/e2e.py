@@ -235,7 +235,7 @@ async def billing(b):
     check('due on the same date next month', members(d)[mid]['paidUntil'] == '2026-02-01')
     b0 = pg.locator('main [data-act=pay]')
     check('paid up: a quiet Pay in advance button and a tick', await b0.inner_text() == 'Pay in advance' and 'primary' not in await b0.get_attribute('class')
-          and await pg.locator('.stat .okt').count() == 1)
+          and await pg.locator('.until .okt').first.count() == 1)
     await pg.clock.set_system_time('2026-01-29T10:00:00'); await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await pg.wait_for_timeout(200)
     check('3 days before the date: Take payment is back', await b0.inner_text() == 'Take payment' and 'primary' in await b0.get_attribute('class'))
     # early renewal on 2026-01-25
@@ -361,7 +361,7 @@ async def billing(b):
     check('payments CSV downloads', (await dl.value).suggested_filename == 'kratos-payments.csv')
     async with pg.expect_download() as dl: await pg.click('[data-act=csv-members]')
     check('members CSV downloads', (await dl.value).suggested_filename == 'kratos-members.csv')
-    # names typed as formulas must not run in Excel; emoji names keep readable initials
+    # names typed as formulas must not run in Excel; emoji names are fine
     for i, nm in (('evil', '=1+1'), ('emo', '🏋️ Ravi')):
         await pg.evaluate(f"window.__fakeRemote('studios/kratos/members/{i}',{json.dumps({'name': nm, 'phone': '', 'joined': '2026-01-01', 'planId': 'monthly', 'paidUntil': None, 'notes': '', 'active': True})})")
     await pg.wait_for_timeout(200)
@@ -369,7 +369,7 @@ async def billing(b):
     text = open(await (await dl.value).path(), encoding='utf-8-sig').read()
     check('CSV escapes a name that looks like a formula', "\n'=1+1," in text and '\n=1+1' not in text)
     await pg.click('nav >> text=Members')
-    check('emoji name gets letter initials', 'R' == (await pg.locator('main .item', has_text='Ravi').locator('.av').inner_text()))
+    check('a name that starts with an emoji still gets a full row', await pg.locator('main .item', has_text='Ravi').locator('.plate').count() == 1)
     n_all = await pg.locator('main .item').count()
     await pg.fill('#s-search', 'zzzz'); await pg.wait_for_timeout(100)
     await pg.click('main [data-act=search-clear]'); await pg.wait_for_timeout(100)
@@ -1005,7 +1005,7 @@ async def checkinapp(b):
     check('member page shows the member ID beside the name', await pg.inner_text('.profile .idchip') == f'ID {no["Vera Visit"]}'
           and await pg.get_attribute('.profile .idchip', 'title') == f'Member ID {no["Vera Visit"]}')
     check('member page lists visits with the time they left, already in today', 'Today' in v and 'left' in v.lower() and await pg.locator('[data-act=mark-in]').count() == 0, v)
-    await pg.click('text=Back to members'); await pg.wait_for_timeout(100)
+    await pg.click('[data-act=back]'); await pg.wait_for_timeout(100)
     await pg.locator('[data-act=open-member]', has_text='Desk Dev').click(); await pg.wait_for_timeout(150)
     check('the member page does not read visit history until asked', await pg.locator('#visits [data-act=hist-load]').count() == 1 and 'Yesterday' not in await pg.inner_text('#visits'))
     await pg.click('#visits [data-act=hist-load]'); await pg.wait_for_timeout(300)
@@ -1018,7 +1018,7 @@ async def checkinapp(b):
     d = (await fs(pg)).get(f'studios/kratos/visits/{today}_{no["Desk Dev"]}')
     check('Check in saves a desk visit for today by member number', d and d['how'] == 'desk' and d['no'] == no['Desk Dev'] and 'key' not in d and 'phone' not in d
           and await pg.locator('[data-act=mark-in]').count() == 0 and 'at the desk' in (await pg.inner_text('#visits')).lower(), d)
-    await pg.click('text=Back to members'); await pg.wait_for_timeout(100)
+    await pg.click('[data-act=back]'); await pg.wait_for_timeout(100)
     await pg.locator('[data-act=open-member]', has_text='No Phone Nia').click(); await pg.wait_for_timeout(150)
     await pg.evaluate("localStorage.setItem('fake-pending-ts','1')")
     await pg.click('[data-act=mark-in]'); await pg.wait_for_timeout(400)
@@ -1026,7 +1026,7 @@ async def checkinapp(b):
           and 'Today' in await pg.inner_text('#visits'))
     await pg.evaluate("localStorage.removeItem('fake-pending-ts')")
     await pg.evaluate("localStorage.setItem('fake-no-index','1')")
-    await pg.click('text=Back to members'); await pg.wait_for_timeout(100)
+    await pg.click('[data-act=back]'); await pg.wait_for_timeout(100)
     await pg.locator('[data-act=open-member]', has_text='Desk Dev').click(); await pg.wait_for_timeout(150)
     await pg.click('#visits [data-act=hist-load]'); await pg.wait_for_timeout(300)
     check('without the index the member history still loads', 'Yesterday' in await pg.inner_text('#visits'), await pg.inner_text('#visits'))
@@ -1157,7 +1157,7 @@ async def statuschips(b):
     pill = await pg.evaluate("(()=>{const p=document.querySelector('#s-list .item .chip');return p?p.getBoundingClientRect().height:99})()")
     check('row status pills stay small', pill < 30, pill)
     pills = await pg.eval_on_selector_all('#s-list .item', "e=>Object.fromEntries(e.map(x=>[x.querySelector('b').textContent.split(' ')[0],(x.querySelector('.chip')||{}).textContent]))")
-    check('row pills use the chip names', pills.get('Rahul') == 'Expires today' and pills.get('Imran') == 'Not paid yet', pills)
+    check('rows say the status in words', pills.get('Rahul') == 'Ends today' and pills.get('Imran') == 'No payment yet' and pills.get('Karan') == '12 days overdue', pills)
     out = await pg.evaluate("[...document.querySelectorAll('[data-act=status]')].filter(c=>c.getBoundingClientRect().right>innerWidth).length")
     check('every status chip is on screen at 412px', out == 0, out)
     tops = await pg.eval_on_selector_all('[data-act=status]', 'e=>e.map(x=>Math.round(x.getBoundingClientRect().top))')
@@ -1891,11 +1891,112 @@ async def scan_peek(b):
     check('no JS errors (scan highlights)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
+async def style(b):
+    # pages that slide over a tab, Back, the weight plate, the Home total, dialogs and the payment scene
+    ctx, pg = await new_page(b, mobile=True)
+    await signed_in_with_sample(pg)
+    lit = lambda: pg.inner_text('nav [aria-current]')
+    tap = lambda n: pg.locator('main [data-act=open-member]', has_text=n).first.click()
+    y = lambda: pg.evaluate('Math.round(scrollY)')
+    settle = lambda: pg.wait_for_selector('html:not(.sliding)', state='attached')
+    await pg.evaluate('scrollTo(0,300)'); at = await y(); await tap('Sana Qureshi'); await settle()
+    check('a member opened from Home keeps Home lit, and Back names Home', await lit() == 'Home' and 'Home' in await pg.inner_text('[data-act=back]'), await pg.inner_text('[data-act=back]'))
+    check('the page opens at its top', await y() == 0)
+    await pg.click('[data-act=back]'); await settle()
+    check('Back returns to the same scroll position', at > 200 and abs(await y() - at) < 2, [at, await y()])
+    check('focus returns to the row that was opened', 'Sana' in await pg.evaluate('document.activeElement.innerText'))
+    await tap('Sana Qureshi'); await settle(); await pg.go_back(); await settle()
+    check('the phone\'s Back button goes back a page too', await pg.locator('#l-soon').count() == 1 and abs(await y() - at) < 2)
+    await pg.click('nav [data-id=settings]'); await pg.click('main [data-id=reports]'); await settle()
+    check('Reports opens over Settings', await lit() == 'Settings' and 'Settings' in await pg.inner_text('[data-act=back]'))
+    await pg.go_back(); await settle()
+    check('and goes back to Settings', await pg.locator('main [data-act=checkin-qr]').count() == 1)
+    await pg.click('nav [data-id=members]'); await tap('Arjun'); await settle(); h = await pg.evaluate('history.state&&history.state.page')
+    await pg.click('nav [data-id=collect]'); await pg.wait_for_timeout(200)
+    check('a tab tap leaves the page and its history entry', h == 'member' and await pg.evaluate('history.state') is None and await pg.locator('#l-soon').count() == 1 and await y() == 0)
+    await tap('Sana Qureshi'); await settle(); await pg.click('[data-act=member-edit]'); await pg.click('dialog [data-act=member-delete]'); await pg.wait_for_timeout(500)
+    check('deleting a member leaves their page', await pg.locator('[data-act=back]').count() == 0 and await lit() == 'Home' and await pg.evaluate('history.state') is None)
+
+    # the plate: ring = share of the plan left, number = days left or overdue
+    plate = lambda n: pg.evaluate("n=>{const p=[...document.querySelectorAll('main .item')].find(x=>x.innerText.includes(n)).querySelector('.plate'),l=p.querySelector('.left');return [p.querySelector('i').textContent,l?Math.round(parseFloat(l.getAttribute('stroke-dasharray'))):0,p.getAttribute('aria-hidden')]}", n)
+    check('plate: 2 days left of a month', await plate('Vikram Rao') == ['2', 7, 'true'], await plate('Vikram Rao'))
+    check('plate: overdue is an empty ring with the days', await plate('Karan Gill') == ['12', 0, 'true'], await plate('Karan Gill'))
+    check('plate: never paid says New', (await plate('Imran Khan'))[:2] == ['New', 0], await plate('Imran Khan'))
+    check('the days are also in words, for everyone', '12 days overdue' in await pg.inner_text('main') and '2 days left' in await pg.inner_text('main'))
+    owed = lambda: pg.evaluate("Number(document.querySelector('.owed b').dataset.n)")
+    o0 = await owed(); check('Home shows one total to collect and a bar, no stat boxes', o0 == 7000 and await pg.locator('.meter i').count() == 1 and await pg.locator('main .stat').count() == 0, o0)
+    check('Take payment in a row is an outline button', await pg.evaluate("getComputedStyle(document.querySelector('main [data-act=pay]')).backgroundColor") == 'rgba(0, 0, 0, 0)')
+    check('tap targets in rows are 44px', await pg.evaluate("[...document.querySelectorAll('main .item .btn')].every(x=>x.getBoundingClientRect().height>=44)"))
+
+    # a dialog on a phone: no keyboard or menu until a field is tapped; Cancel returns to the button
+    await pg.locator('main [data-act=pay]').first.click(); await pg.wait_for_timeout(50)
+    check('on a phone the heading takes the focus', await pg.evaluate('document.activeElement.tagName') == 'H2')
+    await pg.fill('#pay-amount', '900'); check('fields work while it opens', await pg.input_value('#pay-amount') == '900')
+    await pg.click('dialog .ghost[data-act=dlg-close]'); await pg.wait_for_selector('#dlg:not([open])', state='attached')
+    check('Cancel gives the button back, still visible', await pg.evaluate("getComputedStyle(document.querySelector('main [data-act=pay]')).visibility") == 'visible')
+    await pg.locator('main [data-act=pay]').first.click(); await pg.keyboard.press('Escape'); await pg.wait_for_selector('#dlg:not([open])', state='attached')
+    check('Escape closes it too', await pg.locator('#l-soon').count() == 1)
+
+    # the payment scene: saved first, skippable, and a tap during it still does its job
+    n0 = len(payments(await fs(pg)))
+    await pg.locator('.item', has_text='Vikram Rao').locator('[data-act=pay]').click(); await pg.click('dialog button.primary'); await pg.wait_for_selector('.lift')
+    t = await pg.evaluate("document.querySelector('.lift').textContent")
+    check('a saved payment plays the plate scene with the new date', '\u20b91,000' in t and 'Vikram Rao' in t and 'Paid until' in t, t)
+    check('the payment is stored before the scene', len(payments(await fs(pg))) == n0 + 1)
+    check('screen readers get the words instead', await pg.get_attribute('.lift', 'aria-hidden') == 'true' and 'Payment saved. Paid until' in await pg.evaluate("document.querySelector('#toast').textContent"))
+    await pg.click('nav [data-id=members]')
+    check('a tap ends the scene and still works', await pg.locator('.lift').count() == 0 and await lit() == 'Members')
+    await pg.click('nav [data-id=collect]'); check('the total drops by the payment', await owed() == o0 - 1000, await owed())
+    await pg.locator('.item', has_text='Rahul Menon').locator('[data-act=pay]').click(); await pg.click('dialog button.primary'); await pg.wait_for_selector('.lift'); await pg.wait_for_selector('.lift', state='detached', timeout=3000)
+    check('left alone, the scene ends by itself', True)
+    await pg.locator('.item', has_text='Divya Nair').locator('[data-act=pay]').click(); await pg.check('[name=receipt]'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(100)
+    check('no scene when WhatsApp opens', await pg.locator('.lift').count() == 0 and len(await opened(pg)) == 1)
+
+    for w in (320, 390):
+        await pg.set_viewport_size({'width': w, 'height': 800}); over = []
+        for s in ('collect', 'members', 'enquiries', 'settings'):
+            await pg.click(f'nav [data-id={s}]'); over.append(await pg.evaluate('document.documentElement.scrollWidth-innerWidth'))
+        check(f'no sideways scroll at {w}px', max(over) <= 0, over)
+    check('no JS errors (style)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
+    # reduced motion: everything works, nothing moves
+    ctx, pg = await new_page(b, mobile=True, reduced_motion='reduce'); await signed_in_with_sample(pg)
+    await pg.locator('main [data-act=open-member]').first.click()
+    check('reduced motion: pages change at once', await pg.locator('[data-act=back]').count() == 1 and await pg.locator('.pagewas').count() == 0 and await pg.evaluate("document.querySelector('#main').getAnimations().length") == 0)
+    await pg.click('[data-act=back]'); await pg.locator('main [data-act=pay]').first.click(); await pg.click('dialog button.primary'); await pg.wait_for_timeout(100)
+    check('reduced motion: no scene, the message shows', await pg.locator('.lift').count() == 0 and await pg.locator('#toast.show').count() == 1)
+    await ctx.close()
+
+    # the phone's light setting
+    ctx, pg = await new_page(b, mobile=True, color_scheme='light'); await signed_in_with_sample(pg)
+    css = lambda s, p: pg.evaluate("([s,p])=>getComputedStyle(document.querySelector(s))[p]", [s, p])
+    check('light mode: white page, dark text, readable links', [await css('body', 'backgroundColor'), await css('body', 'color'), await css('main [data-act=pay]', 'color')] == ['rgb(255, 255, 255)', 'rgb(27, 20, 21)', 'rgb(166, 27, 46)'], [await css('body', 'color'), await css('main [data-act=pay]', 'color')])
+    await ctx.close()
+
+    # a computer still starts in the first field
+    ctx, pg = await new_page(b); await signed_in_with_sample(pg); await pg.locator('main [data-act=pay]').first.click()
+    check('on a computer the first field takes the focus', await pg.evaluate('document.activeElement.name') == 'planId'); await ctx.close()
+
+    # iPhone home-screen app: no history entries; a drag from the left edge goes back
+    ctx, pg = await new_page(b, mobile=True, has_touch=True); await pg.add_init_script("Object.defineProperty(navigator,'standalone',{value:true})")
+    await signed_in_with_sample(pg); h = await pg.evaluate('history.length'); at = await pg.evaluate("(document.querySelector('#l-expired').scrollIntoView(),Math.round(scrollY))")
+    await pg.locator('main [data-act=open-member]', has_text='Sana').click(); await settle()
+    touch = lambda kind, x: pg.evaluate("([k,x])=>{const t=document.querySelector('#main'),p=new Touch({identifier:1,target:t,clientX:x,clientY:300});t.dispatchEvent(new TouchEvent(k,{touches:k==='touchend'?[]:[p],changedTouches:[p],bubbles:true,cancelable:true}))}", [kind, x])
+    await touch('touchstart', 8); await touch('touchmove', 40); await touch('touchmove', 60); await touch('touchend', 60); await settle()
+    check('a short edge drag stays on the page', await pg.locator('[data-act=back]').count() == 1 and await pg.evaluate('history.length') == h)
+    await touch('touchstart', 8)
+    for x in (60, 180, 320): await touch('touchmove', x)
+    await touch('touchend', 320); await settle(); await pg.wait_for_timeout(50)
+    check('a long edge drag goes back to the same place', await pg.locator('#l-soon').count() == 1 and abs(await y() - at) < 2, [at, await y()])
+    check('no JS errors (iPhone app)', not pg.errors, pg.errors[:2])
+    await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
         only = [x for x in os.environ.get('E2E_ONLY', '').split(',') if x]  # e.g. E2E_ONLY=checkin,checkinapp
-        for suite in (core, collect, billing, resilience, tabbar, offline_sw, push, restore_safety, join, checkin, welcome, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, scan_peek, goals, absent):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, push, restore_safety, join, checkin, welcome, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, scan_peek, goals, absent, style):
             if only and suite.__name__ not in only: continue
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])
