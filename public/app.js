@@ -368,10 +368,11 @@ function statusText(m){
 }
 // The weight plate: the ring is how much of the member's plan is left, the number is days left (or days overdue).
 // The words beside it say the same, so it is hidden from screen readers.
-function plate(m){
+function plate(m,big){
   const k=m.active?statusOf(m.paidUntil,today):'new', left=m.paidUntil?daysBetween(today,m.paidUntil):0;
   const share=k==='new'?0:Math.round(Math.min(1,Math.max(0,left/(planOf(m).days||30)))*1000)/10, text=!m.active?'–':k==='new'?'New':String(Math.abs(left));
-  return `<span class="plate ${PILL_CLASS[k]}${text.length>2?' long':''}" aria-hidden="true"><svg viewBox="0 0 56 56"><circle class="disc" cx="28" cy="28" r="26"/><circle class="rail" cx="28" cy="28" r="21"/>${share?`<circle class="left" cx="28" cy="28" r="21" pathLength="100" stroke-dasharray="${share} 100" transform="rotate(-90 28 28)"/>`:''}</svg><i>${text}</i></span>`;
+  const unit=!big||k==='new'?'':`<em>${k==='today'?'ends today':(Math.abs(left)===1?'day ':'days ')+(left<0?'over':'left')}</em>`;
+  return `<span class="plate ${PILL_CLASS[k]}${big?' big':''}${text.length>2?' long':''}" aria-hidden="true"><svg viewBox="0 0 56 56"><circle class="disc" cx="28" cy="28" r="26"/><circle class="rail" cx="28" cy="28" r="21"/>${share?`<circle class="left" cx="28" cy="28" r="21" pathLength="100" stroke-dasharray="${share} 100" transform="rotate(-90 28 28)"/>`:''}</svg><i>${text}</i>${unit}</span>`;
 }
 // The same status in coloured words.
 const statusWords=m=>`<span class="chip ${PILL_CLASS[statusOf(m.paidUntil,today)]}">${statusText(m)}</span>`;
@@ -558,17 +559,15 @@ function goalLine(st){
   const p=progress(st,today,g),sk=streakText(p.streak,p.per);
   return `<p class="goalline"><b>${esc(progressText(p))}</b>${sk?`, ${esc(sk)}`:''}${p.total?`. ${plural(p.total,'visit')} since goals started.`:''}</p>`;
 }
+// today's live visits (desk check-ins show at once) plus the history read on the member page
+function visitsOf(m){const h=hist.id===m.id?hist:{}, seen=new Set();return [...memberVisits(visits,m),...memberVisits(h.list||[],m)].filter(v=>!seen.has(v.id)&&seen.add(v.id)).sort((a,b)=>b.at-a.at)}
 function visitsCard(m){
-  const h=hist.id===m.id?hist:{}, seen=new Set();
-  // today's live visits (desk check-ins show at once) plus the history read when the page opened
-  const list=[...memberVisits(visits,m),...memberVisits(h.list||[],m)].filter(v=>!seen.has(v.id)&&seen.add(v.id)).sort((a,b)=>b.at-a.at);
-  const no=memberNoOf(m.memberNo), inToday=list.some(v=>dayOf(v.at)===today);
-  const act=!no?'':inToday?'<span class="chip ok">In today</span>':`<button class="btn sm" data-act="mark-in" data-id="${esc(m.id)}">Check in</button>`;
+  const h=hist.id===m.id?hist:{}, list=visitsOf(m);
   const rows=list.length?`<ul class="vlist">${list.map(v=>`<li><span class="grow"><b>${dayLabel(v.at)}</b>${v.out?`<small>${leftText(v)}</small>`:''}</span><time class="vt">${timeOf(v.at)}${v.how==='desk'?', at the desk':''}</time></li>`).join('')}</ul>`:'';
   const more=!db?'':h.err?'<p class="hint">Couldn’t load visits. Check the connection.</p><button class="btn sm ghost" data-act="hist-load" data-id="'+esc(m.id)+'">Try again</button>'
     :h.list?(list.length?`<p class="hint">Last ${HIST} days, ${plural(list.length,'visit')}.</p>`:`<p class="hint">No visits in the last ${HIST} days.</p>`)
     :h.id?'<p class="hint">Loading visits…</p>':`<button class="btn sm ghost" data-act="hist-load" data-id="${esc(m.id)}">Show check-ins, last ${HIST} days</button>`;
-  return `<div class="card" id="visits"><div class="rowline card-head"><h2>Visits</h2>${act}</div>${absence(m)?`<p class="hint">${cameText(m)}.</p>`:''}${goalLine(h.stats)}${rows}${more}</div>`;
+  return `<div class="card" id="visits"><h2>Visits</h2>${absence(m)?`<p class="hint">${cameText(m)}.</p>`:''}${goalLine(h.stats)}${rows}${more}</div>`;
 }
 
 /* ---------- Members ---------- */
@@ -604,32 +603,39 @@ function memberListHtml(){
   if(arch&&ui.status==='all')h+=`<p style="text-align:center;margin-top:16px"><button class="link u" data-act="toggle-arch">${ui.showArchived?'Hide':'Show'} past members (${arch})</button></p>`;
   return h;
 }
-// The admission form details on the member page: only what is filled in, plus whether the terms were accepted.
-function factsHtml(m){
-  const g=GENDER_LABEL[m.gender],gp=[m.guardianName,m.guardianPhone&&fmtPhone(m.guardianPhone)].filter(Boolean).join(', ');
-  const rows=[m.admissionNo&&`Admission no. ${m.admissionNo}`,m.age?`Age ${m.age}${g?', '+g.toLowerCase():''}`:g,m.phone2&&`Second phone ${fmtPhone(m.phone2)}`,
-    m.address,gp&&`Guardian ${gp}`,m.experience&&`Gym experience: ${m.experience}`,m.goal&&`Goal: ${m.goal}`,
-    m.termsAt?`Terms accepted ${fmtDate(m.termsAt)} (${m.termsHow==='online'?'join page':'paper'})`:'Terms: not recorded'].filter(Boolean);
-  // a long health note shows 3 lines and Show all, so Take payment stays in reach; unclampFacts drops the button when it all fits
-  const health=m.health?`<li class="clamp">${esc('Health: '+m.health)}</li><li><button type="button" class="link u" data-act="facts-more">Show all</button></li>`:'';
-  return `<ul class="facts">${rows.slice(0,-1).map(r=>`<li>${esc(r)}</li>`).join('')}${health}<li>${esc(rows.at(-1))}</li></ul>`;
+// Details on the member page, as labelled rows: only what is filled in, plus whether the terms were accepted.
+function detailsCard(m){
+  const g=GENDER_LABEL[m.gender], rows=[['Joined',fmtDate(m.joined)||'—'],['Phone',m.phone],['Second phone',m.phone2&&fmtPhone(m.phone2)],['Notes',m.notes],['Admission no.',m.admissionNo],
+    ['Age',m.age&&`${m.age}${g?', '+g.toLowerCase():''}`],['Gender',!m.age&&g],['Address',m.address],['Guardian',[m.guardianName,m.guardianPhone&&fmtPhone(m.guardianPhone)].filter(Boolean).join(', ')],
+    ['Experience',m.experience],['Goal',m.goal],['Health',m.health],['Terms',m.termsAt?`Accepted ${fmtDate(m.termsAt)} (${m.termsHow==='online'?'join page':'paper'})`:'Not recorded']].filter(r=>r[1]);
+  // a long health note shows 3 lines and Show all; unclampFacts drops the button when it all fits
+  return `<div class="card" id="details"><h2>Details</h2><dl class="dets">${rows.map(([k,v])=>`<div><dt>${k}</dt><dd>${k==='Health'?`<span class="clamp">${esc(v)}</span><button type="button" class="link u" data-act="facts-more">Show all</button>`:esc(v)}</dd></div>`).join('')}</dl></div>`;
 }
 const olderBtn=m=>olderKnown(m.id)||(m.joined||'')>=PAY_CUT?'':`<button class="btn sm ghost older" data-act="older-member" data-id="${esc(m.id)}">Show payments before ${esc(monthLabel(PAY_CUT.slice(0,7)))}</button>`;
-const unclampFacts=()=>document.querySelectorAll('.facts .clamp').forEach(l=>{if(l.scrollHeight<=l.clientHeight+1){l.classList.remove('clamp');l.nextElementSibling.remove()}});
+const unclampFacts=()=>document.querySelectorAll('.dets .clamp').forEach(l=>{if(l.scrollHeight<=l.clientHeight+1){l.classList.remove('clamp');l.nextElementSibling.remove()}});
+const icon=d=>`<i><svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg></i>`;
+const ICON={remind:icon('<path d="M4 20l1.4-4A8 8 0 1 1 8.600 19z"/>'),absent:icon('<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'),
+  call:icon('<path d="M6 3h3l1.500 5-2 1.500a11 11 0 0 0 6 6l1.500-2 5 1.500v3a2 2 0 0 1-2 2A16 16 0 0 1 4 5a2 2 0 0 1 2-2z"/>'),check:icon('<path d="M5 12.500l4.500 4.500L19 7.500"/>')};
+// What can be done with one payment: Receipt when there is a WhatsApp number, Undo when it is the latest.
+const payActs=(x,m)=>[x.kind==='plan'&&waNumber(m.phone)&&'receipt',canUndo(state.payments,x.id)&&'pay-undo'].filter(Boolean);
 function viewMember(){
   const m=memberById(ui.member);
   if(!m)return'';
   const p=planOf(m), ph=waNumber(m.phone), gone=absence(m);
   const pays=paysOf(m.id).sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.kind==='plan')-(a.kind==='plan'));
   const payRow=x=>{const pl=planById(x.planId);
-    return `<div class="item compact"><span class="grow"><b>${x.kind==='join'?'Joining fee':esc(pl?pl.name:'Membership')}</b><small class="okt">${rupee(x.amount)} received ${fmtDate(x.date)} by ${esc(x.mode)}</small>${x.kind==='plan'?`<small>Covers ${fmtDate(x.coverStart)} – ${fmtDate(x.coverEnd)}</small>`:''}</span>
-      <span class="actions">${x.kind==='plan'&&ph?`<button class="btn sm ghost" data-act="receipt" data-id="${esc(x.id)}">Receipt</button>`:''}${canUndo(state.payments,x.id)?`<button class="btn sm ghost" data-act="pay-undo" data-id="${esc(x.id)}">Undo</button>`:''}</span></div>`};
-  return `${backBtn()}
-    <div class="card"><div class="profile">${plate(m)}<div class="grow"><h2 class="pname">${esc(m.name)}</h2><div class="rowline">${m.active?statusWords(m):'<span class="pill">left</span>'}${m.memberNo?`<span class="idchip" title="Member ID ${m.memberNo}">ID ${m.memberNo}</span>`:''}</div></div><button class="btn sm text" data-act="member-edit" data-id="${esc(m.id)}">Edit</button></div>
-      <p class="until${paidUp(m)?' okt':''}"><small>${paidUp(m)?'<span class="okt" aria-hidden="true">✓ </span>':''}Paid until</small><b>${m.paidUntil?fmtDate(m.paidUntil):'—'}</b></p>
-    <div class="row" style="margin-bottom:16px"><button class="btn${paidUp(m)?'':' primary'}" data-act="pay" data-id="${esc(m.id)}">${paidUp(m)?'Pay in advance':'Take payment'}</button>${ph?`<button class="btn" data-act="remind" data-id="${esc(m.id)}">Remind on WhatsApp</button>`:''}${ph&&gone==='absent'?`<button class="btn" data-act="absent-msg" data-id="${esc(m.id)}">Send absent message</button>`:''}</div>
-      <ul class="facts plain"><li>${esc(p.name)}, ${rupee(p.price)} for ${termLabel(p.days)}</li><li>Joined ${fmtDate(m.joined)||'—'}</li>${m.phone?`<li>${esc(m.phone)}</li>`:''}${m.notes?`<li>${esc(m.notes)}</li>`:''}</ul>${factsHtml(m)}</div>
-    <div class="card"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':`<p class="hint">${olderKnown(m.id)||(m.joined||'')>=PAY_CUT?'No payments yet.':'No payments in the last 6 months.'}</p>`}${olderBtn(m)}</div>${visitsCard(m)}`;
+    return `<div class="item compact"><span class="grow"><b>${fmtDate(x.date)}</b><small>${x.kind==='join'?'Joining fee':`${esc(pl?pl.name:'Membership')}, until ${fmtDate(x.coverEnd)}`}</small></span><small class="mode">${esc(x.mode)}</small><b class="amt">${rupee(x.amount)}</b>${payActs(x,m).length?`<button class="btn sm text dots" data-act="pay-menu" data-id="${esc(x.id)}" aria-label="More for the payment of ${fmtDate(x.date)}">⋮</button>`:'<span class="dots"></span>'}</div>`};
+  const no=memberNoOf(m.memberNo), st=PILL_CLASS[statusOf(m.paidUntil,today)], id=esc(m.id);
+  const act=(a,name,label)=>`<button data-act="${a}" data-id="${id}">${ICON[name]}${label}</button>`;
+  const acts=(ph?act('remind','remind','Remind'):'')+(ph&&gone==='absent'?act('absent-msg','absent','Absent'):'')+(ph?`<a href="tel:+${ph}">${ICON.call}Call</a>`:'')
+    +(!no?'':visitsOf(m).some(v=>dayOf(v.at)===today)?`<span class="okt">${ICON.check}In today</span>`:act('mark-in','check','Check in'));
+  return `<div class="toprow">${backBtn()}<button class="btn sm text" data-act="member-edit" data-id="${id}">Edit</button></div>
+    <div class="hero">${plate(m,true)}<h2 class="pname">${esc(m.name)}${m.active?'':' <span class="pill">left</span>'}</h2>
+      <p class="until">${m.paidUntil?`${m.active?`<span class="sr">${statusText(m)}.</span> `:''}${paidUp(m)?'<span class="okt" aria-hidden="true">✓ </span>':''}Paid until <b class="${m.active?st:''}">${fmtDate(m.paidUntil)}</b>`:'No payment yet'}</p>
+      <p>${esc(p.name)} ${rupee(p.price)}${m.memberNo?`, ID ${m.memberNo}`:''}</p></div>
+    <button class="btn${paidUp(m)?'':' primary'} wide" data-act="pay" data-id="${id}">${paidUp(m)?'Pay in advance':'Take payment'}</button>
+    ${acts?`<div class="acts">${acts}</div>`:''}
+    <div class="card" id="payments"><h2>Payments</h2>${pays.length?'<div class="list">'+pays.map(payRow).join('')+'</div>':`<p class="hint">${olderKnown(m.id)||(m.joined||'')>=PAY_CUT?'No payments yet.':'No payments in the last 6 months.'}</p>`}${olderBtn(m)}</div>${visitsCard(m)}${detailsCard(m)}`;
 }
 
 /* ---------- Reports ---------- */
@@ -1415,7 +1421,7 @@ const ACT={
   'peek-size':(_,t)=>{const big=t.classList.toggle('big');t.setAttribute('aria-expanded',big);
     t.setAttribute('aria-label',`Photo of the paper form. Tap to make it ${big?'smaller':'bigger'}.`);t.querySelector('.peek-hint').textContent=big?'Tap to shrink':'Tap to enlarge'},
   'member-edit':id=>withOlder(id,()=>memberForm(memberById(id))),
-  'facts-more':()=>{const l=document.querySelector('.facts .clamp');l.classList.remove('clamp');l.nextElementSibling.remove()},
+  'facts-more':()=>{const l=document.querySelector('.dets .clamp');l.classList.remove('clamp');l.nextElementSibling.remove()},
   'member-archive':id=>{const m=memberById(id);m.active=!m.active;if(m.active)delete m.left;else m.left=today;dlg.close();save();render();toast(m.name+(m.active?' is back':' marked as left, history kept'))},
   'member-delete':id=>{
     const m=memberById(id);
@@ -1435,12 +1441,15 @@ const ACT={
   'plan-delete':id=>{if(state.members.some(m=>m.planId===id)||state.plans.length<2)return;if(!confirm('Delete this plan?'))return;state.plans=state.plans.filter(p=>p.id!==id);dlg.close();save();render()},
   pay:id=>withOlder(id,()=>payForm(id)),
   welcome:id=>{const m=memberById(id);if(m)window.open(waLink(m,welcomeMsg(m)),'_blank')},
-  receipt:id=>{const p=state.payments.find(x=>x.id===id),m=p&&memberById(p.memberId);if(m)sendReceipt(m,p)},
+  'pay-menu':id=>{const p=allPays().find(x=>x.id===id),m=p&&memberById(p.memberId);if(!m)return;const a=payActs(p,m);
+    openDlg(`<h2>${rupee(p.amount)}, ${fmtDate(p.date)}</h2><div class="menu">${a.includes('receipt')?`<button type="button" class="btn" data-act="receipt" data-id="${esc(id)}">Receipt on WhatsApp</button>`:''}${a.includes('pay-undo')?`<button type="button" class="btn danger" data-act="pay-undo" data-id="${esc(id)}">${p.kind==='join'?'Undo joining fee':'Undo payment'}</button>`:''}</div>`,()=>false)},
+  receipt:id=>{const p=allPays().find(x=>x.id===id),m=p&&memberById(p.memberId);if(dlg.open)dlg.close();if(m)sendReceipt(m,p)},
   'pay-undo':id=>{
     const p=state.payments.find(x=>x.id===id);if(!p||!canUndo(state.payments,id))return;
     if(!confirm(p.kind==='join'?'Remove this joining fee?':'Remove this payment? The paid-until date goes back to what it was before.'))return;
     const r=undoPayment(state.payments,id);state.payments=r.payments;
     if(r.paidUntil!==undefined){const m=memberById(p.memberId);if(m)m.paidUntil=r.paidUntil}
+    if(dlg.open)dlg.close();
     save();render();toast('Payment removed');
   },
   remind:id=>{const m=memberById(id);if(!waNumber(m.phone)){toast('No valid phone number for '+m.name);return}window.open(waLink(m,fillMsg(m)),'_blank')},
