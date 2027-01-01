@@ -613,7 +613,10 @@ async def join(b):
     await pg.uncheck('#j-terms'); await pg.fill('#j-goal', '')
     for w in (320, 390):
         await pg.set_viewport_size({'width': w, 'height': 640}); await pg.click('#j-terms-open')
-        check(f'tick and link share one line at {w}px', await pg.evaluate("Math.abs(document.querySelector('.tick').getBoundingClientRect().top-document.querySelector('#j-terms-open').getBoundingClientRect().top)<4"))
+        # wide letters, as on some phones: the sentence may wrap, but stays beside the tick box
+        for ls in ('0', '.09em'):
+            at = await pg.evaluate("ls=>{const r=document.querySelector('.tickrow');r.style.letterSpacing=ls;const b=document.querySelector('#j-terms').getBoundingClientRect(),l=document.querySelector('.tickrow label').getBoundingClientRect(),k=document.querySelector('#j-terms-open').getBoundingClientRect();r.style.letterSpacing='';return [l.left>=b.right+6,k.left>=b.right+6,k.top-l.top<34,k.height>=44,b.width]}", ls)
+            check(f'the link stays beside the tick box at {w}px, letter spacing {ls}', at == [True, True, True, True, 24], at)
         check(f'the terms fit a {w}px phone', await pg.evaluate("document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll('#j-terms-dlg button')].every(x=>x.getBoundingClientRect().bottom<=innerHeight)"))
         await pg.keyboard.press('Escape'); await shut()
     check('join form has one tick box, for the terms', await pg.locator('input[type=checkbox]').count() == 1 and await pg.locator('#j-terms').count() == 1)
