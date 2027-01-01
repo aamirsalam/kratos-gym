@@ -235,7 +235,7 @@ async def billing(b):
     check('due on the same date next month', members(d)[mid]['paidUntil'] == '2026-02-01')
     b0 = pg.locator('main [data-act=pay]')
     check('paid up: a quiet Pay in advance button and a tick', await b0.inner_text() == 'Pay in advance' and 'primary' not in await b0.get_attribute('class')
-          and await pg.locator('.until .okt').first.count() == 1)
+          and await pg.locator('.hero .until .okt').count() == 1)
     await pg.clock.set_system_time('2026-01-29T10:00:00'); await pg.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); await pg.wait_for_timeout(200)
     check('3 days before the date: Take payment is back', await b0.inner_text() == 'Take payment' and 'primary' in await b0.get_attribute('class'))
     # early renewal on 2026-01-25
@@ -262,8 +262,11 @@ async def billing(b):
     check('second payment -> one record', len(ps) == 3 and members(d)[mid]['paidUntil'] == '2026-03-01')
     o = await opened(pg)
     check('receipt opens WhatsApp with paid-until', bool(o) and 'Received' in unquote(o[-1]) and '1 Mar 2026' in unquote(o[-1]), o[-1:])
-    check('only the latest payment and the joining fee can be undone', await pg.locator('[data-act=pay-undo]').count() == 2)
-    await pg.locator('[data-act=pay-undo]').first.click(); await pg.wait_for_timeout(200)
+    undo = []
+    for i in range(await pg.locator('[data-act=pay-menu]').count()):
+        await pg.locator('[data-act=pay-menu]').nth(i).click(); undo.append(await pg.locator('dialog [data-act=pay-undo]').count()); await pg.keyboard.press('Escape'); await pg.wait_for_timeout(50)
+    check('only the latest payment and the joining fee can be undone', sum(undo) == 2 and undo[0] == 1, undo)
+    await pg.locator('[data-act=pay-menu]').first.click(); await pg.click('dialog [data-act=pay-undo]'); await pg.wait_for_timeout(200)
     d = await fs(pg)
     check('undo restores the previous paidUntil', members(d)[mid]['paidUntil'] == '2026-02-01' and len([p for p in payments(d).values() if p['memberId'] == mid]) == 2)
     # Quarterly member: no joining fee record
@@ -593,16 +596,37 @@ async def join(b):
           and '6 months' in opts[1][1] and '5,000' in opts[1][1] and 'Not sure' in opts[2][1], opts)
     legends = await pg.eval_on_selector_all('form legend', 'e=>e.map(x=>x.textContent)')
     check('join form groups: You, Guardian, Training, Terms', legends == ['You', 'Guardian', 'Training', 'Terms'], legends)
-    check('terms box lists 12 terms, scrolls and takes focus', await pg.locator('#j-terms-box li').count() == 12
+    shut = lambda: pg.wait_for_selector('#j-terms-dlg:not([open])', state='attached')
+    check('the terms stay out of the way until asked for', not await pg.locator('#j-terms-dlg').is_visible())
+    await pg.fill('#j-goal', 'Typed first'); await pg.click('#j-terms-open')
+    check('the link opens all 12 terms, which scroll and take focus', await pg.locator('#j-terms-dlg li').count() == 12
           and await pg.get_attribute('#j-terms-box', 'tabindex') == '0' and await pg.get_attribute('#j-terms-box', 'role') == 'region'
-          and await pg.evaluate("(e=>e.scrollHeight>e.clientHeight)(document.getElementById('j-terms-box'))")
-          and 'Kratos Gym' in await pg.inner_text('#j-terms-box'))
+          and 'Kratos Gym' in await pg.inner_text('#j-terms-box') and await pg.evaluate('document.activeElement.tagName') == 'H2')
+    fit = await pg.evaluate("(()=>{const d=document.querySelector('#j-terms-dlg').getBoundingClientRect(),b=[...document.querySelectorAll('#j-terms-dlg button')].map(x=>x.getBoundingClientRect());return d.top>=0&&b.every(x=>x.height>=44&&x.bottom<=innerHeight)})()")
+    check('I agree and Close are on screen without scrolling the page', fit)
+    await pg.click('#j-terms-dlg >> text=Close'); await shut()
+    check('Close leaves the box unticked and goes back to the link', not await pg.is_checked('#j-terms') and await pg.evaluate('document.activeElement.id') == 'j-terms-open')
+    await pg.click('#j-terms-open'); await pg.keyboard.press('Escape'); await shut()
+    check('Escape closes it too, unticked', not await pg.is_checked('#j-terms'))
+    await pg.click('#j-terms-open'); await pg.click('#j-terms-dlg >> text=I agree'); await shut()
+    check('I agree ticks the box, sends nothing, and keeps what was typed', await pg.is_checked('#j-terms') and await pg.input_value('#j-goal') == 'Typed first' and not reqs(await fs(pg)))
+    await pg.uncheck('#j-terms'); await pg.fill('#j-goal', '')
+    for w in (320, 390):
+        await pg.set_viewport_size({'width': w, 'height': 640}); await pg.click('#j-terms-open')
+        # wide letters, as on some phones: the sentence may wrap, but stays beside the tick box
+        for ls in ('0', '.09em'):
+            at = await pg.evaluate("ls=>{const r=document.querySelector('.tickrow');r.style.letterSpacing=ls;const b=document.querySelector('#j-terms').getBoundingClientRect(),l=document.querySelector('.tickrow label').getBoundingClientRect(),k=document.querySelector('#j-terms-open').getBoundingClientRect();r.style.letterSpacing='';return [l.left>=b.right+6,k.left>=b.right+6,k.top-l.top<34,k.height>=44,b.width]}", ls)
+            check(f'the link stays beside the tick box at {w}px, letter spacing {ls}', at == [True, True, True, True, 24], at)
+        check(f'the terms fit a {w}px phone', await pg.evaluate("document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll('#j-terms-dlg button')].every(x=>x.getBoundingClientRect().bottom<=innerHeight)"))
+        await pg.keyboard.press('Escape'); await shut()
     check('join form has one tick box, for the terms', await pg.locator('input[type=checkbox]').count() == 1 and await pg.locator('#j-terms').count() == 1)
     sizes = await pg.eval_on_selector_all('form input:not([type=checkbox]),form select,form textarea', 'e=>e.filter(x=>x.offsetParent).map(x=>parseFloat(getComputedStyle(x).fontSize))')
     check('join inputs are 16px or more', min(sizes) >= 16, sizes)
     await pg.fill('#j-name', 'Meera Iyer'); await pg.fill('#j-phone', '98765 11111')
     await pg.click('text=Send request'); await pg.wait_for_timeout(200)
     check('terms tick is required', 'Tick to accept the terms' in await pg.inner_text('#j-err') and not reqs(await fs(pg)))
+    await pg.click('#j-terms-open'); await pg.click('#j-terms-dlg >> text=I agree'); await shut()
+    check('agreeing in the pop-up clears the message', await pg.locator('#j-err').is_hidden() and await pg.get_attribute('#j-terms', 'aria-invalid') is None)
     await pg.check('#j-terms'); await pg.fill('#j-guardian-phone', '12345')
     await pg.click('text=Send request'); await pg.wait_for_timeout(200)
     check('bad guardian phone blocks submit', 'Enter a 10-digit' in await pg.inner_text('#j-err') and not reqs(await fs(pg)))
@@ -1002,8 +1026,7 @@ async def checkinapp(b):
     await pg.fill('#s-search', ''); await pg.dispatch_event('#s-search', 'input'); await pg.wait_for_timeout(100)
     await pg.locator('[data-act=open-member]', has_text='Vera Visit').click(); await pg.wait_for_timeout(150)
     v = await pg.inner_text('#visits')
-    check('member page shows the member ID beside the name', await pg.inner_text('.profile .idchip') == f'ID {no["Vera Visit"]}'
-          and await pg.get_attribute('.profile .idchip', 'title') == f'Member ID {no["Vera Visit"]}')
+    check('member page shows the member ID under the name', f'ID {no["Vera Visit"]}' in await pg.inner_text('.hero'))
     check('member page lists visits with the time they left, already in today', 'Today' in v and 'left' in v.lower() and await pg.locator('[data-act=mark-in]').count() == 0, v)
     await pg.click('[data-act=back]'); await pg.wait_for_timeout(100)
     await pg.locator('[data-act=open-member]', has_text='Desk Dev').click(); await pg.wait_for_timeout(150)
@@ -1297,18 +1320,18 @@ async def admission(b):
           and await pg.get_attribute('#mf-dupe', 'role') == 'status', w)
     await pg.keyboard.press('Escape')
     await pg.locator('#s-list .item', has_text='Asha Test').click(); await pg.wait_for_timeout(150)
-    prof = await pg.inner_text('main .card')
+    prof = (await pg.inner_text('#details')).replace('\n', ' ')
     check('member page shows the admission details', 'Admission no. 120' in prof and 'Age 27' in prof and 'Guardian Ravi Test, 98765 00002' in prof
-          and 'Knee injury 2024' in prof and 'Terms accepted' in prof and '(paper)' in prof
+          and 'Knee injury 2024' in prof and 'Terms Accepted' in prof and '(paper)' in prof
           and await pg.locator('[data-act=facts-more]').count() == 0, prof)
     await pg.click('[data-act=member-edit]'); await pg.wait_for_timeout(150)
     await pg.evaluate("document.querySelector('dialog details.more').open=true")
     await pg.fill('[name=health]', 'Rotator cuff repair in 2025, no overhead pressing until cleared. Asthma, uses an inhaler before cardio. Mild hypertension on medication. Allergic to latex bands. ' * 2)
     await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
-    h0 = await pg.evaluate("(()=>{const l=document.querySelector('.facts .clamp');return l&&[l.clientHeight,l.scrollHeight]})()")
+    h0 = await pg.evaluate("(()=>{const l=document.querySelector('.dets .clamp');return l&&[l.clientHeight,l.scrollHeight]})()")
     check('long health note shows 3 lines and a Show all button', h0 and h0[1] > h0[0] and await pg.locator('[data-act=facts-more]', has_text='Show all').count() == 1, h0)
     await pg.click('[data-act=facts-more]'); await pg.wait_for_timeout(100)
-    check('Show all reveals the whole note', await pg.locator('.facts .clamp').count() == 0 and await pg.locator('[data-act=facts-more]').count() == 0)
+    check('Show all reveals the whole note', await pg.locator('.dets .clamp').count() == 0 and await pg.locator('[data-act=facts-more]').count() == 0)
     await pg.click('[data-act=member-edit]'); await pg.wait_for_timeout(150)
     check('edit keeps details closed and tick reflects terms', await pg.locator('dialog details.more[open]').count() == 0 and await pg.is_checked('[name=termsPaper]'))
     await pg.evaluate("document.querySelector('dialog details.more').open=true")
@@ -1318,7 +1341,7 @@ async def admission(b):
     await pg.click('[data-act=tab][data-id=members]'); await pg.wait_for_timeout(100)
     sid, s0 = next((i, v) for i, v in members(await fs(pg)).items() if v['name'] != 'Asha Test' and v.get('phone'))
     await pg.locator('#s-list .item', has_text=s0['name']).first.click(); await pg.wait_for_timeout(100)
-    check('member without terms shows not recorded', 'Terms: not recorded' in await pg.inner_text('main .card'))
+    check('member without terms shows not recorded', 'Not recorded' in await pg.inner_text('#details'))
     await pg.click('[data-act=member-edit]'); await pg.click('dialog button.primary'); await pg.wait_for_timeout(200)
     check('old member saved unchanged gains no new keys', sorted(members(await fs(pg))[sid]) == sorted(s0), (sorted(s0), sorted(members(await fs(pg))[sid])))
     await pg.click('nav >> text=Settings'); await pg.click('[data-act=tab][data-id=reports]'); await pg.wait_for_timeout(150)
@@ -1997,11 +2020,53 @@ async def style(b):
     check('no JS errors (iPhone app)', not pg.errors, pg.errors[:2])
     await ctx.close()
 
+async def memberpage(b):
+    # the member page: a big plate, one main button, round actions, short payment rows with a menu, details as rows
+    ctx, pg = await new_page(b, mobile=True); await signed_in_with_sample(pg); await pg.click('nav [data-id=members]')
+    async def open_(n): await pg.locator('#s-list .item', has_text=n).click(); await pg.wait_for_selector('html:not(.sliding)', state='attached')
+    acts = lambda: pg.eval_on_selector_all('.acts > *', 'e=>e.map(x=>x.innerText.trim())')
+    await open_('Karan Gill'); check('no phone: no Remind or Call', await acts() == ['Check in'], await acts())
+    await pg.click('[data-act=back]'); await pg.wait_for_selector('html:not(.sliding)', state='attached'); await open_('Sana Qureshi')
+    big = await pg.evaluate("(()=>{const p=document.querySelector('.hero .plate');return [p.getBoundingClientRect().width,p.innerText.replace(/\\s+/g,' ').trim(),p.getAttribute('aria-hidden')]})()")
+    check('the big plate shows the days and what they mean', big == [124, '1 day over', 'true'], big)
+    hero = await pg.inner_text('.hero')
+    check('name, paid-until date, plan and ID sit under it, with the status in words for screen readers', all(x in hero for x in ('Sana Qureshi', 'Paid until', 'Monthly', 'ID ')) and await pg.inner_text('.hero .sr') == '1 day overdue.', hero)
+    wide = await pg.evaluate("(()=>{const r=document.querySelector('main [data-act=pay]').getBoundingClientRect();return [Math.round(r.width),r.bottom<innerHeight]})()")
+    check('Take payment spans the phone and is on screen at once', wide[0] >= 350 and wide[1], wide)
+    a = await acts(); check('Remind, Call and Check in are one tap away', a == ['Remind', 'Call', 'Check in'], a)
+    check('Call dials the member', (await pg.get_attribute('.acts a', 'href')).startswith('tel:+91') and await pg.evaluate("(()=>{const e=new MouseEvent('click',{bubbles:true,cancelable:true});const a=document.querySelector('.acts a');a.addEventListener('click',x=>{window.__stopped=x.defaultPrevented;x.preventDefault()});a.dispatchEvent(e);return window.__stopped})()") is False)
+    check('round actions are at least 48px', await pg.evaluate("[...document.querySelectorAll('.acts > *')].every(x=>{const r=x.getBoundingClientRect();return r.width>=48&&r.height>=48})"))
+    # payments: two short lines, the rest in the menu
+    row = (await pg.locator('#payments .item').first.inner_text()).replace('\n', ' ')
+    check('a payment row has the date, what it covers, how and how much', '\u20b91,000' in row and 'Monthly, until' in row and 'Receipt' not in row and 'Undo' not in row, row)
+    await pg.locator('[data-act=pay-menu]').first.click(); m = await pg.inner_text('dialog')
+    check('its menu offers Receipt and Undo', 'Receipt' in m and 'Undo payment' in m, m)
+    await pg.click('dialog [data-act=receipt]'); await pg.wait_for_timeout(100)
+    check('Receipt opens WhatsApp and closes the menu', len(await opened(pg)) == 1 and not await pg.evaluate("document.querySelector('#dlg').open"))
+    n0 = len(payments(await fs(pg))); await pg.locator('[data-act=pay-menu]').first.click(); await pg.click('dialog [data-act=pay-undo]'); await pg.wait_for_timeout(200)
+    check('Undo payment asks first, removes it and closes the menu', len(pg.dialogs) >= 1 and len(payments(await fs(pg))) == n0 - 1 and not await pg.evaluate("document.querySelector('#dlg').open"), pg.dialogs[-1:])
+    dets = await pg.inner_text('#details')
+    check('details are labelled rows', all(x in dets for x in ('Joined', 'Phone', 'Terms', 'Not recorded')), dets)
+    await pg.click('.acts [data-act=mark-in]'); await pg.wait_for_timeout(200)
+    check('Check in turns into In today', (await acts())[-1] == 'In today' and await pg.locator('[data-act=mark-in]').count() == 0, await acts())
+    await pg.click('[data-act=back]'); await pg.wait_for_selector('html:not(.sliding)', state='attached'); await open_('Imran Khan')
+    hero = await pg.inner_text('.hero'); check('never paid: New, and no made-up date', 'New' in hero and 'No payment yet' in hero and 'Paid until' not in hero, hero)
+    await pg.click('[data-act=back]'); await pg.wait_for_selector('html:not(.sliding)', state='attached'); await open_('Arjun')
+    check('paid up: days left', 'days left' in await pg.inner_text('.hero .plate') and await pg.inner_text('main [data-act=pay]') == 'Pay in advance')
+    # a very long name, a year of days, and narrow screens
+    mid, mm = member_named(await fs(pg), 'Arjun Shetty'); until = (dt.date.today() + dt.timedelta(days=364)).isoformat()
+    await pg.evaluate(f"window.__fakeRemote('studios/kratos/members/{mid}',{json.dumps({**mm, 'name': 'Venkatanarasimharajuvaripeta Subramaniam Aleksandra Kowalczyk', 'planId': 'year', 'paidUntil': until})})"); await pg.wait_for_timeout(250)
+    for w in (320, 390):
+        await pg.set_viewport_size({'width': w, 'height': 800})
+        fit = await pg.evaluate("(()=>{const p=document.querySelector('.hero .plate').getBoundingClientRect(),i=document.querySelector('.hero .plate i').getBoundingClientRect();return [document.documentElement.scrollWidth<=innerWidth,i.width<p.width-34]})()")
+        check(f'long name and 364 days fit at {w}px', fit == [True, True], fit)
+    check('no JS errors (member page)', not pg.errors, pg.errors[:2]); await ctx.close()
+
 async def main():
     async with async_playwright() as p:
         b = await p.chromium.launch(args=['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'])
         only = [x for x in os.environ.get('E2E_ONLY', '').split(',') if x]  # e.g. E2E_ONLY=checkin,checkinapp
-        for suite in (core, collect, billing, resilience, tabbar, offline_sw, push, restore_safety, join, checkin, welcome, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, scan_peek, goals, absent, style):
+        for suite in (core, collect, billing, resilience, tabbar, offline_sw, push, restore_safety, join, checkin, welcome, idreuse, checkinapp, joinapp, statuschips, enquiries, admission, scan, scan_peek, goals, absent, style, memberpage):
             if only and suite.__name__ not in only: continue
             try: await suite(b)
             except Exception as e: check(f'{suite.__name__} crashed', False, repr(e)[:300])
