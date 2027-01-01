@@ -7,11 +7,14 @@
 <meta name="theme-color" content="#121212">
 <meta name="robots" content="noindex">
 <link rel="icon" href="logo-small.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/barlow-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+/* Headings and large numbers. Licence: fonts/OFL.txt. It has no rupee sign, so that one comes from the next font. */
+@font-face{font-family:"Barlow Condensed";font-weight:700;font-display:swap;src:url(fonts/barlow-condensed-700.woff2) format("woff2")}
 :root{color-scheme:dark;--bg:#121212;--card:#1e1e1e;--raise:#262626;--ink:#f2f2f2;--muted:#a8a8a8;--line:#333;
   --accent:#D7263D;--accent-text:#FF6B7D;--accent-ink:#fff;--ok:#5fd394;--due:#ff8a7a;
   --font-body:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
-  --font-display:Bahnschrift,"Roboto Condensed","Arial Narrow","Segoe UI",system-ui,sans-serif}
+  --font-display:"Barlow Condensed","Roboto Condensed","Arial Narrow","Segoe UI",system-ui,sans-serif}
 *{box-sizing:border-box}
 html,body{overflow-x:clip}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--font-body);-webkit-tap-highlight-color:transparent}

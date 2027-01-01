@@ -1968,6 +1968,11 @@ async def style(b):
     check('reduced motion: no scene, the message shows', await pg.locator('.lift').count() == 0 and await pg.locator('#toast.show').count() == 1)
     await ctx.close()
 
+    # the heading font comes with the app
+    ctx, pg = await new_page(b, mobile=True); await signed_in_with_sample(pg)
+    check('the heading font loads from the app itself', await pg.evaluate("document.fonts.ready.then(()=>[...document.fonts].map(f=>f.family.replace(/\"/g,'')+' '+f.status))") == ['Barlow Condensed loaded'])
+    await ctx.close()
+
     # the phone's light setting
     ctx, pg = await new_page(b, mobile=True, color_scheme='light'); await signed_in_with_sample(pg)
     css = lambda s, p: pg.evaluate("([s,p])=>getComputedStyle(document.querySelector(s))[p]", [s, p])
