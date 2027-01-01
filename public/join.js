@@ -39,13 +39,21 @@ function start(){
   const experience=el('input',{type:'text',id:'j-experience',maxLength:100,placeholder:'For example: none, 1 year'});
   const goal=el('input',{type:'text',id:'j-goal',maxLength:200,placeholder:'For example: lose weight, build strength'});
   const health=el('textarea',{id:'j-health',rows:2,maxLength:500});
-  const terms=el('input',{type:'checkbox',id:'j-terms',required:true});
+  const terms=el('input',{type:'checkbox',id:'j-terms',required:true,ariaLabel:'I agree to the terms and conditions'});
   const trap=el('input',{type:'text',id:'j-web',tabIndex:-1,autocomplete:'off'});
   const btn=el('button',{type:'submit',textContent:'Send request'});
   const field=(label,input,hint)=>el('label',{className:'field'},el('span',{textContent:label}),input,...(hint?[el('small',{textContent:hint})]:[]));
   const group=(legend,...kids)=>el('fieldset',{},el('legend',{textContent:legend}),...kids);
   const pair=(...kids)=>el('div',{className:'pair'},...kids);
-  const box=el('div',{className:'terms',id:'j-terms-box',role:'region',ariaLabel:'Terms',tabIndex:0},el('ol',{},...TERMS.map(t=>el('li',{textContent:t}))));
+  // The terms open over the form. Agree there, or close them and tick the box on the page.
+  const sheetTitle=el('h2',{id:'j-terms-title',textContent:'Terms and conditions',tabIndex:-1,autofocus:true});
+  const sheet=el('dialog',{id:'j-terms-dlg'},sheetTitle,
+    el('div',{className:'terms',id:'j-terms-box',role:'region',ariaLabel:'Terms and conditions',tabIndex:0},el('ol',{},...TERMS.map(t=>el('li',{textContent:t})))),
+    el('div',{className:'sheet-btns'},el('button',{type:'button',className:'quiet',textContent:'Close',onclick:()=>sheet.close()}),
+      el('button',{type:'button',textContent:'I agree',onclick:()=>{terms.checked=true;terms.dispatchEvent(new Event('change'));sheet.close()}})));
+  sheet.setAttribute('aria-labelledby','j-terms-title');
+  sheet.addEventListener('click',e=>{if(e.target===sheet)sheet.close()});   // a tap outside
+  const openTerms=el('button',{type:'button',className:'link',id:'j-terms-open',textContent:'terms and conditions',ariaHasPopup:'dialog',onclick:()=>{sheet.showModal();sheet.querySelector('.terms').scrollTop=0}});
   const form=el('form',{noValidate:true},
     el('h1',{textContent:'Join Kratos Gym'}),
     el('p',{textContent:'Send your details, then pay at the desk.'}),
@@ -55,10 +63,10 @@ function start(){
       field('Name (optional)',guardian),field('Mobile number (optional)',guardianPhone)),
     group('Training',field('Plan',plan),field('Gym experience (optional)',experience),field('Goal (optional)',goal),
       field('Health notes (optional)',health,'Injuries, conditions or medicines.')),
-    group('Terms',box,el('label',{className:'tick'},terms,el('span',{textContent:'I have read and agree to these terms.'}))),
+    group('Terms',el('div',{className:'tickrow'},el('label',{className:'tick'},terms,el('span',{textContent:'I agree to the'})),openTerms)),
     el('div',{className:'trap',ariaHidden:'true'},el('label',{},'Website',trap)),
     err,btn);
-  main.append(form);
+  main.append(form,sheet);
   // Plans come from the gym's public plan list. If it can't load, "Not sure yet" is still a valid answer.
   const rupee=n=>'₹'+Number(n).toLocaleString('en-IN');
   Promise.race([getDoc(doc(db,'studios',STUDIO,'public','plans')),new Promise((_,r)=>setTimeout(()=>r(new Error('timeout')),5000))]).then(snap=>{
@@ -67,8 +75,9 @@ function start(){
   }).catch(()=>{});
 
   const fields=[name,phone,phone2,gender,age,address,guardian,guardianPhone,plan,experience,goal,health,terms];
-  const fail=(text,bad)=>{err.textContent=text;err.hidden=false;(bad?bad.closest('label'):btn).insertAdjacentElement(bad?'afterend':'beforebegin',err);btn.disabled=false;btn.textContent='Send request';
+  const fail=(text,bad)=>{err.textContent=text;err.hidden=false;(bad?bad.closest('.tickrow,label.field'):btn).insertAdjacentElement(bad?'afterend':'beforebegin',err);btn.disabled=false;btn.textContent='Send request';
     fields.forEach(f=>{if(f===bad){f.setAttribute('aria-invalid','true');f.setAttribute('aria-describedby','j-err')}else{f.removeAttribute('aria-invalid');f.removeAttribute('aria-describedby')}});bad?.focus()};
+  terms.addEventListener('change',()=>{if(terms.checked&&terms.hasAttribute('aria-invalid')){err.hidden=true;terms.removeAttribute('aria-invalid');terms.removeAttribute('aria-describedby')}});
   const done=n=>{
     form.remove();
     const t=new Date().toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'});
